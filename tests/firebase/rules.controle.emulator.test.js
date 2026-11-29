@@ -995,9 +995,24 @@ describeEmulator('firestore.rules: Controle (emulador)', () => {
       await assertSucceeds(setDoc(wash(MAN_ID), washDoc({ revision: 2, ...OLD, createdById: 'admin-original' })))
     })
 
-    it('delete negado, ate para admin', async () => {
+    it('delete: admin Ativo apaga lavacao de qualquer origem (manual e automatica); sem o documento, o delete e no-op', async () => {
       await seedWash()
-      await assertFails(deleteDoc(wash(MAN_ID)))
+      await assertSucceeds(deleteDoc(wash(MAN_ID)))
+      await assertSucceeds(getDoc(wash(MAN_ID)).then((snap) => expect(snap.exists()).toBe(false)))
+      await seedAuto()
+      await assertSucceeds(deleteDoc(wash(AUTO_ID)))
+    })
+
+    for (const [label, claims] of denied) {
+      it(`delete negado para ${label}`, async () => {
+        await seedWash()
+        await assertFails(deleteDoc(doc(ctx('intruso-1', claims), `controlWashes/${MAN_ID}`)))
+      })
+    }
+
+    it('delete negado para anonimo', async () => {
+      await seedWash()
+      await assertFails(deleteDoc(doc(testEnv.unauthenticatedContext().firestore(), `controlWashes/${MAN_ID}`)))
     })
 
     it('a colecao nao vaza: perfil logistica nao le a lavagem nem o controle', async () => {

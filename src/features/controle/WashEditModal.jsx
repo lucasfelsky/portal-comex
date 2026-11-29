@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
+import ConfirmDialog from '../../components/ConfirmDialog'
 import Modal from '../../components/Modal'
-import { createControlWashes, generateManualWashId, updateControlWash, CONTROL_WASH_REVISION_CONFLICT_CODE } from '../../services/controlWashesRepository'
+import { createControlWashes, deleteControlWash, generateManualWashId, updateControlWash, CONTROL_WASH_REVISION_CONFLICT_CODE } from '../../services/controlWashesRepository'
 import { listProcesses } from '../../services/processesRepository'
 import { buildActionErrorMessage } from '../../utils/errorMessages'
 import { normalizeComparableText } from '../processes/processStatus'
@@ -26,7 +27,7 @@ const processTitle = (process) => String(process?.name ?? '').trim() || String(p
 // Modal "Editar lavação" (valor, datas e observação de uma lavação existente) e "Nova lavação" (`wash` nulo: processo
 // opcional, unidade, datas, valor, status e observação; grava com `origin: 'manual'`). Só grava em "Salvar".
 // onSaved(patch, revision): edição (o patch tem só o que mudou; valor vazio remove a chave) | onSaved(): criação.
-export default function WashEditModal({ wash, profile, onClose, onSaved }) {
+export default function WashEditModal({ wash, profile, onClose, onSaved, onDeleted }) {
   const isCreate = wash === null
   const [form, setForm] = useState(() => ({
     unit: wash?.unit ?? '',
@@ -41,6 +42,7 @@ export default function WashEditModal({ wash, profile, onClose, onSaved }) {
   const [processes, setProcesses] = useState({ status: isCreate ? 'loading' : 'idle', list: [], error: '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [confirmDelete, setConfirmDelete] = useState(false)
 
   useEffect(() => {
     if (!isCreate) return undefined
@@ -130,6 +132,26 @@ export default function WashEditModal({ wash, profile, onClose, onSaved }) {
     }
   }
 
+  async function remove() {
+    if (busy || isCreate) return
+    setBusy(true)
+    setError('')
+    try {
+      await deleteControlWash(wash.id, { expectedRevision: wash.revision }, profile)
+      setConfirmDelete(false)
+      onDeleted?.(wash)
+      onClose()
+    } catch (deleteError) {
+      setConfirmDelete(false)
+      setError(
+        deleteError?.code === CONTROL_WASH_REVISION_CONFLICT_CODE
+          ? CONFLICT_MESSAGE
+          : buildActionErrorMessage('Não foi possível excluir a lavação', deleteError)
+      )
+      setBusy(false)
+    }
+  }
+
   return (
     <Modal open onClose={busy ? () => {} : onClose} title={isCreate ? 'Nova lavação' : `Editar lavação · ${wash.unit}`} wide>
       <form onSubmit={save} noValidate>
@@ -192,6 +214,11 @@ export default function WashEditModal({ wash, profile, onClose, onSaved }) {
           </div>
         ) : null}
         <div className="ctl-wash-actions">
+          {!isCreate ? (
+            <button type="button" className="secondary-button ctl-wash-delete" onClick={() => setConfirmDelete(true)} disabled={busy}>
+              Excluir lavação
+            </button>
+          ) : null}
           <button type="button" className="secondary-button" onClick={onClose} disabled={busy}>
             Cancelar
           </button>
@@ -200,6 +227,20 @@ export default function WashEditModal({ wash, profile, onClose, onSaved }) {
           </button>
         </div>
       </form>
+      {!isCreate ? (
+        <ConfirmDialog
+          open={confirmDelete}
+          title="Excluir lavação?"
+          message={`A lavação de ${wash.unit} será apagada e não dá para desfazer. Se o contêiner ainda constar em Chegadas com data de devolução e não houver outra lavação da mesma unidade neste processo, ela volta como "Devolução pendente".`}
+          confirmLabel="Excluir"
+          cancelLabel="Cancelar"
+          tone="danger"
+          busy={busy}
+          busyLabel="Excluindo…"
+          onConfirm={remove}
+          onCancel={() => setConfirmDelete(false)}
+        />
+      ) : null}
     </Modal>
   )
 }

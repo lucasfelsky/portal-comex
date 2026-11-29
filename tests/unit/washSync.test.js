@@ -120,6 +120,23 @@ describe('planWashSync - idempotência e duplicidade', () => {
     expect(planWashSync({ after: P1([container('CNT-1', 'ALFU9000001', '2026-11-21')]), existingWashes: [imported], todayKey: TODAY }).creates).toHaveLength(1)
   })
 
+  it('mesma unidade e mesmo processo com OUTRA data (aba importada com o dia diferente): não duplica; outro processo com a mesma unidade cria', () => {
+    const after = P1([container('CNT-1', 'ALFU9000001', '2026-11-20')])
+    const importedOtherDate = { id: 'hist-alfu9000001-20261123', origin: 'planilha', unit: 'ALFU9000001', processRef: 'TESTE FCL 001-26', returnedAt: '2026-11-23', status: 'isencao-solicitada', revision: 1 }
+    expect(planWashSync({ after, existingWashes: [importedOtherDate], todayKey: TODAY }).creates).toEqual([])
+    // sem data na aba também é o mesmo evento
+    expect(planWashSync({ after, existingWashes: [{ ...importedOtherDate, returnedAt: '' }], todayKey: TODAY }).creates).toEqual([])
+    // o mesmo contêiner voltando em OUTRO processo (anos depois) é outro evento
+    const otherProcess = { ...importedOtherDate, processRef: 'CON CN 041-24' }
+    expect(planWashSync({ after, existingWashes: [otherProcess], todayKey: TODAY }).creates).toHaveLength(1)
+  })
+
+  it('excluir a duplicata automática não a recria: a lavação da planilha (mesma unidade e processo) segura o lugar', () => {
+    const processes = [P1([container('CNT-1', 'ALFU9000001', '2026-11-20')])]
+    const imported = { id: 'hist-alfu9000001-20261123', origin: 'planilha', unit: 'ALFU9000001', processRef: 'TESTE FCL 001-26', returnedAt: '2026-11-23', revision: 1, status: 'isento' }
+    expect(reconcileWashes({ processes, washes: [imported], todayKey: TODAY })).toEqual({ creates: [], updates: [] })
+  })
+
   it('aplicar o plano e planejar de novo não gera operação (idempotente)', () => {
     const after = P1([container('CNT-1', 'ALFU9000001', '2026-11-20')])
     const first = planWashSync({ after, existingWashes: [], todayKey: TODAY })

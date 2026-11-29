@@ -48,6 +48,7 @@ import {
   CONTROL_WASH_PATCH_FIELDS,
   CONTROL_WASH_REVISION_CONFLICT_CODE,
   createControlWashes,
+  deleteControlWash,
   generateManualWashId,
   listControlWashes,
   listControlWashesByProcess,
@@ -77,16 +78,19 @@ const manualWash = (overrides = {}) => ({ id: MAN_ID, schemaVersion: 1, origin: 
 function fakeFirestore(initial = {}) {
   const store = new Map(Object.entries(initial))
   const sets = []
+  const deletes = []
   mockRunTransaction.mockImplementation(async (_db, callback) => {
     const transaction = {
       get: vi.fn(async (ref) => ({ exists: () => store.has(ref.path), data: () => store.get(ref.path) })),
       set: vi.fn((ref, data) => sets.push({ path: ref.path, data })),
+      delete: vi.fn((ref) => deletes.push(ref.path)),
     }
     const out = await callback(transaction)
     for (const entry of sets) store.set(entry.path, entry.data)
+    for (const path of deletes) store.delete(path)
     return out
   })
-  return { store, sets }
+  return { store, sets, deletes }
 }
 
 const stored = (overrides = {}) => ({
@@ -375,6 +379,63 @@ describe('updateControlWash (Firestore)', () => {
     fakeFirestore({ [PATH]: stored() })
     mockAuth.currentUser = null
     await expect(updateControlWash(ID, { status: 'pago' }, { expectedRevision: 3 }, ADMIN)).rejects.toThrow(/não autenticado/)
+  })
+})
+
+describe('deleteControlWash (Firestore)', () => {
+  const PATH = 'controlWashes/proc-1__ALFU9000001'
+  const ID = 'proc-1__ALFU9000001'
+
+  it('apaga o documento na transação, com a revisão conferida, e devolve { deleted: true }', async () => {
+    const { store, deletes, sets } = fakeFirestore({ [PATH]: stored() })
+    await expect(deleteControlWash(ID, { expectedRevision: 3 }, ADMIN)).resolves.toEqual({ deleted: true })
+    expect(deletes).toEqual([PATH])
+    expect(sets).toHaveLength(0)
+    expect(store.has(PATH)).toBe(false)
+  })
+
+  it('revisão defasada lança revision-conflict e não apaga', async () => {
+    const { store, deletes } = fakeFirestore({ [PATH]: stored({ revision: 5 }) })
+    await expect(deleteControlWash(ID, { expectedRevision: 3 }, ADMIN)).rejects.toMatchObject({ code: CONTROL_WASH_REVISION_CONFLICT_CODE })
+    expect(deletes).toHaveLength(0)
+    expect(store.has(PATH)).toBe(true)
+    expect(mockCreateAuditEvent).not.toHaveBeenCalled()
+  })
+
+  it('lavação inexistente lança not-found', async () => {
+    fakeFirestore()
+    await expect(deleteControlWash(ID, { expectedRevision: 1 }, ADMIN)).rejects.toMatchObject({ code: CONTROL_WASH_NOT_FOUND_CODE })
+  })
+
+  it('exige id e revisão inteira (nada de apagar sem a revisão)', async () => {
+    fakeFirestore({ [PATH]: stored() })
+    await expect(deleteControlWash('', { expectedRevision: 3 }, ADMIN)).rejects.toMatchObject({ code: CONTROL_WASH_INVALID_PATCH_CODE })
+    await expect(deleteControlWash(ID, {}, ADMIN)).rejects.toMatchObject({ code: CONTROL_WASH_INVALID_PATCH_CODE })
+    await expect(deleteControlWash(ID, { expectedRevision: '3' }, ADMIN)).rejects.toMatchObject({ code: CONTROL_WASH_INVALID_PATCH_CODE })
+    expect(mockRunTransaction).not.toHaveBeenCalled()
+  })
+
+  it('auditoria só com a origem (sem unidade, processo, valor ou nome do ator)', async () => {
+    fakeFirestore({ [PATH]: stored() })
+    await deleteControlWash(ID, { expectedRevision: 3 }, ADMIN)
+    expect(mockCreateAuditEvent).toHaveBeenCalledTimes(1)
+    const [event] = mockCreateAuditEvent.mock.calls[0]
+    expect(event.action).toBe('Lavação de contêiner excluída')
+    expect(event.target).toBe('Lavação · origem auto')
+    expect(JSON.stringify(event)).not.toMatch(/ALFU|TESTE FCL/)
+  })
+
+  it('sem usuário autenticado não apaga', async () => {
+    mockAuth.currentUser = null
+    fakeFirestore({ [PATH]: stored() })
+    await expect(deleteControlWash(ID, { expectedRevision: 3 }, ADMIN)).rejects.toThrow()
+    expect(mockRunTransaction).not.toHaveBeenCalled()
+  })
+
+  it('falha na auditoria não vira erro (o documento já foi apagado)', async () => {
+    mockCreateAuditEvent.mockRejectedValue(new Error('x'))
+    fakeFirestore({ [PATH]: stored() })
+    await expect(deleteControlWash(ID, { expectedRevision: 3 }, ADMIN)).resolves.toEqual({ deleted: true })
   })
 })
 

@@ -1209,11 +1209,12 @@ describe('firestore.rules structure', () => {
       'createdAt', 'createdById', 'updatedAt', 'updatedById', 'updatedByName',
     ]
 
-    it('read so isAdmin(), create/update validados por isValidControlWash(washId) e delete: if false', () => {
+    it('read so isAdmin(), create/update validados por isValidControlWash(washId) e delete so isAdmin() (unica colecao do Controle com delete)', () => {
       const body = readMatch('controlWashes')
       expect(body).toMatch(/allow\s+read:\s*if\s+isAdmin\s*\(\s*\)\s*;/)
       expect(body).toMatch(/allow\s+create,\s*update:\s*if\s+isAdmin\s*\(\s*\)\s*&&\s*isValidControlWash\s*\(\s*washId\s*\)\s*;/)
-      expect(body).toMatch(/allow\s+delete:\s*if\s+false\s*;/)
+      expect(body).toMatch(/allow\s+delete:\s*if\s+isAdmin\s*\(\s*\)\s*;/)
+      expect(body).not.toMatch(/allow\s+delete:\s*if\s+false/)
     })
 
     it('nenhum perfil alem de admin entra no bloco (sem isLogistics/isDocumentReader/isApprovedUser)', () => {

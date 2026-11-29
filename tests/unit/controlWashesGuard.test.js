@@ -62,7 +62,7 @@ describe('controlWashesGuard - literal da coleção', () => {
     expect(rules).toContain('match /controlWashes/{washId}')
   })
 
-  it('o repositório exporta as 4 operações e a lista de campos alteráveis (e nada que apague)', () => {
+  it('o repositório exporta as 5 operações e a lista de campos alteráveis (a única que apaga é deleteControlWash, em transação)', () => {
     const exported = [...code[REPOSITORY].matchAll(/export\s+(?:async\s+)?(?:function|const)\s+(\w+)/g)].map((match) => match[1])
     expect(exported.sort()).toEqual(
       [
@@ -72,6 +72,7 @@ describe('controlWashesGuard - literal da coleção', () => {
         'CONTROL_WASH_PATCH_FIELDS',
         'CONTROL_WASH_REVISION_CONFLICT_CODE',
         'createControlWashes',
+        'deleteControlWash',
         'generateManualWashId',
         'listControlWashes',
         'listControlWashesByProcess',
@@ -81,7 +82,7 @@ describe('controlWashesGuard - literal da coleção', () => {
   })
 })
 
-describe('controlWashesGuard - o cliente nunca apaga nem escuta a coleção', () => {
+describe('controlWashesGuard - o cliente só apaga por transação (deleteControlWash) e nunca escuta a coleção', () => {
   const FORBIDDEN = [
     ['deleteDoc', /\bdeleteDoc\b/],
     ['writeBatch', /\bwriteBatch\b/],
@@ -93,7 +94,7 @@ describe('controlWashesGuard - o cliente nunca apaga nem escuta a coleção', ()
     ['{ merge', /\bmerge\s*:/],
   ]
   for (const [label, pattern] of FORBIDDEN) {
-    it(`o repositório não usa ${label} (só transação com doc inteiro; delete: if false nas rules)`, () => {
+    it(`o repositório não usa ${label} (só transação com doc inteiro; o delete vai por transaction.delete, só admin nas rules)`, () => {
       expect(code[REPOSITORY]).not.toMatch(pattern)
     })
   }

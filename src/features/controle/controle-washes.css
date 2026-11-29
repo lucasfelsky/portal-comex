@@ -124,6 +124,12 @@
   color: var(--ink-soft);
 }
 
+.ctl-wash-delete {
+  margin-right: auto;
+  color: var(--danger, #b42318);
+  border-color: var(--danger, #b42318);
+}
+
 .ctl-wash-actions {
   display: flex;
   justify-content: flex-end;
