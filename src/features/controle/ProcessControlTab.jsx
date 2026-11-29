@@ -355,6 +355,10 @@ export default function ProcessControlTab({ process, erpReference = null, profil
               <div className="ctl-kpi__v">{result.totals.netKgBrl === null ? '–' : `R$ ${formatNumber(result.totals.netKgBrl, 2)}`}</div>
             </div>
             <div className="ctl-kpi">
+              <div className="ctl-kpi__l">Adicional CFR</div>
+              <div className="ctl-kpi__v">{result.quantities.itemsKg > 0 ? `US$ ${formatNumber(result.freight.cfrAddPerKgUsd, 4)}` : '–'}</div>
+            </div>
+            <div className="ctl-kpi">
               <div className="ctl-kpi__l">Custo op.</div>
               <div className="ctl-kpi__v">{thousands(result.totals.operationalBrl)}</div>
             </div>

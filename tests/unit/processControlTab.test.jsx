@@ -265,6 +265,16 @@ describe('com controle: sincronizado', () => {
     expect(kpi('Net/kg op.')).toHaveTextContent('R$ 4,40')
     expect(kpi('Custo op.')).toHaveTextContent('R$ 8,8 mil')
     expect(kpi('Tributos')).toHaveTextContent('R$ 5,5 mil')
+    // Adicional CFR = frete 1.000 ÷ 2.000 kg (4 casas), como o S12 da planilha e o cartão do Resumo do controle
+    expect(kpi('Adicional CFR')).toHaveTextContent('US$ 0,5000')
+  })
+
+  it('card financeiro: Adicional CFR mostra "–" quando os itens não têm kg (sem divisão por zero)', async () => {
+    const control = syncedControl()
+    mockGetControl.mockResolvedValue({ ...control, items: control.items.map((item) => ({ ...item, qtyKg: 0 })) })
+    renderTab(conProcess())
+    await screen.findByText('Restrito')
+    expect(screen.getByText('Adicional CFR', { selector: '.ctl-kpi__l' }).parentElement).toHaveTextContent('–')
   })
 
   it('link "Abrir no Controle", selo do draft e proximos prazos', async () => {

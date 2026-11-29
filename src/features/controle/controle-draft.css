@@ -272,9 +272,10 @@
   flex-wrap: wrap;
 }
 
+/* 4 cartões (Net/kg, Adicional CFR, Custo, Tributos) em 2 x 2: a coluna do processo é estreita e valores como "R$ 133,7 mil" quebravam. */
 .ctl-fin-kpis {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   margin: 0;
 }
