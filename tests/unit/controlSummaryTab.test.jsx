@@ -12,15 +12,38 @@ const renderSummary = (control = makeControl('proc-a')) => render(<ControlSummar
 const kpi = (label) => screen.getByText(label, { selector: '.ctl-kpi__l' }).parentElement
 
 describe('ControlSummaryTab', () => {
-  it('4 KPIs: Net/kg, mercadoria, custo operacional e tributos', () => {
+  it('5 KPIs: Net/kg, mercadoria, Adicional CFR, custo operacional e tributos', () => {
     renderSummary()
     expect(kpi('Net/kg operacional')).toHaveTextContent('R$ 4,40')
     expect(kpi('Net/kg operacional')).toHaveTextContent('US$ 0,881 por kg')
     expect(kpi('Mercadoria')).toHaveTextContent('US$ 5.000,00')
+    expect(document.querySelectorAll('.ctl-kpis--5 .ctl-kpi')).toHaveLength(5)
     expect(kpi('Custo operacional')).toHaveTextContent('R$ 8.806,00')
     expect(kpi('Custo operacional')).toHaveTextContent('2.000 kg líquidos')
     expect(kpi('Tributos')).toHaveTextContent('R$ 5.537,50')
     expect(kpi('Tributos')).toHaveTextContent('II, IPI, PIS e COFINS')
+  })
+
+  it('Adicional CFR = frete marítimo total ÷ kg líquidos dos itens (S12 da planilha), com 4 casas e a conta embaixo', () => {
+    renderSummary()
+    expect(kpi('Adicional CFR')).toHaveTextContent('US$ 0,5000')
+    expect(kpi('Adicional CFR')).toHaveTextContent('frete US$ 1.000,00 ÷ 2.000 kg líquidos')
+  })
+
+  it('Adicional CFR do cartão = totalUsd ÷ itemsKg do motor (a mesma conta do S12 da exportação)', () => {
+    const control = makeControl('proc-a')
+    const result = computeControl(control, control.tariffs)
+    renderSummary(control)
+    expect(result.freight.cfrAddPerKgUsd).toBeCloseTo(result.freight.totalUsd / result.quantities.itemsKg, 10)
+    expect(kpi('Adicional CFR')).toHaveTextContent(`US$ ${result.freight.cfrAddPerKgUsd.toFixed(4).replace('.', ',')}`)
+  })
+
+  it('sem quantidade nos itens o cartão mostra "–" (sem divisão por zero)', () => {
+    const base = makeControl('proc-a')
+    const control = { ...base, items: base.items.map((item) => ({ ...item, qtyKg: 0 })) }
+    renderSummary(control)
+    expect(kpi('Adicional CFR')).toHaveTextContent('–')
+    expect(kpi('Adicional CFR')).toHaveTextContent('sem quantidade nos itens')
   })
 
   it('card "De onde vem o custo por kg": barra com 4 partes, legenda com valor e percentual, fórmula do item', () => {

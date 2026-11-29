@@ -241,6 +241,17 @@
   gap: 12px;
 }
 
+/* Resumo do controle: 5 cartões. 5 colunas só em tela larga; abaixo disso 3 (3+2) e, no celular, 2 (o último ocupa a linha). */
+.ctl-kpis--5 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (min-width: 1500px) {
+  .ctl-kpis--5 {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
 .ctl-kpi {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -856,6 +867,10 @@
   }
 
   .ctl-facts .ctl-ptax {
+    grid-column: 1 / -1;
+  }
+
+  .ctl-kpis--5 > :last-child {
     grid-column: 1 / -1;
   }
 }
