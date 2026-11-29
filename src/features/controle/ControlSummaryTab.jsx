@@ -15,7 +15,7 @@ function Kpi({ label, value, sub }) {
 }
 
 export default function ControlSummaryTab({ control, result }) {
-  const { totals, taxes, merchandise, quantities, afrmm, operational, storage, broker } = result
+  const { totals, taxes, merchandise, quantities, afrmm, operational, storage, broker, freight } = result
   const pisPct = control.tariffs?.tributos?.values?.pisPct
   const cofinsPct = control.tariffs?.tributos?.values?.cofinsPct
   const operationalBrl = totals.operationalBrl
@@ -31,13 +31,18 @@ export default function ControlSummaryTab({ control, result }) {
 
   return (
     <>
-      <div className="ctl-kpis">
+      <div className="ctl-kpis ctl-kpis--5">
         <Kpi
           label="Net/kg operacional"
           value={totals.netKgBrl === null ? '–' : `R$ ${formatNumber(totals.netKgBrl, 2)}`}
           sub={`US$ ${formatNumber(totals.netKgUsd, 3)} por kg`}
         />
         <Kpi label="Mercadoria" value={formatUsd(merchandise.fobUsd)} sub={`${formatBrl(merchandise.fobBrl)} no PTAX`} />
+        <Kpi
+          label="Adicional CFR"
+          value={quantities.itemsKg > 0 ? `US$ ${formatNumber(freight.cfrAddPerKgUsd, 4)}` : '–'}
+          sub={quantities.itemsKg > 0 ? `frete ${formatUsd(freight.totalUsd)} ÷ ${formatNumber(quantities.itemsKg, 0)} kg líquidos` : 'sem quantidade nos itens'}
+        />
         <Kpi
           label="Custo operacional"
           value={formatBrl(operationalBrl)}
