@@ -32,6 +32,7 @@ import ControlDraftTab from './ControlDraftTab'
 import ControlExportButton from './ControlExportButton'
 import ControlHistoryTab from './ControlHistoryTab'
 import ControlItemsTab from './ControlItemsTab'
+import LinkToProcessModal from './LinkToProcessModal'
 import ControlSummaryTab from './ControlSummaryTab'
 import { controlCompleteness } from './controlEditing'
 import useControlEditor from './useControlEditor'
@@ -103,6 +104,7 @@ export default function ControlDetailPage() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const { profile } = useAuth()
+  const [linkOpen, setLinkOpen] = useState(false)
   const [state, setState] = useState({ status: 'loading', control: null, error: '' })
   const [reloadToken, setReloadToken] = useState(0)
   const [ptaxBusy, setPtaxBusy] = useState(false)
@@ -323,6 +325,11 @@ export default function ControlDetailPage() {
           </div>
           <div className="ctl-hdr__side">
           <div className="ctl-hdr__export">
+            {historic ? (
+              <button type="button" className="primary-button" onClick={() => setLinkOpen(true)}>
+                <Icon name="link" size={14} /> Vincular a um processo
+              </button>
+            ) : null}
             <ControlExportButton
               controls={state.control ? [state.control] : []}
               disabled={editor.dirty || draftDirty}
@@ -511,6 +518,7 @@ export default function ControlDetailPage() {
         </div>
       ) : null}
 
+      {linkOpen && state.control ? <LinkToProcessModal historic={state.control} onClose={() => setLinkOpen(false)} /> : null}
       <ConfirmDialog
         open={confirmExit}
         title="Descartar alterações?"

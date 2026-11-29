@@ -32,6 +32,7 @@ import {
   pinTariff,
   refreshTariffsByDate,
   removeCostLine,
+  removeItem,
   removeManualItem,
   setCellText,
   setInsuranceMode,
@@ -377,6 +378,18 @@ describe('mecânica de itens', () => {
     expect(setItemField(items, 0, 'ncm', null)[0]).not.toHaveProperty('ncm')
     expect(setItemField(items, 0, 'excludedFromCost', false)[0]).not.toHaveProperty('excludedFromCost')
     expect(setItemField(items, 9, 'priceUsd', 1)).toBe(items)
+  })
+
+  it('removeItem remove qualquer item (inclusive o de Chegadas), reordena e ignora índice inexistente', () => {
+    const list = [
+      { id: 'a', order: 0, source: 'chegadas' },
+      { id: 'b', order: 1, source: 'planilha' },
+      { id: 'c', order: 2, source: 'manual' },
+    ]
+    expect(removeItem(list, 0).map((item) => [item.id, item.order])).toEqual([['b', 0], ['c', 1]])
+    expect(removeItem(list, 2).map((item) => item.id)).toEqual(['a', 'b'])
+    expect(removeItem(list, 3)).toBe(list)
+    expect(removeItem(list, -1)).toBe(list)
   })
 
   it('removeManualItem recusa item de Chegadas e reordena o resto', () => {

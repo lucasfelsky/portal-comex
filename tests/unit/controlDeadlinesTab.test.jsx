@@ -153,7 +153,8 @@ describe('título do card: "calculados pelo ETD" num pop-up', () => {
 describe('selos dos prazos', () => {
   it('Vence logo (<= 3 dias) e Pendente', async () => {
     renderTab(linked({ deadlines: {} }))
-    await screen.findByText(/calculados pelo ETD/i)
+    // espera o processo carregar (a origem muda de "do controle" para "do processo"): só então os selos valem
+    await screen.findByText(/calculados pelo ETD [^·]+· do processo/i)
     expect(within(row(RULES.bl)).getByText('Vence logo')).toBeInTheDocument()
     expect(within(row(RULES.inv)).getByText('Pendente')).toBeInTheDocument()
   })
@@ -183,7 +184,7 @@ describe('selos dos prazos', () => {
         },
       })
     )
-    await screen.findByText(/calculados pelo ETD/i)
+    await screen.findByText(/calculados pelo ETD [^·]+· do processo/i)
     expect(within(row(RULES.bl)).getByText('Concluído em 25/11/2026')).toBeInTheDocument()
     expect(row(RULES.bl)).toHaveTextContent('Prazo 30/11/2026 · dentro do prazo')
     expect(within(row(RULES.inv)).getByText('Concluído em 09/12/2026')).toBeInTheDocument()
@@ -194,7 +195,7 @@ describe('selos dos prazos', () => {
 
   it('"Não se aplica" aparece como selo; vencimento gravado em doc antigo (dueDate/overridden) é ignorado: vale a regra', async () => {
     renderTab(linked({ deadlines: { insuranceDocs: { notApplicable: true }, invPck: { dueDate: '2026-12-09', overridden: true, source: 'planilha' } } }))
-    await screen.findByText(/calculados pelo ETD/i)
+    await screen.findByText(/calculados pelo ETD [^·]+· do processo/i)
     expect(within(row(RULES.seg)).getByText('Não se aplica')).toBeInTheDocument()
     expect(row(RULES.inv)).toHaveTextContent('Prazo 08/12/2026')
     expect(within(row(RULES.inv)).queryByText(/editado/)).toBeNull()
@@ -229,7 +230,7 @@ describe('selos dos prazos', () => {
 describe('somente leitura', () => {
   it('nenhuma caixa, campo de data nem botão de gravação na aba (só a dica do título e "Ver todas as lavações")', async () => {
     renderTab(linked({ deadlines: { blApproval: { doneAt: '2026-11-25' } } }))
-    await screen.findByText(/calculados pelo ETD/i)
+    await screen.findByText(/calculados pelo ETD [^·]+· do processo/i)
     expect(screen.queryAllByRole('checkbox')).toHaveLength(0)
     expect(document.querySelectorAll('input')).toHaveLength(0)
     expect(screen.queryByRole('button', { name: /Alterar|Salvar|Voltar à regra|Não se aplica|Aplicar|Usar a do processo/ })).toBeNull()

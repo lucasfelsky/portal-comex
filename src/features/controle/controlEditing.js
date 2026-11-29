@@ -238,6 +238,13 @@ export function removeManualItem(items, index) {
   return items.filter((_, position) => position !== index).map((item, position) => ({ ...item, order: position }))
 }
 
+// Remove QUALQUER item (digitado, de Chegadas, da planilha ou do DBCorp), reordenando. Índice inexistente devolve a mesma
+// lista. O item de Chegadas pode voltar no "Atualizar" pelo processo; quem chama pede a confirmação.
+export function removeItem(items, index) {
+  if (!Array.isArray(items) || index < 0 || index >= items.length) return items
+  return items.filter((_, position) => position !== index).map((item, position) => ({ ...item, order: position }))
+}
+
 export function canAddItem(items) {
   return items.length < CONTROL_MAX_ITEMS
 }
