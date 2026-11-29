@@ -271,7 +271,7 @@ export default function ControlListPage({ todayKey: todayKeyProp }) {
                 <th>ETD → ETA</th>
                 <th className="r">Kg líquidos</th>
                 <th className="r">Custo op. R$</th>
-                <th className="r">Net/kg op.</th>
+                <th className="r">Adicional CFR US$</th>
                 <th>Prazos</th>
                 <th>Chegadas</th>
               </tr>
@@ -310,7 +310,7 @@ export default function ControlListPage({ todayKey: todayKeyProp }) {
                       {result.totals.operationalBrl === null ? '–' : formatNumber(result.totals.operationalBrl, 0)}
                     </td>
                     <td className="r ctl-num">
-                      <b>{result.totals.netKgBrl === null ? '–' : formatNumber(result.totals.netKgBrl, 2)}</b>
+                      <b>{result.quantities.itemsKg > 0 ? formatNumber(result.freight.cfrAddPerKgUsd, 4) : '–'}</b>
                     </td>
                     <td>
                       {dots.length > 0 ? (

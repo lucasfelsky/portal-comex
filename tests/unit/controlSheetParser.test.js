@@ -1,6 +1,7 @@
 // Leitor de aba da planilha (C2): 100% sintetico. As abas sao montadas aqui, celula a celula, com nomes ficticios.
 import { describe, expect, it } from 'vitest'
 import * as XLSX from 'xlsx'
+import { computeControl } from '../../src/features/controle/controlEngine.js'
 import { validateControlDraft } from '../../src/features/controle/controlModel.js'
 import { isControlSheetName, parseControlSheet } from '../../src/features/controle/controlSheetParser.js'
 
@@ -174,6 +175,27 @@ describe('linhas de custo: as 5 bases + override', () => {
 
   it('nada casa -> BRL por embarque com o valor de AD e override', () => {
     expect(byLabel('Logistic Fee')).toMatchObject({ currency: 'BRL', basis: 'shipment', value: 999, override: true })
+  })
+
+  it('AB com valor e AD vazia: a linha entra no custo normalmente (US$ por contêiner), dentro da base do IOF', () => {
+    // A planilha não soma a linha no custo (AD vazia), mas a fórmula do IOF (AB23) a inclui. O Portal soma nos dois.
+    const sheet = fclSheet({
+      AA17: 'TERMINAL SECURITY CHARGE', AB17: 40,
+      AB23: { v: 47, f: '(AB10+AB11+AB8+AB17)*0.035' },
+    })
+    const { control: withLine } = parse(sheet)
+    const line = withLine.operationalCosts.find((cost) => cost.label === 'TERMINAL SECURITY CHARGE')
+    expect(line).toMatchObject({ currency: 'USD', basis: 'container', value: 40, override: false, iofBase: true })
+    const result = computeControl(withLine, withLine.tariffs)
+    const costLine = result.operational.lines.find((item) => item.label === 'TERMINAL SECURITY CHARGE')
+    // 40 US$ x 2 contêineres x PTAX com margem (5,5)
+    expect(costLine.brl).toBeCloseTo(40 * 2 * 5.5, 6)
+  })
+
+  it('AB com valor e AD com número (mesmo 0) continua pela regra antiga: só AD vazia muda', () => {
+    const sheet = fclSheet({ AA17: 'TAXA QUALQUER', AB17: 40, AD17: 0 })
+    const { control } = parse(sheet)
+    expect(control.operationalCosts.find((cost) => cost.label === 'TAXA QUALQUER')).toMatchObject({ currency: 'BRL', basis: 'shipment', value: 0, override: true })
   })
 
   it('linha zerada entra com valor 0 (alimenta "N linhas sem valor")', () => {
