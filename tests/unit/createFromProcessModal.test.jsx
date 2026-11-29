@@ -62,6 +62,9 @@ describe('CreateFromProcessModal', () => {
     const user = userEvent.setup()
     renderModal()
     await screen.findByRole('button', { name: 'Criar controle de TESTE FCL 001-26' })
+    // o Modal move o foco para o 1º botão 30 ms depois de abrir: espera isso antes de digitar (senão, em máquina lenta,
+    // o foco sai do campo no meio da digitação e o texto se perde)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Fechar' })).toHaveFocus())
     await user.type(screen.getByLabelText('Buscar processo'), 'agua')
     // a lista filtra após o último caractere: espera (no CI, com a máquina carregada, o filtro chegava depois da checagem)
     await waitFor(() => expect(screen.queryByText('TESTE FCL 001-26')).toBeNull())

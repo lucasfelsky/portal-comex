@@ -83,6 +83,8 @@ describe('LinkToProcessModal', () => {
     const user = userEvent.setup()
     renderModal()
     await screen.findByRole('button', { name: 'Vincular a ZETA SEA 777-26' })
+    // o Modal move o foco para o 1º botão 30 ms depois de abrir: espera antes de digitar
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Fechar' })).toHaveFocus())
     await user.type(screen.getByRole('searchbox', { name: 'Buscar processo' }), 'zeta')
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Vincular a ALFA SEA 901-26' })).toBeNull())
     expect(screen.getByRole('button', { name: 'Vincular a ZETA SEA 777-26' })).toBeInTheDocument()
