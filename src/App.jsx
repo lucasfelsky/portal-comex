@@ -46,6 +46,16 @@ const AdminCargoReportRecipientsPanel = lazyWithRetry(
   () => import('./features/admin/AdminCargoReportRecipientsPanel'),
   'admin-cargo-report-panel'
 )
+const ControlListPage = lazyWithRetry(() => import('./features/controle/ControlListPage'), 'control-list-page')
+const ControlDetailPage = lazyWithRetry(() => import('./features/controle/ControlDetailPage'), 'control-detail-page')
+const ControlImportPage = lazyWithRetry(() => import('./features/controle/ControlImportPage'), 'control-import-page')
+const ControlWashesPage = lazyWithRetry(() => import('./features/controle/ControlWashesPage'), 'control-washes-page')
+const ControlPrazosPage = lazyWithRetry(() => import('./features/controle/ControlPrazosPage'), 'control-prazos-page')
+const ControlAnalisesPage = lazyWithRetry(() => import('./features/controle/ControlAnalisesPage'), 'control-analises-page')
+const AdminControlParametersPanel = lazyWithRetry(
+  () => import('./features/admin/AdminControlParametersPanel'),
+  'admin-control-parameters-panel'
+)
 const DashboardPage = lazyWithRetry(() => import('./pages/DashboardPage'), 'dashboard-page')
 const LoginPage = lazyWithRetry(() => import('./pages/LoginPage'), 'login-page')
 const NewsPage = lazyWithRetry(() => import('./pages/NewsPage'), 'news-page')
@@ -98,6 +108,54 @@ export default function App() {
           <Route path="/menu" element={<MenuPage />} />
           <Route path="/conferencia" element={<ConferencePage />} />
           <Route
+            path="/controle"
+            element={
+              <ProtectedRoute requireRole="admin">
+                <ControlListPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/controle/importar"
+            element={
+              <ProtectedRoute requireRole="admin">
+                <ControlImportPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/prazos"
+            element={
+              <ProtectedRoute requireRole="admin">
+                <ControlPrazosPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/analises"
+            element={
+              <ProtectedRoute requireRole="admin">
+                <ControlAnalisesPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/lavacoes"
+            element={
+              <ProtectedRoute requireRole="admin">
+                <ControlWashesPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/controle/:controlId"
+            element={
+              <ProtectedRoute requireRole="admin">
+                <ControlDetailPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="/admin"
             element={
               <ProtectedRoute requireRole="admin">
@@ -113,6 +171,7 @@ export default function App() {
             <Route path="lead-time" element={<AdminLeadTimePanel />} />
             <Route path="suporte" element={<AdminSupportPanel />} />
             <Route path="relatorio-carga" element={<AdminCargoReportRecipientsPanel />} />
+            <Route path="controle-parametros" element={<AdminControlParametersPanel />} />
           </Route>
           <Route path="*" element={<NotFoundPage />} />
         </Route>

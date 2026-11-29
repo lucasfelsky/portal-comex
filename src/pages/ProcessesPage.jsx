@@ -1477,6 +1477,12 @@ export default function ProcessesPage() {
       // `saveProcess`) - o atalho manual "Carga recebida -> estoque" saiu
       // daqui de proposito (ver PLAN.md D-B consequencia 3).
       const saved = await saveProcess(payload, profile)
+      // C5.3 (Controle): devolução do vazio registrada -> nasce a lavação em Lavações. Só admin (acima), no navegador,
+      // sem bloquear o save; se falhar, avisa e a reconciliação refaz ao abrir /lavacoes.
+      import('../features/controle/washSync')
+        .then(({ runWashSyncAfterProcessSave }) => runWashSyncAfterProcessSave({ before: selectedProcess, after: saved, actor: profile }))
+        .then((result) => result?.created > 0 && toast.success('Lavação do contêiner registrada em Controle › Lavações.'))
+        .catch(() => toast.warning('Processo salvo, mas a lavação do contêiner não foi registrada. Ela será refeita ao abrir Lavações.'))
       await refreshProcesses(saved.id)
       setDraft(saved)
       setViewMode('detail')

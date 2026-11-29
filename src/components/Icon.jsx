@@ -429,6 +429,32 @@ const ICONS = {
       <path d="M8 14h8v6H8z" />
     </>
   ),
+  // C2 do Controle: livro-caixa do mock-up v6 (ICON.ledger).
+  ledger: (
+    <>
+      <rect x="4" y="3" width="16" height="18" rx="2" />
+      <path d="M8 7h8M8 11h2M12 11h2M8 15h2M12 15h2M16 11v4" />
+    </>
+  ),
+  // C5 do Controle: gota da lavagem de contêiner (ICON.drop do mock-up v6).
+  drop: <path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z" />,
+  // C9 do Controle: seta "antes → depois" do Histórico (ICON.arrow do mock-up v8).
+  arrow: <path d="M5 12h14M13 6l6 6-6 6" />,
+  // C8 do Controle: barras de Análises (ICON.chart do mock-up v8).
+  chart: <path d="M4 20V11M10 20V5M16 20v-6M22 20H2" />,
+  // C3 do Controle: vínculo e sincronia do mock-up v6 (ICON.link e ICON.sync).
+  link: (
+    <>
+      <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" />
+      <path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />
+    </>
+  ),
+  sync: (
+    <>
+      <path d="M20 11a8 8 0 0 0-14-4M4 5v4h4" />
+      <path d="M4 13a8 8 0 0 0 14 4M20 19v-4h-4" />
+    </>
+  ),
 }
 
 export default function Icon({ name, size = 18, className = '', strokeWidth = 1.75, ...rest }) {

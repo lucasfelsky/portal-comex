@@ -39,6 +39,14 @@ describe('Icon', () => {
       'bell-slash', 'sliders', 'mail', 'clock', 'eye', 'eye-off', 'more', 'robot',
       // Sidebar recolhivel: ladrilho do card "Solicitar uma cotacao".
       'file-plus',
+      // C2 do Controle.
+      'ledger',
+      // C3 do Controle.
+      'link', 'sync',
+      // C5 do Controle.
+      'drop',
+      // C8 e C9 do Controle.
+      'chart', 'arrow',
     ]
     for (const name of KNOWN) {
       const { container } = render(<Icon name={name} />)

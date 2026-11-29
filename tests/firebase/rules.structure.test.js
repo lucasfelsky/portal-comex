@@ -435,6 +435,15 @@ describe('firestore.rules structure', () => {
       // PR 3 (Importar do DBCorp): referencia do ERP, so admin.
       'erpSnapshots',
       'erpProcessHints',
+      // C1 do Controle: tarifas por vigencia e controles, so admin.
+      'controlTariffs',
+      'controls',
+      // C4 do Controle: precos do FUP do DBCorp por pedido (excecao D-2), so admin.
+      'controlFupPrices',
+      // C5 do Controle: lavagens de conteiner, so admin.
+      'controlWashes',
+      // C9 do Controle: historico de alteracoes do controle, so admin, so acrescimo.
+      'controlHistory',
     ]
 
     for (const collection of expectedCollections) {
@@ -972,6 +981,411 @@ describe('firestore.rules structure', () => {
           expect(condition === 'false' || condition.startsWith('isAdmin()'), `${collection}: ${condition}`).toBe(true)
         }
       }
+    })
+  })
+
+  describe('Controle (C1) — controls / controlTariffs (só admin)', () => {
+    const readFunction = (name) => {
+      const match = rules.match(new RegExp(`function\\s+${name}\\s*\\([^)]*\\)\\s*\\{([\\s\\S]*?)\\n\\s{4}\\}`))
+      expect(match, `function ${name} nao encontrada`).not.toBeNull()
+      return match[1]
+    }
+    const readMatch = (collection) => {
+      const match = rules.match(new RegExp(`match\\s+/${collection}/\\{[a-zA-Z]+\\}\\s*\\{([\\s\\S]*?)\\n\\s{4}\\}`))
+      expect(match, `match /${collection} nao encontrado`).not.toBeNull()
+      return match[1]
+    }
+    const parseKeys = (text) => [...text.matchAll(/'([^']+)'/g)].map((m) => m[1]).sort()
+    const firstList = (body, method) => {
+      const match = body.match(new RegExp(`keys\\(\\)\\.${method}\\(\\[([^\\]]*)\\]\\)`))
+      expect(match, `${method} nao encontrado`).not.toBeNull()
+      return parseKeys(match[1])
+    }
+
+    it('controlTariffs: read so isAdmin(), create/update validados e delete: if false', () => {
+      const body = readMatch('controlTariffs')
+      expect(body).toMatch(/allow\s+read:\s*if\s+isAdmin\s*\(\s*\)\s*;/)
+      expect(body).toMatch(
+        /allow\s+create,\s*update:\s*if\s+isAdmin\s*\(\s*\)\s*&&\s*isValidControlTariff\s*\(\s*tariffId\s*\)\s*;/
+      )
+      expect(body).toMatch(/allow\s+delete:\s*if\s+false\s*;/)
+    })
+
+    it('controls: read so isAdmin(), update exige processId != null (historico e somente leitura) e delete: if false', () => {
+      const body = readMatch('controls')
+      expect(body).toMatch(/allow\s+read:\s*if\s+isAdmin\s*\(\s*\)\s*;/)
+      expect(body).toMatch(
+        /allow\s+create:\s*if\s+isAdmin\s*\(\s*\)\s*&&\s*isValidControl\s*\(\s*controlId\s*\)\s*;/
+      )
+      expect(body).toMatch(
+        /allow\s+update:\s*if\s+isAdmin\s*\(\s*\)\s*&&\s*resource\.data\.processId\s*!=\s*null\s*&&\s*isValidControl\s*\(\s*controlId\s*\)\s*;/
+      )
+      expect(body).toMatch(/allow\s+delete:\s*if\s+false\s*;/)
+    })
+
+    it('nenhum perfil alem de admin entra nos 2 blocos (sem isLogistics/isDocumentReader/isApprovedUser sozinhos)', () => {
+      for (const collection of ['controlTariffs', 'controls']) {
+        const body = readMatch(collection)
+        expect(body, collection).not.toMatch(/isLogistics/)
+        expect(body, collection).not.toMatch(/isDocumentReader/)
+        expect(body, collection).not.toMatch(/isApprovedUser/)
+        const conditions = [...body.matchAll(/allow\s+[a-z, ]+:\s*if\s+([^;]*);/g)].map((match) =>
+          match[1].replace(/\s+/g, ' ').trim()
+        )
+        expect(conditions.length, collection).toBe(collection === 'controls' ? 4 : 3)
+        for (const condition of conditions) {
+          expect(condition === 'false' || condition.startsWith('isAdmin()'), `${collection}: ${condition}`).toBe(true)
+        }
+      }
+    })
+
+    it('os 2 blocos ficam antes do catch-all match /{document=**}', () => {
+      const catchAll = rules.indexOf('match /{document=**}')
+      expect(catchAll).toBeGreaterThan(-1)
+      expect(rules.indexOf('match /controlTariffs/')).toBeLessThan(catchAll)
+      expect(rules.indexOf('match /controls/')).toBeLessThan(catchAll)
+    })
+
+    it('isValidControlTariff: hasOnly das 9 chaves, hasAll das 8 sem note, trava de revision e id deterministico', () => {
+      const body = readFunction('isValidControlTariff')
+      const all9 = [
+        'schemaVersion', 'revision', 'table', 'validFrom', 'values', 'note',
+        'updatedAt', 'updatedById', 'updatedByName',
+      ]
+      expect(firstList(body, 'hasOnly')).toEqual([...all9].sort())
+      expect(firstList(body, 'hasAll')).toEqual(all9.filter((key) => key !== 'note').sort())
+      expect(body).toMatch(/request\.resource\.data\.schemaVersion\s*==\s*1/)
+      expect(body).toMatch(/revision\s*==\s*\(resource\s*==\s*null\s*\?\s*1\s*:\s*resource\.data\.revision\s*\+\s*1\)/)
+      expect(body).toMatch(/tariffId\s*==\s*request\.resource\.data\.table\s*\+\s*'_'\s*\+\s*request\.resource\.data\.validFrom/)
+      expect(body).toMatch(/updatedAt\s*==\s*request\.time/)
+      expect(body).toMatch(/updatedById\s*==\s*request\.auth\.uid/)
+      expect(body).toMatch(/updatedByName\.size\(\)\s*<\s*121/)
+      expect(body).toMatch(/isValidControlTariffValues\s*\(\s*\)/)
+    })
+
+    it('isValidControl: hasOnly das 26 chaves, hasAll das 13, tetos de lista e autoria', () => {
+      const body = readFunction('isValidControl')
+      const all26 = [
+        'schemaVersion', 'revision', 'processId', 'processRef', 'sheetName', 'status', 'kind',
+        'dangerousGoods', 'incoterm', 'pod', 'ptax', 'tariffs', 'items', 'draft', 'packingList',
+        'operationalCosts', 'insurance', 'deadlines', 'notes', 'source', 'createdAt',
+        'createdById', 'createdByName', 'updatedAt', 'updatedById', 'updatedByName',
+      ]
+      const required13 = [
+        'schemaVersion', 'revision', 'processId', 'processRef', 'status', 'kind', 'items',
+        'source', 'createdAt', 'createdById', 'updatedAt', 'updatedById', 'updatedByName',
+      ]
+      expect(firstList(body, 'hasOnly')).toEqual([...all26].sort())
+      expect(firstList(body, 'hasAll')).toEqual([...required13].sort())
+      expect(all26).toHaveLength(26)
+      expect(required13).toHaveLength(13)
+      expect(body).toMatch(/items\.size\(\)\s*<=\s*500/)
+      expect(body).toMatch(/packingList\.size\(\)\s*<=\s*200/)
+      expect(body).toMatch(/operationalCosts\.size\(\)\s*<=\s*40/)
+      expect(body).toMatch(/tariffs\.size\(\)\s*<=\s*10/)
+      expect(body).toMatch(/processId\s*==\s*controlId/)
+      expect(body).toMatch(/\^hist-\[a-z0-9-\]\{1,120\}\$/)
+      expect(body).toMatch(/notes\.size\(\)\s*<=\s*2000/)
+      expect(body).toMatch(/sheetName\.size\(\)\s*<=\s*40/)
+      expect(body).toMatch(/dangerousGoods\s+is\s+bool/)
+      expect(body).toMatch(/updatedAt\s*==\s*request\.time/)
+      expect(body).toMatch(/updatedById\s*==\s*request\.auth\.uid/)
+      expect(body).toMatch(/updatedByName\.size\(\)\s*<\s*121/)
+      expect(body).toMatch(/createdAt\s*==\s*request\.time/)
+      expect(body).toMatch(/createdAt\s*==\s*resource\.data\.createdAt/)
+      expect(body).toMatch(/processId\s*==\s*resource\.data\.processId/)
+      expect(body).toMatch(/source\s*==\s*resource\.data\.source/)
+    })
+  })
+
+  describe('Controle FUP (C4) — controlFupPrices (só admin, exceção D-2)', () => {
+    const readFunction = (name) => {
+      const match = rules.match(new RegExp(`function\\s+${name}\\s*\\([^)]*\\)\\s*\\{([\\s\\S]*?)\\n\\s{4}\\}`))
+      expect(match, `function ${name} nao encontrada`).not.toBeNull()
+      return match[1]
+    }
+    const readMatch = (collection) => {
+      const match = rules.match(new RegExp(`match\\s+/${collection}/\\{[a-zA-Z]+\\}\\s*\\{([\\s\\S]*?)\\n\\s{4}\\}`))
+      expect(match, `match /${collection} nao encontrado`).not.toBeNull()
+      return match[1]
+    }
+    const keysOf = (body, method) => {
+      const match = body.match(new RegExp(`keys\\(\\)\\.${method}\\(\\[([^\\]]*)\\]\\)`))
+      expect(match, `${method} nao encontrado`).not.toBeNull()
+      return [...match[1].matchAll(/'([^']+)'/g)].map((m) => m[1]).sort()
+    }
+    const all9 = [
+      'schemaVersion', 'revision', 'pedido', 'lines', 'importId', 'fileName',
+      'importedAt', 'importedById', 'importedByName',
+    ]
+
+    it('read so isAdmin(), create/update validados por isValidControlFupPrice(docId) e delete: if false', () => {
+      const body = readMatch('controlFupPrices')
+      expect(body).toMatch(/allow\s+read:\s*if\s+isAdmin\s*\(\s*\)\s*;/)
+      expect(body).toMatch(
+        /allow\s+create,\s*update:\s*if\s+isAdmin\s*\(\s*\)\s*&&\s*isValidControlFupPrice\s*\(\s*docId\s*\)\s*;/
+      )
+      expect(body).toMatch(/allow\s+delete:\s*if\s+false\s*;/)
+    })
+
+    it('nenhum perfil alem de admin entra no bloco (sem isLogistics/isDocumentReader/isApprovedUser)', () => {
+      const body = readMatch('controlFupPrices')
+      expect(body).not.toMatch(/isLogistics/)
+      expect(body).not.toMatch(/isDocumentReader/)
+      expect(body).not.toMatch(/isApprovedUser/)
+      const conditions = [...body.matchAll(/allow\s+[a-z, ]+:\s*if\s+([^;]*);/g)].map((match) => match[1].replace(/\s+/g, ' ').trim())
+      expect(conditions).toHaveLength(3)
+      for (const condition of conditions) expect(condition === 'false' || condition.startsWith('isAdmin()'), condition).toBe(true)
+    })
+
+    it('o bloco fica antes do catch-all e depois de controls (só acréscimo)', () => {
+      const catchAll = rules.indexOf('match /{document=**}')
+      expect(rules.indexOf('match /controlFupPrices/')).toBeGreaterThan(rules.indexOf('match /controls/'))
+      expect(rules.indexOf('match /controlFupPrices/')).toBeLessThan(catchAll)
+      expect(rules.indexOf('function isValidControlFupPrice')).toBeGreaterThan(-1)
+    })
+
+    it('isValidControlFupPrice: hasOnly = hasAll nas 9 chaves, trava de revision, id ped-<pedido> e autoria', () => {
+      const body = readFunction('isValidControlFupPrice')
+      expect(keysOf(body, 'hasOnly')).toEqual([...all9].sort())
+      expect(keysOf(body, 'hasAll')).toEqual([...all9].sort())
+      expect(all9).toHaveLength(9)
+      expect(body).toMatch(/schemaVersion\s*==\s*1/)
+      expect(body).toMatch(/revision\s*==\s*\(resource\s*==\s*null\s*\?\s*1\s*:\s*resource\.data\.revision\s*\+\s*1\)/)
+      expect(body).toMatch(/docId\.matches\('\^ped-\[0-9\]\{1,12\}\$'\)/)
+      expect(body).toMatch(/docId\s*==\s*'ped-'\s*\+\s*request\.resource\.data\.pedido/)
+      expect(body).toMatch(/lines\.size\(\)\s*>=\s*1/)
+      expect(body).toMatch(/lines\.size\(\)\s*<=\s*100/)
+      expect(body).toMatch(/importId\.matches\('\^\[A-Za-z0-9\]\{20\}\$'\)/)
+      expect(body).toMatch(/fileName\.size\(\)\s*<\s*256/)
+      expect(body).toMatch(/importedAt\s*==\s*request\.time/)
+      expect(body).toMatch(/importedById\s*==\s*request\.auth\.uid/)
+      expect(body).toMatch(/importedByName\.size\(\)\s*<\s*121/)
+    })
+
+    it('a funcao nao usa get()/exists() (cabe em lote de 50 por transacao)', () => {
+      const body = readFunction('isValidControlFupPrice').replace(/\/\/[^\n]*/g, '')
+      expect(body).not.toMatch(/\bget\s*\(|\bexists\s*\(/)
+    })
+
+    it('o comentario do bloco registra a EXCECAO D-2 e a limitacao conhecida', () => {
+      const start = rules.indexOf('C4 do Controle: precos do FUP')
+      expect(start).toBeGreaterThan(-1)
+      const comment = rules.slice(start, rules.indexOf('function isValidControlFupPrice'))
+      expect(comment).toContain('EXCECAO D-2')
+      expect(comment).toContain('LIMITACAO CONHECIDA')
+    })
+
+    it('as rules de outras colecoes do ERP continuam sem a colecao de precos (D-2: o ERP nao ve preco)', () => {
+      for (const collection of ['erpSnapshots', 'erpProcessHints']) {
+        expect(readMatch(collection)).not.toMatch(/controlFupPrices|isValidControlFupPrice/)
+      }
+    })
+  })
+
+  describe('Controle Lavações (C5) — controlWashes (só admin)', () => {
+    const readFunction = (name) => {
+      const match = rules.match(new RegExp(`function\\s+${name}\\s*\\([^)]*\\)\\s*\\{([\\s\\S]*?)\\n\\s{4}\\}`))
+      expect(match, `function ${name} nao encontrada`).not.toBeNull()
+      return match[1]
+    }
+    const readMatch = (collection) => {
+      const match = rules.match(new RegExp(`match\\s+/${collection}/\\{[a-zA-Z]+\\}\\s*\\{([\\s\\S]*?)\\n\\s{4}\\}`))
+      expect(match, `match /${collection} nao encontrado`).not.toBeNull()
+      return match[1]
+    }
+    const keysOf = (body, method) => {
+      const match = body.match(new RegExp(`keys\\(\\)\\.${method}\\(\\[([^\\]]*)\\]\\)`))
+      expect(match, `${method} nao encontrado`).not.toBeNull()
+      return [...match[1].matchAll(/'([^']+)'/g)].map((m) => m[1]).sort()
+    }
+    const all19 = [
+      'schemaVersion', 'revision', 'origin', 'processId', 'containerId', 'processRef', 'unit',
+      'returnedAt', 'amountBrl', 'paidAt', 'status', 'notes', 'returnRemoved',
+      'createdAt', 'createdById', 'createdByName', 'updatedAt', 'updatedById', 'updatedByName',
+    ]
+    const required11 = [
+      'schemaVersion', 'revision', 'origin', 'processRef', 'unit', 'status',
+      'createdAt', 'createdById', 'updatedAt', 'updatedById', 'updatedByName',
+    ]
+
+    it('read so isAdmin(), create/update validados por isValidControlWash(washId) e delete: if false', () => {
+      const body = readMatch('controlWashes')
+      expect(body).toMatch(/allow\s+read:\s*if\s+isAdmin\s*\(\s*\)\s*;/)
+      expect(body).toMatch(/allow\s+create,\s*update:\s*if\s+isAdmin\s*\(\s*\)\s*&&\s*isValidControlWash\s*\(\s*washId\s*\)\s*;/)
+      expect(body).toMatch(/allow\s+delete:\s*if\s+false\s*;/)
+    })
+
+    it('nenhum perfil alem de admin entra no bloco (sem isLogistics/isDocumentReader/isApprovedUser)', () => {
+      const body = readMatch('controlWashes')
+      expect(body).not.toMatch(/isLogistics/)
+      expect(body).not.toMatch(/isDocumentReader/)
+      expect(body).not.toMatch(/isApprovedUser/)
+      const conditions = [...body.matchAll(/allow\s+[a-z, ]+:\s*if\s+([^;]*);/g)].map((match) => match[1].replace(/\s+/g, ' ').trim())
+      expect(conditions).toHaveLength(3)
+      for (const condition of conditions) expect(condition === 'false' || condition.startsWith('isAdmin()'), condition).toBe(true)
+    })
+
+    it('o bloco fica antes do catch-all e depois de controlFupPrices (só acréscimo)', () => {
+      const catchAll = rules.indexOf('match /{document=**}')
+      expect(rules.indexOf('match /controlWashes/')).toBeGreaterThan(rules.indexOf('match /controlFupPrices/'))
+      expect(rules.indexOf('match /controlWashes/')).toBeLessThan(catchAll)
+      expect(rules.indexOf('function isValidControlWash')).toBeGreaterThan(-1)
+    })
+
+    it('isValidControlWash: hasOnly das 19 chaves, hasAll das 11, trava de revision e autoria', () => {
+      const body = readFunction('isValidControlWash')
+      expect(all19).toHaveLength(19)
+      expect(required11).toHaveLength(11)
+      expect(keysOf(body, 'hasOnly')).toEqual([...all19].sort())
+      expect(keysOf(body, 'hasAll')).toEqual([...required11].sort())
+      expect(body).toMatch(/schemaVersion\s*==\s*1/)
+      expect(body).toMatch(/revision\s+is\s+int/)
+      expect(body).toMatch(/revision\s*==\s*\(resource\s*==\s*null\s*\?\s*1\s*:\s*resource\.data\.revision\s*\+\s*1\)/)
+      expect(body).toMatch(/updatedAt\s*==\s*request\.time/)
+      expect(body).toMatch(/updatedById\s*==\s*request\.auth\.uid/)
+      expect(body).toMatch(/updatedByName\.size\(\)\s*<\s*121/)
+      expect(body).toMatch(/createdAt\s*==\s*request\.time/)
+      expect(body).toMatch(/createdById\s*==\s*request\.auth\.uid/)
+      expect(body).toMatch(/createdAt\s*==\s*resource\.data\.createdAt/)
+      expect(body).toMatch(/createdById\s*==\s*resource\.data\.createdById/)
+    })
+
+    it('isValidControlWash: 3 formatos de id, origens, status, datas e tetos', () => {
+      const body = readFunction('isValidControlWash')
+      expect(body).toMatch(/origin\s+in\s+\['auto',\s*'planilha',\s*'manual'\]/)
+      expect(body).toMatch(/washId\s*==\s*request\.resource\.data\.processId\s*\+\s*'__'\s*\+\s*request\.resource\.data\.containerId/)
+      expect(body).toMatch(/washId\.size\(\)\s*<\s*201/)
+      expect(body).toMatch(/washId\.matches\('\^hist-\[a-z0-9-\]\{1,80\}\$'\)/)
+      expect(body).toMatch(/washId\.matches\('\^man-\[A-Za-z0-9\]\{20\}\$'\)/)
+      expect(body).toMatch(/processId\.size\(\)\s*<\s*129/)
+      expect(body).toMatch(/containerId\.size\(\)\s*<\s*65/)
+      expect(body).toMatch(/processRef\.size\(\)\s*<\s*121/)
+      expect(body).toMatch(/unit\.size\(\)\s*>=\s*1/)
+      expect(body).toMatch(/unit\.size\(\)\s*<\s*21/)
+      expect(body).toMatch(/notes\.size\(\)\s*<\s*501/)
+      expect(body).toMatch(/amountBrl\s*>=\s*0/)
+      expect(body).toMatch(/amountBrl\s*<=\s*1000000/)
+      expect(body).toMatch(/returnRemoved\s+is\s+bool/)
+      expect(body).toMatch(/createdByName\.size\(\)\s*<\s*121/)
+      expect(body).toMatch(/processRef\s+is\s+string/)
+      expect(body).toMatch(/amountBrl\s+is\s+number/)
+      expect(body).toMatch(/origin\s*==\s*'auto'\s*&&\s*request\.resource\.data\.processId\s+is\s+string\s*&&\s*request\.resource\.data\.containerId\s+is\s+string/)
+      const dates = body.match(/\^20\[0-9\]\{2\}-\(0\[1-9\]\|1\[0-2\]\)-\(0\[1-9\]\|\[12\]\[0-9\]\|3\[01\]\)\$/g) ?? []
+      expect(dates).toHaveLength(2)
+      expect(body).toMatch(/status\s+in\s+\['devolucao-pendente',\s*'isencao-solicitada',\s*'termo-enviado',\s*'nf-recebida',\s*'enviado-pagamento',\s*'pago',\s*'isento',\s*'sem-lavacao'\]/)
+    })
+
+    it('origem, processId e containerId sao imutaveis no update', () => {
+      const body = readFunction('isValidControlWash')
+      expect(body).toMatch(/origin\s*==\s*resource\.data\.origin/)
+      expect(body).toMatch(/get\('processId',\s*null\)\s*==\s*resource\.data\.get\('processId',\s*null\)/)
+      expect(body).toMatch(/get\('containerId',\s*null\)\s*==\s*resource\.data\.get\('containerId',\s*null\)/)
+    })
+
+    it('a funcao nao usa get()/exists() de documento (cabe em lote de 20 por transacao)', () => {
+      const body = readFunction('isValidControlWash').replace(/\/\/[^\n]*/g, '').replace(/data\.get\(/g, 'data.value(')
+      expect(body).not.toMatch(/\bget\s*\(|\bexists\s*\(/)
+    })
+
+    it('os tetos usam a forma < N+1 para nao colidir com as contagens <= N do teste de paridade do ERP', () => {
+      const body = readFunction('isValidControlWash')
+      expect(body).not.toMatch(/size\(\)\s*<=/)
+    })
+
+    it('as rules de outras colecoes do ERP e do Controle nao citam a colecao de lavagens', () => {
+      for (const collection of ['erpSnapshots', 'erpProcessHints', 'controls', 'controlTariffs', 'controlFupPrices']) {
+        expect(readMatch(collection)).not.toMatch(/controlWashes|isValidControlWash/)
+      }
+    })
+  })
+  describe('Controle Histórico (C9) — controlHistory (só admin, só acréscimo)', () => {
+    const readFunction = (name) => {
+      const match = rules.match(new RegExp(`function\\s+${name}\\s*\\([^)]*\\)\\s*\\{([\\s\\S]*?)\\n\\s{4}\\}`))
+      expect(match, `function ${name} nao encontrada`).not.toBeNull()
+      return match[1]
+    }
+    const readMatch = (collection) => {
+      const match = rules.match(new RegExp(`match\\s+/${collection}/\\{[a-zA-Z]+\\}\\s*\\{([\\s\\S]*?)\\n\\s{4}\\}`))
+      expect(match, `match /${collection} nao encontrado`).not.toBeNull()
+      return match[1]
+    }
+    const keysOf = (body, method) => {
+      const match = body.match(new RegExp(`keys\\(\\)\\.${method}\\(\\[([^\\]]*)\\]\\)`))
+      expect(match, `${method} nao encontrado`).not.toBeNull()
+      return [...match[1].matchAll(/'([^']+)'/g)].map((m) => m[1]).sort()
+    }
+    const all12 = ['schemaVersion', 'controlId', 'revision', 'kind', 'auto', 'event', 'summary', 'changes', 'truncated', 'actorId', 'actorName', 'at']
+    const required10 = ['schemaVersion', 'controlId', 'revision', 'kind', 'auto', 'summary', 'changes', 'truncated', 'actorId', 'at']
+
+    it('read so isAdmin(), create validado por isValidControlHistory(historyId) e update/delete: if false (só acréscimo)', () => {
+      const body = readMatch('controlHistory')
+      expect(body).toMatch(/allow\s+read:\s*if\s+isAdmin\s*\(\s*\)\s*;/)
+      expect(body).toMatch(/allow\s+create:\s*if\s+isAdmin\s*\(\s*\)\s*&&\s*isValidControlHistory\s*\(\s*historyId\s*\)\s*;/)
+      expect(body).toMatch(/allow\s+update,\s*delete:\s*if\s+false\s*;/)
+    })
+
+    it('nenhum perfil além de admin entra no bloco (sem isLogistics/isDocumentReader/isApprovedUser)', () => {
+      const body = readMatch('controlHistory')
+      expect(body).not.toMatch(/isLogistics|isDocumentReader|isApprovedUser/)
+      const conditions = [...body.matchAll(/allow\s+[a-z, ]+:\s*if\s+([^;]*);/g)].map((match) => match[1].replace(/\s+/g, ' ').trim())
+      expect(conditions).toHaveLength(3)
+      for (const condition of conditions) expect(condition === 'false' || condition.startsWith('isAdmin()'), condition).toBe(true)
+      expect(body).not.toMatch(/allow\s+(write|update|delete)[^;]*if\s+(?!false)/)
+    })
+
+    it('o bloco fica antes do catch-all e depois de controlWashes (só acréscimo)', () => {
+      const catchAll = rules.indexOf('match /{document=**}')
+      expect(rules.indexOf('match /controlHistory/')).toBeGreaterThan(rules.indexOf('match /controlWashes/'))
+      expect(rules.indexOf('match /controlHistory/')).toBeLessThan(catchAll)
+      expect(rules.indexOf('function isValidControlHistory')).toBeGreaterThan(rules.indexOf('match /controlWashes/'))
+    })
+
+    it('isValidControlHistory: hasOnly das 12 chaves e hasAll das 10 (event e actorName opcionais)', () => {
+      const body = readFunction('isValidControlHistory')
+      expect(all12).toHaveLength(12)
+      expect(required10).toHaveLength(10)
+      expect(keysOf(body, 'hasOnly')).toEqual([...all12].sort())
+      expect(keysOf(body, 'hasAll')).toEqual([...required10].sort())
+    })
+
+    it('isValidControlHistory: id controlId__r<revisão>, tipos, tetos e autoria', () => {
+      const body = readFunction('isValidControlHistory')
+      expect(body).toMatch(/schemaVersion\s*==\s*1/)
+      expect(body).toMatch(/historyId\s*==\s*request\.resource\.data\.controlId\s*\+\s*'__r'\s*\+\s*string\(request\.resource\.data\.revision\)/)
+      expect(body).toMatch(/revision\s+is\s+int/)
+      expect(body).toMatch(/revision\s*>=\s*1/)
+      expect(body).toMatch(/kind\s+in\s+\['criacao',\s*'importacao',\s*'valores',\s*'cambio',\s*'packing',\s*'draft',\s*'prazos',\s*'vinculo'\]/)
+      expect(body).toMatch(/auto\s+is\s+bool/)
+      expect(body).toMatch(/truncated\s+is\s+bool/)
+      expect(body).toMatch(/controlId\.size\(\)\s*>=\s*1/)
+      expect(body).toMatch(/controlId\.size\(\)\s*<=\s*128/)
+      expect(body).toMatch(/event\.size\(\)\s*<=\s*40/)
+      expect(body).toMatch(/summary\.size\(\)\s*>=\s*1/)
+      expect(body).toMatch(/summary\.size\(\)\s*<=\s*300/)
+      expect(body).toMatch(/changes\s+is\s+list/)
+      expect(body).toMatch(/changes\.size\(\)\s*<=\s*30/)
+      expect(body).toMatch(/actorName\.size\(\)\s*<=\s*120/)
+      expect(body).toMatch(/actorId\s*==\s*request\.auth\.uid/)
+      expect(body).toMatch(/at\s*==\s*request\.time/)
+    })
+
+    it('o registro só vale junto com o controle: getAfter confere a revisão gravada (1 acesso por registro)', () => {
+      const body = readFunction('isValidControlHistory').replace(/\/\/[^\n]*/g, '')
+      expect(body).toMatch(/getAfter\(\/databases\/\$\(database\)\/documents\/controls\/\$\(request\.resource\.data\.controlId\)\)\.data\.revision\s*==\s*request\.resource\.data\.revision/)
+      expect((body.match(/\bgetAfter\s*\(/g) ?? []).length).toBe(1)
+      expect(body).not.toMatch(/\bget\s*\(|\bexists\s*\(/)
+    })
+
+    it('as outras coleções do Controle não citam o histórico', () => {
+      for (const collection of ['controls', 'controlTariffs', 'controlFupPrices', 'controlWashes']) {
+        expect(readMatch(collection)).not.toMatch(/controlHistory|isValidControlHistory/)
+      }
+    })
+
+    it('a coleção só recebe acréscimo: nenhuma outra regra de create/update/delete a menciona', () => {
+      expect(rules.match(/controlHistory/g).length).toBeGreaterThan(0)
+      expect(rules.match(/match\s+\/controlHistory\//g)).toHaveLength(1)
     })
   })
 })

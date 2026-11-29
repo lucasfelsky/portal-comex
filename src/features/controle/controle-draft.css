@@ -1,0 +1,331 @@
+/* C3 do Controle: aba Draft (grade do packing list + conferência com o draft do BL) e aba "Controle" no processo.
+   Portado de mockup-controle-v6.src.html (linhas 124-133, 141, 182-193), com os tokens do app
+   (--border = --line, --border-strong = --line-strong) e prefixo ctl-. Não cresce controle.css nem styles.css. */
+
+.ctl-cell {
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  font: inherit;
+  font-size: 13.5px;
+  color: inherit;
+  padding: 6px 8px;
+  border-radius: 8px;
+  min-width: 60px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ctl-cell:hover:not(:disabled):not([readonly]) {
+  border-color: var(--border-strong);
+}
+
+.ctl-cell:focus {
+  border-color: var(--primary-700);
+  background: var(--surface);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--primary-50);
+}
+
+.ctl-cell--r {
+  text-align: right;
+}
+
+.ctl-cell--po {
+  font-family: var(--font-mono);
+  min-width: 120px;
+}
+
+.ctl-pastebar {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 10px 20px;
+  color: var(--ink-soft);
+  font-size: 13px;
+  background: var(--surface-alt);
+  border-block: 1px solid var(--border);
+}
+
+.ctl-pastebar > span:first-child {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex: 1 1 260px;
+}
+
+.ctl-pastebar svg {
+  flex: none;
+  color: var(--primary-700);
+}
+
+.ctl-xbtn {
+  border: 0;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 18px;
+  line-height: 1;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.ctl-xbtn:hover:not(:disabled),
+.ctl-xbtn:focus-visible {
+  background: var(--danger-50);
+  color: var(--danger);
+}
+
+.ctl-field {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+
+.ctl-field input {
+  border: 1px solid var(--border-control, var(--border-strong));
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 10px;
+  min-height: 38px;
+  padding: 0 10px;
+  font: inherit;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  width: 100%;
+}
+
+.ctl-field input:disabled {
+  opacity: 0.6;
+}
+
+.ctl-cmp {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+  padding: 10px 0;
+  border-bottom: 1px dashed var(--border);
+}
+
+.ctl-cmp:last-of-type {
+  border-bottom: 0;
+}
+
+.ctl-cmp__calc {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+}
+
+.ctl-alert--ok {
+  background: var(--primary-50);
+  color: var(--primary-700);
+  border-color: var(--primary-700);
+}
+
+.ctl-alert__action {
+  margin-left: auto;
+  flex: none;
+}
+
+.ctl-steps {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ctl-steps li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 11px 14px;
+  background: var(--surface);
+}
+
+.ctl-steps b {
+  display: block;
+  font-size: 13.5px;
+}
+
+.ctl-steps small {
+  color: var(--ink-soft);
+}
+
+.ctl-savebar {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 10px 20px 14px;
+}
+
+.ctl-savebar__state {
+  margin-right: auto;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+
+.ctl-savebar__state--dirty {
+  color: var(--warning-700);
+}
+
+.ctl-src--c {
+  background: var(--info-50);
+  color: var(--info-700);
+}
+
+.ctl-empty-card {
+  text-align: center;
+  padding: 30px 24px;
+}
+
+.ctl-empty-card__icon {
+  display: inline-grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+  background: var(--primary-50);
+  color: var(--primary-700);
+  margin-bottom: 10px;
+}
+
+.ctl-empty-card h3 {
+  justify-content: center;
+  font-size: 17px;
+}
+
+.ctl-empty-card p {
+  color: var(--ink-soft);
+  max-width: 520px;
+  margin: 6px auto 16px;
+}
+
+.ctl-vis-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.ctl-sync-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px 18px;
+  display: grid;
+  gap: 10px;
+}
+
+.ctl-sync-panel ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.ctl-sync-panel li {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  border-bottom: 1px dashed var(--border);
+  padding-bottom: 8px;
+}
+
+.ctl-sync-panel li:last-child {
+  border-bottom: 0;
+}
+
+.ctl-sync-panel__ba {
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+
+.ctl-sync-panel__note {
+  color: var(--warning-700);
+  font-size: 12.5px;
+}
+
+.ctl-sync-panel__actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ctl-fin-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+.ctl-fin-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.ctl-tab-grid {
+  display: grid;
+  gap: 12px;
+}
+
+/* Prazos e lavagem: dois cards lado a lado (como no mock), um embaixo do outro so em tela estreita. */
+.ctl-tab-grid--pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.ctl-tab-grid__full {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 1100px) {
+  .ctl-tab-grid--pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 1100px) {
+  .ctl-cmp {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+/* Linha clicável do modal "Criar a partir de um processo" */
+.ctl-pick {
+  border: 1px solid var(--border, #d8dee4);
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+.ctl-pick:hover,
+.ctl-pick:focus-visible {
+  border-color: var(--primary, #14dda7);
+  background: color-mix(in srgb, var(--primary, #14dda7) 8%, transparent);
+}

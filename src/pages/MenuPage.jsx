@@ -69,6 +69,7 @@ const ADMIN_SHORTCUTS = [
   { to: '/admin/lead-time', label: 'Lead time', icon: 'clock' },
   { to: '/admin/suporte', label: 'Chamados de suporte', icon: 'help', sub: 'Chamados abertos pelos usuários' },
   { to: '/admin/relatorio-carga', label: 'Relatório de Carga', icon: 'mail', sub: 'Aviso por e-mail e tabela Item x Emb.' },
+  { to: '/admin/controle-parametros', label: 'Parâmetros do Controle', icon: 'sliders', sub: 'Tarifas por vigência e PTAX' },
 ]
 
 export default function MenuPage() {

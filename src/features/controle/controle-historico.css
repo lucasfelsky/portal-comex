@@ -1,0 +1,155 @@
+/* C9: aba Histórico do controle (quadro 2 do mock-up v11: .hd-diff, .hd-old, .hd-new, .hd-arrow). Só tokens, claro e escuro. */
+
+.ctl-hd {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ctl-hd .ctl-tw td.ctl-hd-what {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 320px;
+}
+
+.ctl-hd-diff {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 4px;
+  font-size: 13px;
+}
+
+.ctl-hd-label {
+  color: var(--ink-soft);
+  margin-right: 2px;
+}
+
+.ctl-hd-old {
+  color: var(--ink-soft);
+  text-decoration: line-through;
+}
+
+.ctl-hd-arrow {
+  display: inline-flex;
+}
+
+.ctl-hd-arrow svg {
+  width: 14px;
+  height: 14px;
+  color: var(--ink-soft);
+}
+
+.ctl-hd-new {
+  font-weight: 700;
+  color: var(--primary-700);
+}
+
+.ctl-hd-more {
+  color: var(--ink-soft);
+  font-style: italic;
+}
+
+.ctl-hd-details summary {
+  cursor: pointer;
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--primary-700);
+}
+
+.ctl-hd-details summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.ctl-hd-who {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.ctl-hd-who .ctl-badge svg {
+  width: 12px;
+  height: 12px;
+}
+
+.ctl-hd-empty {
+  padding: 30px;
+  text-align: center;
+}
+
+/* Celular: cada registro vira um cartão (Quando e Revisão em cima, o que mudou no meio, Quem e Tipo embaixo), sem rolagem horizontal. */
+@media (max-width: 560px) {
+  .ctl-hd .ctl-tw table,
+  .ctl-hd .ctl-tw tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .ctl-hd .ctl-tw thead {
+    display: none;
+  }
+
+  .ctl-hd .ctl-tw tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 10px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .ctl-hd .ctl-tw tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  .ctl-hd .ctl-tw tbody td {
+    padding: 0;
+    border: 0;
+    min-width: 0;
+  }
+
+  .ctl-hd .ctl-tw tbody td:nth-child(1) {
+    grid-column: 1;
+    grid-row: 1;
+    color: var(--ink-soft);
+    font-size: 12.5px;
+  }
+
+  .ctl-hd .ctl-tw tbody td:nth-child(5) {
+    grid-column: 2;
+    grid-row: 1;
+    text-align: right;
+    color: var(--ink-soft);
+    font-size: 12.5px;
+  }
+
+  .ctl-hd .ctl-tw tbody td:nth-child(3) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .ctl-hd .ctl-tw tbody td:nth-child(2) {
+    grid-column: 1;
+    grid-row: 3;
+  }
+
+  .ctl-hd .ctl-tw tbody td:nth-child(4) {
+    grid-column: 2;
+    grid-row: 3;
+    text-align: right;
+  }
+
+  .ctl-hd .ctl-tw tbody td.ctl-hd-empty {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    text-align: center;
+  }
+
+  .ctl-hd .ctl-tw td.ctl-hd-what {
+    min-width: 0;
+  }
+}

@@ -23,6 +23,7 @@ import { useUnsavedChanges } from '../contexts/UnsavedChangesContext'
 import { getDailyPtaxRates } from '../services/exchangeRatesRepository'
 import sqQuimicaLogo from '../../assets/sqquimica.png'
 import { INTELLIQUOTE_WEB_URL, INTELLIQUOTE_REQUESTS_URL, canRequestQuote } from '../lib/intelliquote'
+import ChegadasNavGroup from '../features/controle/ChegadasNavGroup'
 
 const NOTIFICATION_PANEL_ANIMATION_MS = 220
 
@@ -100,6 +101,19 @@ const pageMeta = {
   '/notifications': { title: 'Central de Notificações', breadcrumb: [], hideTopbarTitle: true },
   '/menu': { title: 'Menu', breadcrumb: [] },
   '/conferencia': { title: 'Conferência', breadcrumb: [] },
+  '/controle': { title: 'Controle', breadcrumb: [{ label: 'Chegadas', to: '/processos' }, { label: 'Controle' }] },
+  '/prazos': {
+    title: 'Prazos',
+    breadcrumb: [{ label: 'Chegadas', to: '/processos' }, { label: 'Controle', to: '/controle' }, { label: 'Prazos' }],
+  },
+  '/analises': {
+    title: 'Análises',
+    breadcrumb: [{ label: 'Chegadas', to: '/processos' }, { label: 'Controle', to: '/controle' }, { label: 'Análises' }],
+  },
+  '/lavacoes': {
+    title: 'Lavações',
+    breadcrumb: [{ label: 'Chegadas', to: '/processos' }, { label: 'Controle', to: '/controle' }, { label: 'Lavações' }],
+  },
   '/admin': { title: 'Centro Administrativo', breadcrumb: [{ label: 'Admin' }] },
   '/admin/usuarios': {
     title: 'Centro Administrativo',
@@ -129,6 +143,10 @@ const pageMeta = {
     title: 'Centro Administrativo',
     breadcrumb: [{ label: 'Admin', to: '/admin' }, { label: 'Relatório de Carga' }],
   },
+  '/admin/controle-parametros': {
+    title: 'Centro Administrativo',
+    breadcrumb: [{ label: 'Admin', to: '/admin' }, { label: 'Parâmetros do Controle' }],
+  },
 }
 
 // Mobile: nas sub-abas do Admin o large title e' o nome da secao e o eyebrow
@@ -142,6 +160,7 @@ const adminSectionTitles = {
   '/admin/lead-time': 'Lead time',
   '/admin/suporte': 'Suporte',
   '/admin/relatorio-carga': 'Relatório de Carga',
+  '/admin/controle-parametros': 'Controle',
 }
 
 export default function AppLayout() {
@@ -332,6 +351,14 @@ export default function AppLayout() {
       { id: 'go-news', label: 'Ir para Notícias', group: 'Páginas', to: '/news', icon: 'nav-news' },
       ...(profile?.role === 'admin'
         ? [
+            { id: 'go-controle', label: 'Ir para Controle', group: 'Páginas', to: '/controle', icon: 'ledger', keywords: ['controle', 'custo', 'net/kg', 'planilha'] },
+            { id: 'go-prazos', label: 'Ir para Prazos', group: 'Páginas', to: '/prazos', icon: 'clock', keywords: ['prazo', 'documentação', 'bl', 'invoice', 'packing', 'seguro', 'relatório de carga', 'vencido'] },
+            { id: 'go-analises', label: 'Ir para Análises', group: 'Páginas', to: '/analises', icon: 'chart', keywords: ['análise', 'custo', 'net/kg', 'gráfico', 'ranking', 'porto', 'mês'] },
+            { id: 'go-lavacoes', label: 'Ir para Lavações', group: 'Páginas', to: '/lavacoes', icon: 'drop', keywords: ['lavação', 'lavagem', 'contêiner', 'devolução', 'vazio'] },
+          ]
+        : []),
+      ...(profile?.role === 'admin'
+        ? [
             { id: 'go-admin', label: 'Painel administrativo', group: 'Admin', to: '/admin', icon: 'nav-admin' },
             { id: 'go-admin-users', label: 'Usuários', group: 'Admin', to: '/admin/usuarios', icon: 'nav-admin' },
             { id: 'go-admin-announcements', label: 'Comunicados', group: 'Admin', to: '/admin/comunicados', icon: 'nav-news' },
@@ -340,6 +367,7 @@ export default function AppLayout() {
             { id: 'go-admin-lead-time', label: 'Lead time', group: 'Admin', to: '/admin/lead-time', icon: 'sparkle' },
             { id: 'go-admin-support', label: 'Suporte', group: 'Admin', to: '/admin/suporte', icon: 'help', keywords: ['chamado', 'bug', 'ticket'] },
             { id: 'go-admin-cargo-report', label: 'Destinatários do Relatório de Carga', group: 'Admin', to: '/admin/relatorio-carga', icon: 'mail', keywords: ['relatório de carga', 'técnico', 'faturamento', 'e-mail', 'coa', 'item x emb', 'embalagem', 'peso líquido'] },
+            { id: 'go-admin-control-params', label: 'Parâmetros do Controle', group: 'Admin', to: '/admin/controle-parametros', icon: 'sliders', keywords: ['controle', 'tarifas', 'vigência', 'ptax', 'câmbio', 'margem', 'itapoá', 'nvt', 'despachante'] },
             { id: 'go-intelliquote', label: 'IntelliQuote (suite SQ)', group: 'Externo', action: () => window.open(INTELLIQUOTE_WEB_URL, '_blank', 'noopener,noreferrer'), icon: 'external', keywords: ['quote', 'cotacao'] },
           ]
         : []),
@@ -360,7 +388,11 @@ export default function AppLayout() {
     [profile?.role, profile?.area, requestLeave, logout, navigate]
   )
 
-  const meta = pageMeta[location.pathname] ?? pageMeta[location.pathname.startsWith('/admin') ? '/admin' : '/']
+  const meta =
+    pageMeta[location.pathname] ??
+    pageMeta[
+      location.pathname.startsWith('/admin') ? '/admin' : location.pathname.startsWith('/controle/') ? '/controle' : '/'
+    ]
 
   // Refino F2: o breadcrumb fica ACIMA do titulo (os dois visiveis). No detalhe
   // de um processo o crumb e "Chegadas › <processo>", com a mascara de nome
@@ -398,6 +430,10 @@ export default function AppLayout() {
       '/notifications': 'Avisos',
       '/menu': 'Menu',
       '/conferencia': 'Conferência',
+      '/controle': 'Controle',
+      '/prazos': 'Prazos',
+      '/analises': 'Análises',
+      '/lavacoes': 'Lavações',
     }[location.pathname] ??
     adminSectionTitles[location.pathname] ??
     (location.pathname.startsWith('/admin') ? 'Admin' : meta.title)
@@ -940,26 +976,49 @@ export default function AppLayout() {
           </div>
 
           <nav id="primary-navigation" className="nav" aria-label="Principal">
-            {visibleNavigation.map((item, index) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.to === '/'}
-                className={({ isActive }) => `nav__link${isActive ? ' nav__link--active' : ''}`}
-                style={{ '--k': index }}
-                {...sidebarTipProps(item.label)}
-              >
-                {item.icon ? (
-                  <span className="nav__link-icon" aria-hidden="true">
-                    <ResponsiveIcon legacy={item.legacyIcon} desk={item.icon} />
+            {visibleNavigation.map((item, index) => {
+              const linkContent = (
+                <>
+                  {item.icon ? (
+                    <span className="nav__link-icon" aria-hidden="true">
+                      <ResponsiveIcon legacy={item.legacyIcon} desk={item.icon} />
+                    </span>
+                  ) : null}
+                  <span className="nav__link-text">
+                    <strong>{item.label}</strong>
+                    <p>{item.description}</p>
                   </span>
-                ) : null}
-                <span className="nav__link-text">
-                  <strong>{item.label}</strong>
-                  <p>{item.description}</p>
-                </span>
-              </NavLink>
-            ))}
+                </>
+              )
+
+              // Admin: Chegadas ganha o submenu "Controle" (C2). Os demais perfis seguem com o item comum.
+              if (item.to === '/processos' && profile?.role === 'admin') {
+                return (
+                  <ChegadasNavGroup
+                    key={item.to}
+                    to={item.to}
+                    index={index}
+                    pathname={location.pathname}
+                    tipProps={sidebarTipProps(item.label)}
+                  >
+                    {linkContent}
+                  </ChegadasNavGroup>
+                )
+              }
+
+              return (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end={item.to === '/'}
+                  className={({ isActive }) => `nav__link${isActive ? ' nav__link--active' : ''}`}
+                  style={{ '--k': index }}
+                  {...sidebarTipProps(item.label)}
+                >
+                  {linkContent}
+                </NavLink>
+              )
+            })}
           </nav>
 
           <div className="sidebar__foot" style={{ '--k': visibleNavigation.length }}>

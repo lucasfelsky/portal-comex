@@ -1,0 +1,336 @@
+/* C3b do Controle: edição de valores (itens, frete, linhas de custo, seguro, IOF e tarifas).
+   Só classes ctl-edit-* e variações de ctl-cell; tokens do app. Não cresce controle.css nem styles.css. */
+
+.ctl-cell--mono {
+  font-family: var(--font-mono);
+}
+
+/* Célula com erro: borda e mensagem, sem pular a altura da linha (a mensagem fica abaixo, em fonte pequena). */
+.ctl-edit-invalid,
+.ctl-edit-invalid:hover:not(:disabled):not([readonly]) {
+  border-color: var(--danger);
+  background: var(--danger-50);
+}
+
+.ctl-edit-msg {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.25;
+  text-align: right;
+  white-space: normal;
+  color: var(--danger);
+}
+
+/* Linha de abas + botão "Editar valores" à direita. */
+.ctl-edit-tabsbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ctl-edit-tabsbar > .ctl-tabs {
+  flex: 1 1 auto;
+}
+
+/* Selo "Prévia: alterações não salvas" ao lado do PTAX. */
+.ctl-edit-preview {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: var(--warning-50);
+  color: var(--warning-700);
+}
+
+.ctl-edit-updated {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+}
+
+/* Barra de gravação fixa no rodapé da área (reusa .ctl-savebar da C3). */
+.ctl-edit-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  margin-top: 16px;
+  padding: 12px 20px;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 -6px 18px rgba(0, 0, 0, 0.08);
+}
+
+/* PO da edição: PO (ou input) + botão "s/ valor" lado a lado. */
+.ctl-edit-po {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ctl-edit-toggle {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.ctl-edit-toggle--on,
+.ctl-edit-toggle[aria-pressed='true'] {
+  border-color: var(--warning-700);
+  background: var(--warning-50);
+  color: var(--warning-700);
+  font-weight: 700;
+}
+
+.ctl-edit-select {
+  width: 100%;
+  min-width: 108px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.ctl-edit-select:hover:not(:disabled),
+.ctl-edit-select:focus {
+  border-color: var(--border-strong);
+  background: var(--surface);
+  outline: none;
+}
+
+.ctl-edit-order {
+  white-space: nowrap;
+}
+
+.ctl-edit-order .ctl-xbtn {
+  width: 22px;
+  height: 22px;
+  font-size: 12px;
+}
+
+.ctl-edit-order .ctl-xbtn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.ctl-edit-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+/* Segmentado Estimado | Negociado e Automático | Digitado | Sem IOF. */
+.ctl-edit-seg {
+  display: inline-flex;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.ctl-edit-segrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ctl-edit-seg button {
+  padding: 5px 7px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ctl-edit-seg button + button {
+  border-left: 1px solid var(--border-strong);
+}
+
+.ctl-edit-seg button[aria-pressed='true'] {
+  background: var(--primary-50);
+  color: var(--primary-700);
+  font-weight: 700;
+}
+
+.ctl-edit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 20px 14px;
+}
+
+.ctl-edit-freight {
+  display: grid;
+  gap: 6px;
+}
+
+.ctl-edit-tariffs {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ctl-edit-tariffs li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ctl-edit-tariffs li > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.ctl-edit-tariffs .ctl-edit-select {
+  width: auto;
+  flex: none;
+}
+
+.ctl-edit-terminal {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0 0 12px;
+  padding: 0;
+  border: 0;
+}
+
+.ctl-edit-terminal legend {
+  padding: 0;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+
+.ctl-edit-terminal label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+}
+
+.ctl-edit-costs {
+  font-size: 12.5px;
+}
+
+.ctl-edit-costs td,
+.ctl-edit-costs th {
+  padding-inline: 3px;
+}
+
+.ctl-edit-costs .ctl-cell {
+  min-width: 56px;
+  padding-inline: 5px;
+}
+
+.ctl-edit-costs .ctl-edit-select {
+  min-width: 0;
+  padding-inline: 3px;
+  font-size: 12.5px;
+}
+
+.ctl-edit-costs input[data-col='label'] {
+  width: 156px;
+}
+
+.ctl-edit-costs input[data-col='value'],
+.ctl-edit-costs input[data-col='insurance'],
+.ctl-edit-costs input[data-col='iof'] {
+  width: 76px;
+}
+
+.ctl-edit-costs td:nth-child(3) .ctl-edit-select {
+  width: 62px;
+}
+
+.ctl-edit-costs td:nth-child(4) .ctl-edit-select {
+  width: 108px;
+}
+
+.ctl-edit-costs .ctl-edit-check {
+  display: flex;
+  margin-top: 4px;
+}
+
+/* Itens em edição: colunas das células com largura fixa para a tabela caber nos 1440 px sem rolagem. */
+.ctl-edit-items td,
+.ctl-edit-items th {
+  padding-inline: 4px;
+}
+
+/* Altura da linha igual à da leitura (±4 px): a tabela não pula ao entrar em edição. */
+.ctl-edit-items tbody td {
+  padding-block: 6px;
+}
+
+.ctl-edit-items .ctl-cell {
+  min-width: 0;
+  padding: 3px 5px;
+  line-height: 1.3;
+}
+
+.ctl-edit-items input[data-col='ncm'] {
+  width: 92px;
+}
+
+.ctl-edit-items input[data-col='ipi'],
+.ctl-edit-items input[data-col='ii'] {
+  width: 60px;
+}
+
+.ctl-edit-items input[data-col='price'] {
+  width: 72px;
+}
+
+.ctl-edit-items input[data-col='qty'] {
+  width: 84px;
+}
+
+.ctl-edit-items input[data-col='po'],
+.ctl-edit-items input[data-col='sq'] {
+  width: 96px;
+}
+
+.ctl-edit-items input[data-col='desc'] {
+  width: 170px;
+}
+
+/* A barra de gravação é sticky: o painel ganha folga embaixo e as células reservam espaço ao rolar até elas, para a
+   última linha nunca ficar escondida atrás da barra (viewport curto). */
+.ctl-edit-panel {
+  padding-bottom: 72px;
+}
+
+.ctl-edit-panel input,
+.ctl-edit-panel select,
+.ctl-edit-panel button {
+  scroll-margin-bottom: 96px;
+}

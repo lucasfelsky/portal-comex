@@ -376,7 +376,7 @@ describe('F4c - timeline de 5 etapas', () => {
 })
 
 describe('F4c - abas (controle segmentado)', () => {
-  it('tablist "Seções do processo" com 6 abas para admin/logistica e aria-selected na ativa', () => {
+  it('tablist "Seções do processo" com 7 abas para admin (a 7a e o Controle) e aria-selected na ativa', () => {
     renderDetail({ detailTab: 'process' })
     const tablist = screen.getByRole('tablist', { name: 'Seções do processo' })
     const tabs = within(tablist).getAllByRole('tab')
@@ -387,6 +387,7 @@ describe('F4c - abas (controle segmentado)', () => {
       'Mensagens',
       'Histórico',
       expect.stringContaining('Documentos'),
+      expect.stringContaining('Controle'),
     ])
     expect(screen.getByRole('tab', { name: 'Processo' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tab', { name: 'Itens' })).toHaveAttribute('aria-selected', 'false')
@@ -443,7 +444,8 @@ describe('F4c - abas (controle segmentado)', () => {
     await user.keyboard('{ArrowLeft}')
     expect(props.onDetailTabChange).toHaveBeenLastCalledWith('process')
     await user.keyboard('{End}')
-    expect(props.onDetailTabChange).toHaveBeenLastCalledWith('documents')
+    // C3: para admin a ultima aba e a do Controle
+    expect(props.onDetailTabChange).toHaveBeenLastCalledWith('controle')
     await user.keyboard('{Home}')
     expect(props.onDetailTabChange).toHaveBeenLastCalledWith('general')
   })

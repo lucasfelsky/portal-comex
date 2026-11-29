@@ -1730,3 +1730,328 @@ describe('AppLayout (aba Conferência no celular)', () => {
     expect(mockConferenceCount).not.toHaveBeenCalledWith({ enabled: true })
   })
 })
+
+// C2 do Controle: submenu "Controle" sob "Chegadas" (so admin). Os testes da sidebar acima nao mudam.
+describe('AppLayout (submenu Controle sob Chegadas)', () => {
+  // A página de teste expõe a rota atual (`data-path`), para provar o destino dos itens da paleta.
+  function PathProbe() {
+    return <div data-testid="page" data-path={useLocation().pathname}>Pagina</div>
+  }
+
+  function renderControlAt(path, role = 'admin') {
+    mockUseAuth.mockReturnValue({
+      profile: { uid: `${role}-1`, name: `${role} User`, email: `${role}@sq.com`, role },
+      logout: vi.fn(),
+      isEmailVerified: true,
+    })
+    return render(
+      <ToastProvider>
+        <MemoryRouter initialEntries={[path]}>
+          <NotificationsProvider>
+            <Routes>
+              <Route element={<AppLayout />}>
+                <Route path="*" element={<PathProbe />} />
+              </Route>
+            </Routes>
+          </NotificationsProvider>
+        </MemoryRouter>
+      </ToastProvider>
+    )
+  }
+
+  const parentOf = (container) => container.querySelector('#primary-navigation a[href="/processos"]')
+  const submenuOf = (container) => container.querySelector('#sub-chegadas')
+
+  it('admin em /processos: submenu aberto e pai com aria-expanded true', () => {
+    const { container } = renderControlAt('/processos')
+    expect(parentOf(container)).toHaveAttribute('aria-expanded', 'true')
+    expect(parentOf(container)).toHaveAttribute('aria-controls', 'sub-chegadas')
+    expect(parentOf(container)).toHaveClass('nav__link--active')
+    const submenu = submenuOf(container)
+    expect(submenu).toHaveClass('ctl-nav-sub--open')
+    expect(submenu).not.toHaveAttribute('aria-hidden')
+    expect(submenu).not.toHaveAttribute('inert')
+    const link = within(submenu).getByRole('link', { name: /Controle/ })
+    expect(link).toHaveAttribute('href', '/controle')
+    expect(link).toHaveClass('ctl-nav__sublink')
+    expect(link).not.toHaveClass('nav__link')
+    expect(link).toHaveTextContent('Novo')
+  })
+
+  it('admin em /controle: sublink ativo, pai como ancestral e sem nav__link--active', () => {
+    const { container } = renderControlAt('/controle')
+    const link = within(submenuOf(container)).getByRole('link', { name: /Controle/ })
+    expect(link).toHaveAttribute('aria-current', 'page')
+    expect(link).toHaveClass('ctl-nav__sublink--active')
+    expect(parentOf(container)).toHaveClass('ctl-nav__ancestor')
+    expect(parentOf(container)).not.toHaveClass('nav__link--active')
+    expect(parentOf(container)).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('admin em /controle/<id>: continua aberto e o sublink segue ativo', () => {
+    const { container } = renderControlAt('/controle/proc-1')
+    expect(submenuOf(container)).toHaveClass('ctl-nav-sub--open')
+    expect(within(submenuOf(container)).getByRole('link', { name: /Controle/ })).toHaveAttribute('aria-current', 'page')
+    expect(parentOf(container)).toHaveClass('ctl-nav__ancestor')
+  })
+
+  it('admin em /: submenu fechado com aria-hidden e inert, e os 4 links de sempre', () => {
+    const { container } = renderControlAt('/')
+    const submenu = submenuOf(container)
+    expect(submenu).not.toHaveClass('ctl-nav-sub--open')
+    expect(submenu).toHaveAttribute('aria-hidden', 'true')
+    expect(submenu).toHaveAttribute('inert')
+    expect(parentOf(container)).toHaveAttribute('aria-expanded', 'false')
+    expect(parentOf(container)).not.toHaveClass('ctl-nav__ancestor')
+    const links = within(container.querySelector('#primary-navigation')).getAllByRole('link')
+    expect(links.map((item) => item.getAttribute('href'))).toEqual(['/', '/processos', '/news', '/admin'])
+  })
+
+  it('user em /processos: nenhum "Controle" e nenhum chevron/submenu no DOM', () => {
+    const { container } = renderControlAt('/processos', 'user')
+    expect(submenuOf(container)).toBeNull()
+    expect(container.querySelector('.ctl-nav__chev')).toBeNull()
+    expect(parentOf(container)).not.toHaveAttribute('aria-expanded')
+    expect(screen.queryByText('Controle')).toBeNull()
+  })
+
+  it('o submenu nao conta como .nav__link (a sidebar so tem os 4 itens)', () => {
+    const { container } = renderControlAt('/controle')
+    expect(container.querySelectorAll('.sidebar .nav__link')).toHaveLength(4)
+  })
+
+  it('paleta: admin tem "Ir para Controle"; user nao tem', async () => {
+    const admin = renderControlAt('/')
+    act(() => {
+      fireKeyDown('k', { ctrlKey: true })
+    })
+    expect(await screen.findByText('Ir para Controle')).toBeInTheDocument()
+    admin.unmount()
+
+    renderControlAt('/', 'user')
+    act(() => {
+      fireKeyDown('k', { ctrlKey: true })
+    })
+    await screen.findAllByText(/Dashboard/i)
+    expect(screen.queryByText('Ir para Controle')).toBeNull()
+  })
+
+  it('topbar em /controle: trilha Chegadas > Controle e titulo "Controle"', () => {
+    const { container } = renderControlAt('/controle')
+    expect(container.querySelector('.topbar')).toHaveTextContent('Chegadas')
+    expect(container.querySelector('.topbar')).toHaveTextContent('Controle')
+    expect(container.querySelector('.mobile-page-header__title').textContent).toBe('Controle')
+  })
+
+  it('topbar em /controle/<id> usa o mesmo meta de /controle', () => {
+    const { container } = renderControlAt('/controle/proc-1')
+    expect(container.querySelector('.topbar')).toHaveTextContent('Controle')
+  })
+
+  // C5.2: 2º sub-item "Lavações" (/lavacoes), só admin.
+  it('admin em /processos: o submenu tem Controle, Prazos, Análises e Lavações, nessa ordem, todas com a classe própria', () => {
+    const { container } = renderControlAt('/processos')
+    const links = within(submenuOf(container)).getAllByRole('link')
+    expect(links.map((item) => item.getAttribute('href'))).toEqual(['/controle', '/prazos', '/analises', '/lavacoes'])
+    expect(links[3]).toHaveTextContent('Lavações')
+    expect(links[3]).toHaveClass('ctl-nav__sublink')
+    expect(links[3]).not.toHaveClass('nav__link')
+    expect(links[3].querySelector('svg')).not.toBeNull()
+    expect(links[2]).toHaveTextContent('Análises')
+    expect(links[2]).toHaveClass('ctl-nav__sublink')
+    expect(links[2]).not.toHaveClass('nav__link')
+    expect(links[2].querySelector('svg')).not.toBeNull()
+    expect(links[1]).toHaveTextContent('Prazos')
+    expect(links[1]).toHaveClass('ctl-nav__sublink')
+    expect(links[1]).not.toHaveClass('nav__link')
+    expect(links[1].querySelector('svg')).not.toBeNull()
+  })
+
+  // C5.5: 2º sub-item "Prazos" (/prazos), entre Controle e Lavações, só admin.
+  it('admin em /prazos: Prazos ativo com aria-current, Controle e Lavações não, pai como ancestral e submenu aberto', () => {
+    const { container } = renderControlAt('/prazos')
+    const submenu = submenuOf(container)
+    expect(submenu).toHaveClass('ctl-nav-sub--open')
+    const prazos = within(submenu).getByRole('link', { name: /Prazos/ })
+    expect(prazos).toHaveAttribute('aria-current', 'page')
+    expect(prazos).toHaveClass('ctl-nav__sublink--active')
+    for (const name of [/Controle/, /Lavações/]) {
+      const other = within(submenu).getByRole('link', { name })
+      expect(other).not.toHaveAttribute('aria-current')
+      expect(other).not.toHaveClass('ctl-nav__sublink--active')
+    }
+    expect(parentOf(container)).toHaveClass('ctl-nav__ancestor')
+    expect(parentOf(container)).not.toHaveClass('nav__link--active')
+    expect(parentOf(container)).toHaveAttribute('aria-expanded', 'true')
+    expect(container.querySelectorAll('.sidebar .nav__link')).toHaveLength(4)
+  })
+
+  it('admin em /: o sub-item Prazos fica fora do foco (submenu fechado, tabIndex -1)', () => {
+    const { container } = renderControlAt('/')
+    expect(submenuOf(container).querySelector('a[href="/prazos"]')).toHaveAttribute('tabindex', '-1')
+  })
+
+  it('user: nenhum "Prazos" nem link /prazos no DOM', () => {
+    const user = renderControlAt('/processos', 'user')
+    expect(user.container.querySelector('a[href="/prazos"]')).toBeNull()
+    expect(screen.queryByText('Prazos')).toBeNull()
+  })
+
+  it('paleta: admin tem "Ir para Prazos" e escolher navega para /prazos; user não tem', async () => {
+    const user = userEvent.setup()
+    const admin = renderControlAt('/')
+    act(() => {
+      fireKeyDown('k', { ctrlKey: true })
+    })
+    await user.click(await screen.findByText('Ir para Prazos'))
+    await waitFor(() => expect(screen.getByTestId('page')).toHaveAttribute('data-path', '/prazos'))
+    admin.unmount()
+
+    renderControlAt('/', 'user')
+    act(() => {
+      fireKeyDown('k', { ctrlKey: true })
+    })
+    await screen.findAllByText(/Dashboard/i)
+    expect(screen.queryByText('Ir para Prazos')).toBeNull()
+  })
+
+  it('topbar em /prazos: trilha Chegadas > Controle > Prazos e título curto "Prazos" no mobile', () => {
+    const { container } = renderControlAt('/prazos')
+    const topbar = container.querySelector('.topbar')
+    expect(topbar).toHaveTextContent('Chegadas')
+    expect(topbar).toHaveTextContent('Controle')
+    expect(topbar).toHaveTextContent('Prazos')
+    expect(within(topbar).getByRole('link', { name: 'Controle' })).toHaveAttribute('href', '/controle')
+    expect(container.querySelector('.mobile-page-header__title').textContent).toBe('Prazos')
+  })
+
+  it('admin em /lavacoes: Lavações ativo com aria-current, Controle não, pai como ancestral e submenu aberto', () => {
+    const { container } = renderControlAt('/lavacoes')
+    const submenu = submenuOf(container)
+    expect(submenu).toHaveClass('ctl-nav-sub--open')
+    const lavacoes = within(submenu).getByRole('link', { name: /Lavações/ })
+    expect(lavacoes).toHaveAttribute('aria-current', 'page')
+    expect(lavacoes).toHaveClass('ctl-nav__sublink--active')
+    const controle = within(submenu).getByRole('link', { name: /Controle/ })
+    expect(controle).not.toHaveAttribute('aria-current')
+    expect(controle).not.toHaveClass('ctl-nav__sublink--active')
+    expect(parentOf(container)).toHaveClass('ctl-nav__ancestor')
+    expect(parentOf(container)).not.toHaveClass('nav__link--active')
+    expect(parentOf(container)).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('admin em /: o sub-item Lavações fica fora do foco (submenu fechado, tabIndex -1)', () => {
+    const { container } = renderControlAt('/')
+    const link = submenuOf(container).querySelector('a[href="/lavacoes"]')
+    expect(link).toHaveAttribute('tabindex', '-1')
+    expect(submenuOf(container)).toHaveAttribute('inert')
+  })
+
+  it('user em /processos: nenhum "Lavações" no DOM; a sidebar segue com 4 .nav__link com o submenu aberto em /lavacoes', () => {
+    const user = renderControlAt('/processos', 'user')
+    expect(screen.queryByText('Lavações')).toBeNull()
+    expect(user.container.querySelector('a[href="/lavacoes"]')).toBeNull()
+    user.unmount()
+    const admin = renderControlAt('/lavacoes')
+    expect(admin.container.querySelectorAll('.sidebar .nav__link')).toHaveLength(4)
+  })
+
+  it('paleta: admin tem "Ir para Lavações"; user não tem', async () => {
+    const admin = renderControlAt('/')
+    act(() => {
+      fireKeyDown('k', { ctrlKey: true })
+    })
+    expect(await screen.findByText('Ir para Lavações')).toBeInTheDocument()
+    admin.unmount()
+
+    renderControlAt('/', 'user')
+    act(() => {
+      fireKeyDown('k', { ctrlKey: true })
+    })
+    await screen.findAllByText(/Dashboard/i)
+    expect(screen.queryByText('Ir para Lavações')).toBeNull()
+  })
+
+  it('paleta: escolher "Ir para Lavações" navega para /lavacoes (e "Ir para Controle" para /controle)', async () => {
+    const user = userEvent.setup()
+    renderControlAt('/')
+    act(() => {
+      fireKeyDown('k', { ctrlKey: true })
+    })
+    await user.click(await screen.findByText('Ir para Lavações'))
+    await waitFor(() => expect(screen.getByTestId('page')).toHaveAttribute('data-path', '/lavacoes'))
+    act(() => {
+      fireKeyDown('k', { ctrlKey: true })
+    })
+    await user.click(await screen.findByText('Ir para Controle'))
+    await waitFor(() => expect(screen.getByTestId('page')).toHaveAttribute('data-path', '/controle'))
+  })
+
+  it('topbar em /lavacoes: trilha Chegadas > Controle > Lavações e título curto "Lavações" no mobile', () => {
+    const { container } = renderControlAt('/lavacoes')
+    const topbar = container.querySelector('.topbar')
+    expect(topbar).toHaveTextContent('Chegadas')
+    expect(topbar).toHaveTextContent('Controle')
+    expect(topbar).toHaveTextContent('Lavações')
+    expect(within(topbar).getByRole('link', { name: 'Controle' })).toHaveAttribute('href', '/controle')
+    expect(container.querySelector('.mobile-page-header__title').textContent).toBe('Lavações')
+  })
+
+  // C8: sub-item "Análises" (/analises), entre Prazos e Lavações, só admin.
+  it('admin em /analises: Análises ativo com aria-current, os outros não, pai como ancestral e submenu aberto', () => {
+    const { container } = renderControlAt('/analises')
+    const submenu = submenuOf(container)
+    expect(submenu).toHaveClass('ctl-nav-sub--open')
+    const analises = within(submenu).getByRole('link', { name: /Análises/ })
+    expect(analises).toHaveAttribute('aria-current', 'page')
+    expect(analises).toHaveClass('ctl-nav__sublink--active')
+    for (const name of [/Controle/, /Prazos/, /Lavações/]) {
+      const other = within(submenu).getByRole('link', { name })
+      expect(other).not.toHaveAttribute('aria-current')
+      expect(other).not.toHaveClass('ctl-nav__sublink--active')
+    }
+    expect(parentOf(container)).toHaveClass('ctl-nav__ancestor')
+  })
+
+  it('admin em /: o sub-item Análises fica fora do foco (submenu fechado, tabIndex -1)', () => {
+    const { container } = renderControlAt('/')
+    expect(submenuOf(container).querySelector('a[href="/analises"]')).toHaveAttribute('tabindex', '-1')
+  })
+
+  it('user: nenhum "Análises" nem link /analises no DOM; a sidebar segue com 4 .nav__link', () => {
+    const user = renderControlAt('/processos', 'user')
+    expect(user.container.querySelector('a[href="/analises"]')).toBeNull()
+    expect(screen.queryByText('Análises')).toBeNull()
+    user.unmount()
+    const admin = renderControlAt('/analises')
+    expect(admin.container.querySelectorAll('.sidebar .nav__link')).toHaveLength(4)
+  })
+
+  it('paleta: admin tem "Ir para Análises" e escolher navega para /analises; user não tem', async () => {
+    const user = userEvent.setup()
+    const admin = renderControlAt('/')
+    act(() => {
+      fireKeyDown('k', { ctrlKey: true })
+    })
+    await user.click(await screen.findByText('Ir para Análises'))
+    await waitFor(() => expect(screen.getByTestId('page')).toHaveAttribute('data-path', '/analises'))
+    admin.unmount()
+
+    renderControlAt('/', 'user')
+    act(() => {
+      fireKeyDown('k', { ctrlKey: true })
+    })
+    await screen.findAllByText(/Dashboard/i)
+    expect(screen.queryByText('Ir para Análises')).toBeNull()
+  })
+
+  it('topbar em /analises: trilha Chegadas > Controle > Análises e título curto "Análises" no mobile', () => {
+    const { container } = renderControlAt('/analises')
+    const topbar = container.querySelector('.topbar')
+    expect(topbar).toHaveTextContent('Chegadas')
+    expect(topbar).toHaveTextContent('Controle')
+    expect(topbar).toHaveTextContent('Análises')
+    expect(within(topbar).getByRole('link', { name: 'Controle' })).toHaveAttribute('href', '/controle')
+    expect(container.querySelector('.mobile-page-header__title').textContent).toBe('Análises')
+  })
+})
