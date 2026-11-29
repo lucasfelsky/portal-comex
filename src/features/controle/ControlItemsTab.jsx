@@ -1,7 +1,9 @@
+import { useState } from 'react'
 import { plural } from './plural'
+import ConfirmDialog from '../../components/ConfirmDialog'
 import Icon from '../../components/Icon'
 import { EditCell, TextCell } from './ControlEditCell'
-import { canAddItem, cellKeys, createManualItem, removeManualItem, setItemField } from './controlEditing'
+import { canAddItem, cellKeys, createManualItem, removeItem, setItemField } from './controlEditing'
 import { formatNumber } from './controlView'
 import './controle.css'
 import './controle-edit.css'
@@ -27,7 +29,14 @@ export default function ControlItemsTab({ control, result, edit = null }) {
       (item.source === 'chegadas' && (item.priceUsd != null || Boolean(item.ncm) || item.iiPct != null || item.ipiPct != null))
   )
 
+  const [removing, setRemoving] = useState(null)
   const update = (changes) => edit.update((session) => ({ ...session, items: changes(session.items) }))
+  // Item digitado e ainda em branco sai direto; qualquer outro pede confirmação (o de Chegadas pode voltar no Atualizar).
+  const requestRemove = (index, item, name) => {
+    const blankManual = item.source === 'manual' && !item.description && !item.po && item.priceUsd == null && !item.qtyKg
+    if (blankManual) update((list) => removeItem(list, index))
+    else setRemoving({ index, name, fromProcess: item.source === 'chegadas' })
+  }
   const setField = (index, field, value) => update((list) => setItemField(list, index, field, value))
 
   return (
@@ -153,8 +162,8 @@ export default function ControlItemsTab({ control, result, edit = null }) {
                       <td className="r ctl-num">{blank ? dash : formatNumber(calc.ipiBrl)}</td>
                       <td className="r ctl-num">
                         {noPrice ? dash : <span className={`ctl-badge${badgeTone}`}>{formatNumber(calc.netKgBrl)}</span>}
-                        {manual ? (
-                          <button type="button" className="ctl-xbtn" aria-label={`Remover item ${name}`} onClick={() => update((list) => removeManualItem(list, index))}>
+                        {edit ? (
+                          <button type="button" className="ctl-xbtn" aria-label={`Remover item ${name}`} onClick={() => requestRemove(index, item, name)}>
                             ×
                           </button>
                         ) : null}
@@ -216,6 +225,24 @@ export default function ControlItemsTab({ control, result, edit = null }) {
           </div>
         ) : null}
       </div>
+      <ConfirmDialog
+        open={removing !== null}
+        title="Remover item?"
+        message={
+          removing?.fromProcess
+            ? `"${removing.name}" vem de Chegadas: ele sai só deste controle e pode voltar se você usar Atualizar pelo processo. A remoção só vale depois de Salvar.`
+            : `"${removing?.name ?? ''}" será removido deste controle. A remoção só vale depois de Salvar.`
+        }
+        confirmLabel="Remover"
+        cancelLabel="Cancelar"
+        tone="danger"
+        onConfirm={() => {
+          const index = removing?.index
+          setRemoving(null)
+          if (typeof index === 'number') update((list) => removeItem(list, index))
+        }}
+        onCancel={() => setRemoving(null)}
+      />
       <p className="ctl-footnote">
         Selo verde = menor Net/kg, vermelho = maior. Colunas de preço e imposto só aparecem para quem tem acesso ao Controle.
       </p>

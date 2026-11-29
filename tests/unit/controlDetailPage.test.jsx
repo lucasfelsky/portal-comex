@@ -420,6 +420,16 @@ describe('Atualizar PTAX', () => {
     expect(screen.getByText('PTAX da previsão').parentElement).toHaveTextContent('Banco Central, 27/11')
   })
 
+  it('o histórico tem o botão "Vincular a um processo"; o controle vinculado não', async () => {
+    mockGetControl.mockResolvedValue(makeControl('hist-x', { status: 'historico', processId: null }))
+    const { unmount } = await renderLoaded('/controle/hist-x')
+    expect(screen.getByRole('button', { name: /Vincular a um processo/ })).toBeInTheDocument()
+    unmount()
+    mockGetControl.mockResolvedValue(makeControl('proc-a'))
+    await renderLoaded()
+    expect(screen.queryByRole('button', { name: /Vincular a um processo/ })).toBeNull()
+  })
+
   it('ausente em controle historico, que mostra o selo somente leitura', async () => {
     mockGetControl.mockResolvedValue(makeControl('hist-x', { status: 'historico', processId: null }))
     await renderLoaded('/controle/hist-x')

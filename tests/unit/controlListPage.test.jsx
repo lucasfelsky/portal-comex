@@ -158,6 +158,19 @@ describe('ControlListPage: conteudo', () => {
   })
 })
 
+describe('ControlListPage: histórico já vinculado some', () => {
+  it('o hist-* da aba que já tem controle vinculado não aparece nem conta; os outros históricos ficam', async () => {
+    mockListControls.mockResolvedValue([
+      makeControl('proc-a', { processRef: 'ALFA SEA 901-26', sheetName: 'ALFA SEA 901-26' }),
+      makeControl('hist-alfa-sea-901-26', { processId: null, status: 'historico', processRef: 'ALFA SEA 901-26 (HIST)', sheetName: 'ALFA SEA 901-26' }),
+      makeControl('hist-beta-sea-902-26', { processId: null, status: 'historico', processRef: 'BETA SEA 902-26 (HIST)', sheetName: 'BETA SEA 902-26' }),
+    ])
+    renderList()
+    expect(await screen.findByText('de 2 controles')).toBeInTheDocument()
+    expect(screen.queryByText('ALFA SEA 901-26 (HIST)')).toBeNull()
+  })
+})
+
 describe('ControlListPage: singular da contagem (polimento C7)', () => {
   it('KPI "Em andamento" com 1 controle: "de 1 controle" (e "de 4 controles" no plural)', async () => {
     mockListControls.mockResolvedValue([makeControl('proc-a', { processRef: 'TESTE ITAPOÁ 001-26' })])

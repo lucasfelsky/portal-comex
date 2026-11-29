@@ -5,6 +5,7 @@ import Icon from '../../components/Icon'
 import Skeleton from '../../components/Skeleton'
 import useAuth from '../../hooks/useAuth'
 import { listControls } from '../../services/controlsRepository'
+import { hideSupersededHistoric } from './controlLink'
 import { listProcesses } from '../../services/processesRepository'
 import { buildActionErrorMessage } from '../../utils/errorMessages'
 import { normalizeComparableText } from '../processes/processStatus'
@@ -65,7 +66,7 @@ export default function ControlListPage({ todayKey: todayKeyProp }) {
       try {
         // Lista SEM DBCorp (P-C5-12): só os processos de Chegadas; se a leitura falhar, vale a data do controle.
         const [controls, processes] = await Promise.all([listControls(), listProcesses().catch(() => null)])
-        if (isMounted) setState({ status: 'ready', controls, processes, error: '' })
+        if (isMounted) setState({ status: 'ready', controls: hideSupersededHistoric(controls), processes, error: '' })
       } catch (error) {
         if (isMounted) {
           setState({ status: 'error', controls: [], processes: [], error: buildActionErrorMessage('Não foi possível carregar os controles', error) })

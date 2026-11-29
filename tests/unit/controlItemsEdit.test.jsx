@@ -1,6 +1,6 @@
 // Aba "Itens e custos" (C3b): leitura idêntica à C2/C3 e edição inline com prévia ao vivo. Dados sintéticos (caso-base).
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 vi.mock('../../src/lib/firebase', () => ({ isFirebaseConfigured: false }))
@@ -120,13 +120,13 @@ describe('edição', () => {
     expect(screen.getByText('Use um percentual de 0 a 100.')).toBeInTheDocument()
   })
 
-  it('item de Chegadas: PO, descrição e quantidade sem input; item manual: todos os inputs e o ×', async () => {
+  it('item de Chegadas: PO, descrição e quantidade sem input; item manual: todos os inputs; os dois têm o ×', async () => {
     const user = userEvent.setup()
     render(<Harness control={linked()} />)
     await user.click(screen.getByRole('button', { name: 'iniciar' }))
     expect(screen.queryByRole('textbox', { name: 'Quantidade kg de Item A' })).toBeNull()
     expect(screen.queryByRole('textbox', { name: /^PO de Item A/ })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Remover item Item A' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Remover item Item A' })).toBeInTheDocument()
     expect(screen.getAllByTitle('Vem de Chegadas: altere no processo e use Atualizar').length).toBeGreaterThan(0)
 
     await user.click(screen.getByRole('button', { name: 'Adicionar item' }))
@@ -139,7 +139,37 @@ describe('edição', () => {
     // o item manual entra na soma de kg: 1000 + 1000 + 500
     expect(screen.getByText('2.500', { selector: 'tfoot td' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Remover item PROD M' }))
+    // item digitado com dados pede confirmação antes de sair
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('"PROD M" será removido deste controle')
+    await user.click(screen.getByRole('button', { name: 'Remover' }))
     expect(screen.queryByRole('textbox', { name: 'Quantidade kg de PROD M' })).toBeNull()
+    expect(screen.getByText('2.000', { selector: 'tfoot td' })).toBeInTheDocument()
+  })
+
+  it('item de Chegadas também sai: confirmação avisa que pode voltar no Atualizar; Cancelar mantém; Remover tira da soma', async () => {
+    const user = userEvent.setup()
+    render(<Harness control={linked()} />)
+    await user.click(screen.getByRole('button', { name: 'iniciar' }))
+    expect(screen.getByText('2.000', { selector: 'tfoot td' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Remover item Item A' }))
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('vem de Chegadas')
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('Atualizar')
+    await user.click(screen.getByRole('button', { name: 'Cancelar' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(screen.getByText('2.000', { selector: 'tfoot td' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Remover item Item A' }))
+    await user.click(screen.getByRole('button', { name: 'Remover' }))
+    expect(screen.queryByRole('button', { name: 'Remover item Item A' })).toBeNull()
+    expect(screen.getByText('1.000', { selector: 'tfoot td' })).toBeInTheDocument()
+  })
+
+  it('item digitado ainda em branco sai direto, sem confirmação', async () => {
+    const user = userEvent.setup()
+    render(<Harness control={linked()} />)
+    await user.click(screen.getByRole('button', { name: 'iniciar' }))
+    await user.click(screen.getByRole('button', { name: 'Adicionar item' }))
+    await user.click(screen.getByRole('button', { name: 'Remover item item sem nome' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(screen.getByText('2.000', { selector: 'tfoot td' })).toBeInTheDocument()
   })
 
