@@ -46,9 +46,10 @@
     ]
   },
   "srcFeatures": {
-    "directories": 3,
+    "directories": 4,
     "_directories_list": [
       "admin",
+      "controle",
       "erp",
       "processes"
     ]
@@ -57,7 +58,7 @@
     "count": 13
   },
   "srcServices": {
-    "count": 26,
+    "count": 30,
     "_list": [
       "announcementsRepository.js",
       "auditRepository.js",
@@ -67,6 +68,10 @@
       "cargoReportRecipientsRepository.js",
       "cargoReportRepository.js",
       "coaReadsRepository.js",
+      "controlFupRepository.js",
+      "controlTariffsRepository.js",
+      "controlWashesRepository.js",
+      "controlsRepository.js",
       "erpReferenceRepository.js",
       "exchangeRatesRepository.js",
       "externalNewsRepository.js",
@@ -109,12 +114,17 @@
     ]
   },
   "firestore": {
-    "topLevelCollections": 14,
+    "topLevelCollections": 19,
     "subcollections": 4,
     "_topLevel_list": [
       "announcements",
       "audits",
       "barra",
+      "controlFupPrices",
+      "controlHistory",
+      "controlTariffs",
+      "controlWashes",
+      "controls",
       "erpProcessHints",
       "erpSnapshots",
       "externalNews",
@@ -135,9 +145,9 @@
     ]
   },
   "tests": {
-    "totalFiles": 85,
+    "totalFiles": 86,
     "_breakdown": {
-      "firebase": 5,
+      "firebase": 6,
       "functions": 16,
       "ui": 64
     }
@@ -446,6 +456,91 @@
       "updatedAt",
       "updatedById",
       "updatedByName"
+    ],
+    "isValidControlTariff": [
+      "note",
+      "revision",
+      "schemaVersion",
+      "table",
+      "updatedAt",
+      "updatedById",
+      "updatedByName",
+      "validFrom",
+      "values"
+    ],
+    "isValidControl": [
+      "createdAt",
+      "createdById",
+      "createdByName",
+      "dangerousGoods",
+      "deadlines",
+      "draft",
+      "incoterm",
+      "insurance",
+      "items",
+      "kind",
+      "notes",
+      "operationalCosts",
+      "packingList",
+      "pod",
+      "processId",
+      "processRef",
+      "ptax",
+      "revision",
+      "schemaVersion",
+      "sheetName",
+      "source",
+      "status",
+      "tariffs",
+      "updatedAt",
+      "updatedById",
+      "updatedByName"
+    ],
+    "isValidControlFupPrice": [
+      "fileName",
+      "importId",
+      "importedAt",
+      "importedById",
+      "importedByName",
+      "lines",
+      "pedido",
+      "revision",
+      "schemaVersion"
+    ],
+    "isValidControlHistory": [
+      "actorId",
+      "actorName",
+      "at",
+      "auto",
+      "changes",
+      "controlId",
+      "event",
+      "kind",
+      "revision",
+      "schemaVersion",
+      "summary",
+      "truncated"
+    ],
+    "isValidControlWash": [
+      "amountBrl",
+      "containerId",
+      "createdAt",
+      "createdById",
+      "createdByName",
+      "notes",
+      "origin",
+      "paidAt",
+      "processId",
+      "processRef",
+      "returnRemoved",
+      "returnedAt",
+      "revision",
+      "schemaVersion",
+      "status",
+      "unit",
+      "updatedAt",
+      "updatedById",
+      "updatedByName"
     ]
   },
   "routes": {
@@ -454,16 +549,23 @@
       "*",
       "/admin",
       "/aguardando-aprovacao",
+      "/analises",
       "/conferencia",
+      "/controle",
+      "/controle/:controlId",
+      "/controle/importar",
       "/debug/claims",
+      "/lavacoes",
       "/login",
       "/menu",
       "/news",
       "/notifications",
+      "/prazos",
       "/processos",
       "/verificar-email",
       "barra",
       "comunicados",
+      "controle-parametros",
       "lead-time",
       "previsoes",
       "relatorio-carga",

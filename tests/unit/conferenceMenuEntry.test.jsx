@@ -100,8 +100,8 @@ describe('Menu: entrada Conferência (admin) e Notícias (logística)', () => {
     const row = screen.getByRole('button', { name: 'Conferência, 2 para conferir' })
     const heading = screen.getByRole('heading', { level: 2, name: 'Administração' })
     expect(row.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    // As 7 seções do admin continuam no grupo que segue o título.
-    expect(within(container.querySelector('.m-gh + .m-group')).getAllByRole('button')).toHaveLength(7)
+    // As 8 seções do admin (7 + Parâmetros do Controle) continuam no grupo que segue o título.
+    expect(within(container.querySelector('.m-gh + .m-group')).getAllByRole('button')).toHaveLength(8)
     expect(screen.queryByRole('button', { name: /^Notícias/ })).not.toBeInTheDocument()
   })
 

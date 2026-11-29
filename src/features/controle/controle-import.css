@@ -1,0 +1,189 @@
+/* C4.2 do Controle: tela "Importar a planilha" (/controle/importar) e selo "DBCorp".
+   Portado de mockup-controle-v6.src.html (.steps2, .drop, .src.d) com os tokens do app e prefixo ctl-.
+   Não cresce controle.css nem styles.css. */
+
+.ctl-src--d {
+  background: var(--warning-50);
+  color: var(--warning-700);
+}
+
+.ctl-steps2 {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 16px;
+  padding: 0;
+  flex-wrap: wrap;
+  list-style: none;
+}
+
+.ctl-steps2 li {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.ctl-steps2 li[aria-current='step'] {
+  border-color: var(--primary-700);
+  background: var(--primary-50);
+  color: var(--primary-700);
+}
+
+.ctl-drop {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 18px;
+  border: 2px dashed var(--border-strong);
+  border-radius: 16px;
+  background: var(--surface-alt);
+}
+
+.ctl-drop + .ctl-drop {
+  margin-top: 10px;
+}
+
+.ctl-drop > svg {
+  flex: none;
+  color: var(--primary-700);
+}
+
+.ctl-drop__name {
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+
+.ctl-drop__meta {
+  color: var(--ink-soft);
+  font-size: 13.5px;
+}
+
+.ctl-drop__action {
+  margin-left: auto;
+}
+
+/* Seletor de arquivo: o input real fica oculto por clip (nunca display:none), como o padrão file-picker do app. */
+.ctl-file-btn {
+  position: relative;
+  cursor: pointer;
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: 14px;
+}
+
+.ctl-file-btn input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  border: 0;
+  white-space: nowrap;
+}
+
+.ctl-file-btn:focus-within {
+  outline: 2px solid var(--primary-700);
+  outline-offset: 2px;
+}
+
+.ctl-import-stack {
+  display: grid;
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.ctl-import-note {
+  margin: 0;
+  padding: 0 20px 12px;
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+
+.ctl-import-select {
+  min-height: 34px;
+  max-width: 240px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+}
+
+.ctl-import-typed {
+  display: block;
+  margin-top: 6px;
+  width: 100%;
+  min-width: 220px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+}
+
+.ctl-import-wrap {
+  white-space: normal !important;
+  min-width: 240px;
+}
+
+.ctl-import-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 20px 14px;
+}
+
+.ctl-import-footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.ctl-import-pending {
+  margin-right: auto;
+  color: var(--warning-700);
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.ctl-import-progress {
+  margin: 14px 0 0;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-alt);
+  font-weight: 700;
+}
+
+.ctl-pghead__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Tabelas de decisão: respiro nas bordas do card (o select da coluna "Ação" não encosta na borda direita). */
+.ctl-import-stack .ctl-tw th:first-child,
+.ctl-import-stack .ctl-tw td:first-child {
+  padding-left: 20px;
+}
+
+.ctl-import-stack .ctl-tw th:last-child,
+.ctl-import-stack .ctl-tw td:last-child {
+  padding-right: 20px;
+}

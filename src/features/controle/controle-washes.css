@@ -1,0 +1,247 @@
+/* Lavações de contêiner (C5.2): tela /lavacoes e seus modais. Complementa o controle.css (não o altera): reaproveita
+   .ctl-page, .ctl-pghead, .ctl-kpis, .ctl-toolbar, .ctl-fchip, .ctl-tw, .ctl-badge e .ctl-more. */
+.ctl-wash-sel {
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  border-radius: 10px;
+  min-height: 34px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  max-width: 100%;
+}
+
+.ctl-wash-sel:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+/* A busca precisa caber o placeholder inteiro ("Buscar unidade, processo ou observação"). */
+.ctl-toolbar .ctl-wash-search {
+  max-width: 420px;
+  flex: 1 1 380px;
+}
+
+.ctl-wash-proc {
+  border: 0;
+  cursor: pointer;
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+
+.ctl-wash-proc:hover,
+.ctl-wash-proc:focus-visible {
+  background: var(--primary-50);
+  color: var(--primary-700);
+}
+
+.ctl-wash-note {
+  white-space: normal;
+  min-width: 220px;
+  max-width: 340px;
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+
+.ctl-wash-flag {
+  display: block;
+  margin-top: 4px;
+  white-space: normal;
+}
+
+.ctl-wash-edit {
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+/* O `.ctl-sr` do <th> "Ações" é absolute: sem um ancestral posicionado ele alargava a página em telas estreitas. */
+.ctl-wash-tw {
+  position: relative;
+}
+
+.ctl-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.ctl-wash-notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+/* Modais (editar, nova lavação e importar). */
+.ctl-wash-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 14px;
+}
+
+.ctl-wash-field {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-soft);
+  min-width: 0;
+}
+
+.ctl-wash-field--wide {
+  grid-column: 1 / -1;
+}
+
+.ctl-wash-field input,
+.ctl-wash-field select,
+.ctl-wash-field textarea {
+  border: 1px solid var(--border-control, var(--border-strong));
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 10px;
+  min-height: 38px;
+  padding: 0 10px;
+  font: inherit;
+  font-weight: 600;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.ctl-wash-field textarea {
+  padding: 8px 10px;
+  min-height: 72px;
+  resize: vertical;
+}
+
+.ctl-wash-field small {
+  font-weight: 500;
+  color: var(--ink-soft);
+}
+
+.ctl-wash-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+
+.ctl-wash-sum {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin: 14px 0;
+}
+
+.ctl-wash-sum > div {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: var(--surface-alt, var(--surface));
+}
+
+.ctl-wash-sum b {
+  display: block;
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ctl-wash-sum span {
+  font-size: 12.5px;
+  color: var(--ink-soft);
+}
+
+.ctl-wash-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  font-size: 13.5px;
+  color: var(--ink-soft);
+}
+
+/* Ponto "sem registro" da lista /controle (controle encerrado antigo; nunca conclusão presumida). */
+.ctl-dots i.norecord {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--border-strong);
+  opacity: 0.55;
+}
+
+/* Aba "Prazos e lavagem" do controle (C5.4). */
+.ctl-wash-bases {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  align-items: center;
+  margin: 4px 0 12px;
+}
+
+.ctl-wash-base {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.ctl-wash-inline {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.ctl-wash-inline input,
+.ctl-wash-date {
+  border: 1px solid var(--border-control, var(--border-strong));
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 10px;
+  min-height: 34px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 13px;
+}
+
+.ctl-wash-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.ctl-wash-due {
+  display: block;
+  margin: 2px 0 0 26px;
+}
+
+.ctl-wash-due .ctl-badge {
+  margin-left: 8px;
+}
+
+.ctl-wash-check input {
+  width: 18px;
+  height: 18px;
+}
+
+.ctl-wash-actions-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin: 6px 0 0 26px;
+}
+
+@media (max-width: 720px) {
+  .ctl-wash-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Polimento C7: respiro entre a lista de prazos e a nota da aba "Prazos e lavagem". */
+.ctl-steps + .ctl-footnote {
+  margin-top: 12px;
+}

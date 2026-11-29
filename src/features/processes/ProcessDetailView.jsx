@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { formatDateTime } from '../../utils/dateFormat'
 import ProcessCargoMarks from './ProcessCargoMarks'
 import ProcessRoute from './ProcessRoute'
@@ -83,6 +83,10 @@ const DESKTOP_QUERY = '(min-width: 1041px)'
 // topo ganha o fundo navy e o titulo.
 const MOBILE_BAR_SCROLL_THRESHOLD = 70
 
+// Aba "Controle" (C3, só admin e só no desktop): carregada sob demanda para o domínio do Controle nunca entrar no
+// bundle nem na suíte de quem não tem acesso (e para não puxar `processCategoryOptions` no carregamento).
+const ProcessControlTab = lazy(() => import('../controle/ProcessControlTab'))
+
 export default function ProcessDetailView({
   selectedProcess,
   detailTab,
@@ -152,8 +156,12 @@ export default function ProcessDetailView({
   // com um role sem acesso - o guard (por aba) redireciona pra "Detalhes gerais".
   const canViewHistory = canViewProcessHistory(profile?.role)
   const canViewDocuments = canViewProcessDocuments(profile?.role)
+  // C3: a aba "Controle" só existe para admin no desktop; deep link de outro perfil ou layout cai em "Detalhes gerais".
+  const canViewControl = isAdmin && profile?.role === 'admin' && isDesktop
   const effectiveTab =
-    (!canViewHistory && detailTab === 'history') || (!canViewDocuments && detailTab === 'documents')
+    (!canViewHistory && detailTab === 'history') ||
+    (!canViewDocuments && detailTab === 'documents') ||
+    (!canViewControl && detailTab === 'controle')
       ? 'general'
       : detailTab
 
@@ -823,6 +831,18 @@ export default function ProcessDetailView({
             },
           ]
         : []),
+      ...(canViewControl
+        ? [
+            {
+              key: 'controle',
+              label: (
+                <>
+                  <Icon name="lock" size={13} /> Controle
+                </>
+              ),
+            },
+          ]
+        : []),
       ...(effectiveTab === 'related-item' && selectedItemName ? [{ key: 'related-item', label: 'Item relacionado' }] : []),
     ]
     return (
@@ -887,6 +907,10 @@ export default function ProcessDetailView({
               onOpenRelatedItem={onOpenRelatedItemTab}
               sectionRef={itemsSectionRef}
             />
+          ) : effectiveTab === 'controle' && canViewControl ? (
+            <Suspense fallback={<Spinner />}>
+              <ProcessControlTab process={selectedProcess} erpReference={erpReference} profile={profile} />
+            </Suspense>
           ) : effectiveTab === 'related-item' && selectedItemName ? (
             <ProcessRelatedItemDesktop
               itemName={selectedItemName}

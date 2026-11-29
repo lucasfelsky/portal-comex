@@ -1,6 +1,6 @@
 // Tests do AdminLayout (shell do centro administrativo).
 // Cobre:
-//   - Nav: 7 links (Usuarios, Comunicados, Barra do porto, Previsoes, Lead time, Suporte, Relatorio de Carga)
+//   - Nav: 8 links (Usuarios, Comunicados, Barra do porto, Previsoes, Lead time, Suporte, Relatorio de Carga, Controle)
 //   - Cada NavLink aponta para a rota correta
 //   - Outlet renderiza children quando rota filha ativa
 //   - NavLink com isActive=true tem classe tab-button--active
@@ -47,10 +47,10 @@ afterEach(() => {
 })
 
 describe('AdminLayout', () => {
-  it('Nav: 7 links (Usuarios, Comunicados, Barra do porto, Previsoes, Lead time, Suporte, Relatorio de Carga)', () => {
+  it('Nav: 8 links (Usuarios, Comunicados, Barra do porto, Previsoes, Lead time, Suporte, Relatorio de Carga, Controle)', () => {
     renderPage()
     const links = screen.getAllByRole('link')
-    expect(links).toHaveLength(7)
+    expect(links).toHaveLength(8)
     expect(links[0]).toHaveTextContent('Usuários')
     expect(links[1]).toHaveTextContent('Comunicados')
     expect(links[2]).toHaveTextContent('Barra do porto')
@@ -58,6 +58,7 @@ describe('AdminLayout', () => {
     expect(links[4]).toHaveTextContent('Lead time')
     expect(links[5]).toHaveTextContent('Suporte')
     expect(links[6]).toHaveTextContent('Relatório de Carga')
+    expect(links[7]).toHaveTextContent('Controle')
   })
 
   it('cada NavLink aponta para a rota correta', () => {
@@ -70,6 +71,7 @@ describe('AdminLayout', () => {
     expect(links[4]).toHaveAttribute('href', '/admin/lead-time')
     expect(links[5]).toHaveAttribute('href', '/admin/suporte')
     expect(links[6]).toHaveAttribute('href', '/admin/relatorio-carga')
+    expect(links[7]).toHaveAttribute('href', '/admin/controle-parametros')
   })
 
   it('Outlet renderiza children quando rota filha ativa', () => {
@@ -108,6 +110,7 @@ describe('AdminLayout', () => {
       ['Lead time', 'Tempo real por modal e porto'],
       ['Suporte', 'Chamados abertos pelos usuários'],
       ['Relatório de Carga', 'Aviso por e-mail e tabela Item x Emb.'],
+      ['Controle', 'Tarifas por vigência e PTAX'],
     ]
     links.forEach((link, index) => {
       expect(link.querySelector('.admin-tab__label')).toHaveTextContent(expected[index][0])

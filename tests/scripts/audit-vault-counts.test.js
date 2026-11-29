@@ -45,7 +45,7 @@ describe('audit-vault-counts', () => {
     expect(result.stdout).toMatch(/0 mismatches/)
   })
 
-  // 34 checks sem a vault (9 de cardinalidade + 13 de conteudo da L26, +1
+  // 39 checks sem a vault (9 de cardinalidade + 13 de conteudo da L26, +1
   // do F18a - isValidProcessDocumentCreate, +1 do vinculo Invoice->Packing
   // List - isValidInvoicePackingListLinkUpdate, +1 do renome do documento
   // adicional - isValidAdditionalDocumentRenameUpdate, +3 da referencia do
@@ -54,22 +54,24 @@ describe('audit-vault-counts', () => {
   // isValidCargoReportRecipientsConfig, +1 da tabela Item x Emb. -
   // isValidItemPackagingCatalog, +2 do formulario do Relatorio de Carga -
   // isValidCargoReportCurrent/isValidCargoReportConference, +1 da S7 - isAdminCargoConferenceReopen,
-  // +1 do S9-D - isValidSupplierPackagingCatalog, +1 do S11-D1 - isValidCoaPurchaseOrderLinkUpdate);
-  // 36 quando a vault esta' presente (+2 checks que a leem). O teste aceita os dois modos porque a vault existe na maquina do
+  // +1 do S9-D - isValidSupplierPackagingCatalog, +1 do S11-D1 - isValidCoaPurchaseOrderLinkUpdate,
+  // +2 do Controle C1 - isValidControlTariff/isValidControl, +1 do Controle C4.1 - isValidControlFupPrice,
+  // +1 do Controle C5.1 - isValidControlWash, +1 do Controle C9 - isValidControlHistory);
+  // 41 quando a vault esta' presente (+2 checks que a leem). O teste aceita os dois modos porque a vault existe na maquina do
   // dev e nao no CI.
-  it('output lista 34 checks sem vault (36 com vault)', () => {
+  it('output lista 39 checks sem vault (41 com vault)', () => {
     const result = runScript()
     expect(isAuditFailure(result)).toBe(false)
-    expect(result.stdout).toMatch(/(34|36) checks/)
+    expect(result.stdout).toMatch(/(39|41) checks/)
     expect(result.stdout).toMatch(/src\/ directories = 9/)
     expect(result.stdout).toMatch(/src\/components\/ top-level = 26/)
-    expect(result.stdout).toMatch(/src\/features\/ directories = 3/)
+    expect(result.stdout).toMatch(/src\/features\/ directories = 4/)
     expect(result.stdout).toMatch(/src\/pages\/ count = 13/)
-    expect(result.stdout).toMatch(/src\/services\/ count = 26/)
+    expect(result.stdout).toMatch(/src\/services\/ count = 30/)
     expect(result.stdout).toMatch(/src\/utils\/ count = 16/)
-    expect(result.stdout).toMatch(/firestore\.rules top-level = 14/)
+    expect(result.stdout).toMatch(/firestore\.rules top-level = 19/)
     expect(result.stdout).toMatch(/firestore\.rules subcollections = 4/)
-    expect(result.stdout).toMatch(/tests\/ total = 85/)
+    expect(result.stdout).toMatch(/tests\/ total = 86/)
   })
 
   describe('detecao de drift', () => {
@@ -166,7 +168,7 @@ describe('audit-vault-counts', () => {
       expect(result.stdout).toMatch(/firestore\.rules isAllowedSelfUserUpdate\(\) = 9 campos/)
       expect(result.stdout).toMatch(/firestore\.rules isAdminProcessFields\(\) = 81 campos/)
       expect(result.stdout).toMatch(/firestore\.rules isLogisticsCollectionStatusUpdate\(\) = 10 campos/)
-      expect(result.stdout).toMatch(/src\/App\.jsx rotas = 18/)
+      expect(result.stdout).toMatch(/src\/App\.jsx rotas = 25/)
       expect(result.stdout).toMatch(/declaredDependencies = \d+ \(todas instaladas\)/)
       expect(result.stdout).toMatch(
         /src\/services com onSnapshot = 1 \(forecastSettingsRepository\.js\)/
@@ -311,7 +313,7 @@ describe('audit-vault-counts', () => {
       const result = runWithEnv({ SKIP_VAULT_CHECK: '1' })
       expect(isAuditFailure(result)).toBe(false)
       expect(result.stdout).toMatch(/checks de vault PULADOS/)
-      expect(result.stdout).toMatch(/34 checks, 0 mismatches/)
+      expect(result.stdout).toMatch(/39 checks, 0 mismatches/)
     })
 
     it('pula (sem falhar) quando VAULT_DIR aponta para pasta inexistente', () => {
@@ -320,12 +322,12 @@ describe('audit-vault-counts', () => {
       expect(result.stdout).toMatch(/checks de vault PULADOS/)
     })
 
-    it('quando a vault existe, roda 36 checks (34 + 2 de vault)', () => {
+    it('quando a vault existe, roda 41 checks (39 + 2 de vault)', () => {
       const result = runScript()
       // Se a vault nao estiver presente na maquina, o teste nao se aplica.
       if (/checks de vault PULADOS/.test(result.stdout)) return
       expect(isAuditFailure(result)).toBe(false)
-      expect(result.stdout).toMatch(/36 checks, 0 mismatches/)
+      expect(result.stdout).toMatch(/41 checks, 0 mismatches/)
       expect(result.stdout).toMatch(/vault menciona todos os \d+ identificadores/)
       expect(result.stdout).toMatch(/vault sem mencao ativa aos \d+ fantasmas/)
     })

@@ -1391,6 +1391,300 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Aba "Controle" (C1): tarifas por vigencia (`controlTariffs`) e controles (`controls`).
+    // SO ADMIN (= COMEX; decisao 1 do Lucas, 2026-11-25): nenhum outro perfil le ou grava.
+    // `controlTariffs`: 1 doc por (tabela x vigencia), id `table_validFrom`, valores por tabela.
+    // `controls`: 1 doc por controle, com itens, packing list, custos, seguro e prazos embutidos.
+    // Espelhado no cliente em src/features/controle/controlTariffs.js e controlModel.js (teste de
+    // paridade: tests/unit/controlRulesParity.test.js). Percentuais em pontos percentuais.
+    // O 1o hasOnly de cada funcao DEVE ser o dos campos top-level (fixture do drift detector).
+    function isValidControlTariffValues() {
+      return (request.resource.data.table == 'cambio'
+          && request.resource.data.values.keys().hasOnly(['ptaxMarginPct'])
+          && request.resource.data.values.keys().hasAll(['ptaxMarginPct']))
+        || (request.resource.data.table == 'tributos'
+          && request.resource.data.values.keys().hasOnly([
+            'pisPct', 'cofinsPct', 'afrmmPct', 'ceFeeBrl', 'insurancePct', 'iofPct',
+          ])
+          && request.resource.data.values.keys().hasAll([
+            'pisPct', 'cofinsPct', 'afrmmPct', 'ceFeeBrl', 'insurancePct', 'iofPct',
+          ]))
+        || (request.resource.data.table in ['itapoa', 'itapoaDg']
+          && request.resource.data.values.keys().hasOnly([
+            'storagePctCif', 'minimumBrl', 'containerPickupBrl', 'weighingBrl',
+          ])
+          && request.resource.data.values.keys().hasAll([
+            'storagePctCif', 'minimumBrl', 'containerPickupBrl', 'weighingBrl',
+          ]))
+        || (request.resource.data.table in ['nvtBarraDoRio', 'nvtPoly']
+          && request.resource.data.values.keys().hasOnly([
+            'storagePctCif', 'minimumBrl', 'storageInsurancePctCif', 'storageInsuranceMinBrl',
+            'primaryZoneBrl', 'adminFeePerHblBrl', 'weighingInOutPerHblBrl', 'lclLoadingPerHblBrl',
+            'emptyReturnWashPerHblBrl', 'pickingPerPalletBrl', 'washingPerHblBrl', 'imoFactor',
+          ])
+          && request.resource.data.values.keys().hasAll([
+            'storagePctCif', 'minimumBrl', 'storageInsurancePctCif', 'storageInsuranceMinBrl',
+            'primaryZoneBrl', 'adminFeePerHblBrl', 'weighingInOutPerHblBrl', 'lclLoadingPerHblBrl',
+            'emptyReturnWashPerHblBrl', 'pickingPerPalletBrl', 'washingPerHblBrl', 'imoFactor',
+          ]))
+        || (request.resource.data.table == 'despachante'
+          && request.resource.data.values.keys().hasOnly(['brokerFeeBrl', 'siscomexMinBrl'])
+          && request.resource.data.values.keys().hasAll(['brokerFeeBrl', 'siscomexMinBrl']));
+    }
+
+    // `revision` e' trava otimista (1 na criacao, +1 a cada update). O id do doc e'
+    // `table + '_' + validFrom`: 1 vigencia por tabela por data, e `validFrom` imutavel por construcao.
+    function isValidControlTariff(tariffId) {
+      return request.resource.data.keys().hasOnly([
+          'schemaVersion', 'revision', 'table', 'validFrom', 'values', 'note',
+          'updatedAt', 'updatedById', 'updatedByName',
+        ])
+        && request.resource.data.keys().hasAll([
+          'schemaVersion', 'revision', 'table', 'validFrom', 'values',
+          'updatedAt', 'updatedById', 'updatedByName',
+        ])
+        && request.resource.data.schemaVersion == 1
+        && request.resource.data.revision is int
+        && request.resource.data.revision == (resource == null ? 1 : resource.data.revision + 1)
+        && request.resource.data.table in [
+          'cambio', 'tributos', 'itapoa', 'itapoaDg', 'nvtBarraDoRio', 'nvtPoly', 'despachante',
+        ]
+        && request.resource.data.validFrom is string
+        && request.resource.data.validFrom.matches('^20[0-9]{2}-[01][0-9]-[0-3][0-9]$')
+        && tariffId == request.resource.data.table + '_' + request.resource.data.validFrom
+        && request.resource.data.values is map
+        && isValidControlTariffValues()
+        && (!('note' in request.resource.data)
+          || (request.resource.data.note is string && request.resource.data.note.size() <= 200))
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.updatedById == request.auth.uid
+        && request.resource.data.updatedByName is string
+        && request.resource.data.updatedByName.size() < 121;
+    }
+
+    // `controlId == processId` quando vinculado a Chegadas (1 processo = 1 controle); historico
+    // (sem processo) usa `hist-<slug da aba>`. `status == 'historico'` <=> `processId == null`, e
+    // historico e' somente leitura (sem update). Itens, packing list e custos operacionais ficam
+    // EMBUTIDOS no doc. LIMITACAO CONHECIDA (igual ao S2, isValidItemPackagingCatalog): as rules
+    // nao iteram listas; aqui so' o shape do doc, os tetos de tamanho, a autoria e a trava de
+    // `revision`. Elementos 2..N de `items`, `packingList` e `operationalCosts` sao validados so'
+    // no cliente (src/features/controle/controlModel.js).
+    function isValidControl(controlId) {
+      return request.resource.data.keys().hasOnly([
+          'schemaVersion', 'revision', 'processId', 'processRef', 'sheetName', 'status', 'kind',
+          'dangerousGoods', 'incoterm', 'pod', 'ptax', 'tariffs', 'items', 'draft', 'packingList',
+          'operationalCosts', 'insurance', 'deadlines', 'notes', 'source', 'createdAt',
+          'createdById', 'createdByName', 'updatedAt', 'updatedById', 'updatedByName',
+        ])
+        && request.resource.data.keys().hasAll([
+          'schemaVersion', 'revision', 'processId', 'processRef', 'status', 'kind', 'items',
+          'source', 'createdAt', 'createdById', 'updatedAt', 'updatedById', 'updatedByName',
+        ])
+        && request.resource.data.schemaVersion == 1
+        && request.resource.data.revision is int
+        && request.resource.data.revision == (resource == null ? 1 : resource.data.revision + 1)
+        && ((request.resource.data.processId is string
+            && request.resource.data.processId == controlId
+            && request.resource.data.status in ['andamento', 'concluido'])
+          || (request.resource.data.processId == null
+            && request.resource.data.status == 'historico'
+            && controlId.matches('^hist-[a-z0-9-]{1,120}$')))
+        && request.resource.data.processRef is string
+        && request.resource.data.processRef.size() >= 1
+        && request.resource.data.processRef.size() <= 120
+        && request.resource.data.kind in ['FCL', 'LCL', 'CONSOLIDADO', 'AEREO']
+        && request.resource.data.source in ['portal', 'planilha']
+        && request.resource.data.items is list
+        && request.resource.data.items.size() <= 500
+        && (!('packingList' in request.resource.data)
+          || (request.resource.data.packingList is list && request.resource.data.packingList.size() <= 200))
+        && (!('operationalCosts' in request.resource.data)
+          || (request.resource.data.operationalCosts is list
+            && request.resource.data.operationalCosts.size() <= 40))
+        && (!('tariffs' in request.resource.data)
+          || (request.resource.data.tariffs is map && request.resource.data.tariffs.size() <= 10))
+        && (!('ptax' in request.resource.data)
+          || (request.resource.data.ptax is map
+            && request.resource.data.ptax.keys().hasOnly(['rate', 'quotedAt', 'source', 'marginPct'])))
+        && (!('insurance' in request.resource.data)
+          || (request.resource.data.insurance is map
+            && request.resource.data.insurance.keys().hasOnly(['mode', 'valueUsd'])
+            && request.resource.data.insurance.mode in ['auto', 'manual']))
+        && (!('dangerousGoods' in request.resource.data) || request.resource.data.dangerousGoods is bool)
+        && (!('incoterm' in request.resource.data)
+          || (request.resource.data.incoterm is string
+            && request.resource.data.incoterm.matches('^[A-Z]{3}$')))
+        && (!('notes' in request.resource.data)
+          || (request.resource.data.notes is string && request.resource.data.notes.size() <= 2000))
+        && (!('sheetName' in request.resource.data)
+          || (request.resource.data.sheetName is string && request.resource.data.sheetName.size() <= 40))
+        && (resource == null
+          ? (request.resource.data.createdAt == request.time
+            && request.resource.data.createdById == request.auth.uid)
+          : (request.resource.data.createdAt == resource.data.createdAt
+            && request.resource.data.createdById == resource.data.createdById
+            && request.resource.data.processId == resource.data.processId
+            && request.resource.data.source == resource.data.source))
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.updatedById == request.auth.uid
+        && request.resource.data.updatedByName is string
+        && request.resource.data.updatedByName.size() < 121;
+    }
+
+    // C4 do Controle: precos do FUP do DBCorp por PEDIDO (`controlFupPrices/ped-<pedido>`, 1 doc por pedido).
+    // EXCECAO D-2 (decisao 2 do Lucas): as colunas financeiras MOEDA, PRECO FOB, PRECO CFR e PTAX (DI) SO' existem
+    // aqui, SO' admin (o ERP continua cego para elas). O 1o hasOnly e' o top-level (fixture do drift detector).
+    // LIMITACAO CONHECIDA (igual a isValidControl): as rules nao iteram listas; os elementos de `lines` sao
+    // validados so' no cliente (src/features/controle/fup/). Sem get()/exists(): cabe em lote de 50 por transacao.
+    function isValidControlFupPrice(docId) {
+      return request.resource.data.keys().hasOnly([
+          'schemaVersion', 'revision', 'pedido', 'lines', 'importId', 'fileName',
+          'importedAt', 'importedById', 'importedByName',
+        ])
+        && request.resource.data.keys().hasAll([
+          'schemaVersion', 'revision', 'pedido', 'lines', 'importId', 'fileName',
+          'importedAt', 'importedById', 'importedByName',
+        ])
+        && request.resource.data.schemaVersion == 1
+        && request.resource.data.revision is int
+        && request.resource.data.revision == (resource == null ? 1 : resource.data.revision + 1)
+        && docId.matches('^ped-[0-9]{1,12}$')
+        && request.resource.data.pedido is string
+        && docId == 'ped-' + request.resource.data.pedido
+        && request.resource.data.lines is list
+        && request.resource.data.lines.size() >= 1
+        && request.resource.data.lines.size() <= 100
+        && request.resource.data.importId is string
+        && request.resource.data.importId.matches('^[A-Za-z0-9]{20}$')
+        && request.resource.data.fileName is string
+        && request.resource.data.fileName.size() < 256
+        && request.resource.data.importedAt == request.time
+        && request.resource.data.importedById == request.auth.uid
+        && request.resource.data.importedByName is string
+        && request.resource.data.importedByName.size() < 121;
+    }
+
+    match /controlTariffs/{tariffId} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin() && isValidControlTariff(tariffId);
+      allow delete: if false;
+    }
+
+    match /controls/{controlId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() && isValidControl(controlId);
+      allow update: if isAdmin() && resource.data.processId != null && isValidControl(controlId);
+      allow delete: if false;
+    }
+
+    match /controlFupPrices/{docId} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin() && isValidControlFupPrice(docId);
+      allow delete: if false;
+    }
+
+    // C5 do Controle: lavagens de conteiner (aba Lavacoes). SO' ADMIN (decisao 1 do Lucas). id: `<processId>__<containerId>`
+    // (automatica, origin 'auto'), `hist-<slug>` (aba LAVACAO da planilha, origin 'planilha') ou `man-<20 alfanum>` (manual).
+    // O 1o hasOnly e' o top-level (fixture do drift detector). Sem get()/exists(): cabe em lote de 20 por transacao.
+    // Teto em forma `< N+1` para nao colidir com as contagens `<= N` do teste de paridade do ERP.
+    function isValidControlWash(washId) {
+      return request.resource.data.keys().hasOnly([
+          'schemaVersion', 'revision', 'origin', 'processId', 'containerId', 'processRef', 'unit',
+          'returnedAt', 'amountBrl', 'paidAt', 'status', 'notes', 'returnRemoved',
+          'createdAt', 'createdById', 'createdByName', 'updatedAt', 'updatedById', 'updatedByName',
+        ])
+        && request.resource.data.keys().hasAll([
+          'schemaVersion', 'revision', 'origin', 'processRef', 'unit', 'status',
+          'createdAt', 'createdById', 'updatedAt', 'updatedById', 'updatedByName',
+        ])
+        && request.resource.data.schemaVersion == 1
+        && request.resource.data.revision is int
+        && request.resource.data.revision == (resource == null ? 1 : resource.data.revision + 1)
+        && request.resource.data.origin in ['auto', 'planilha', 'manual']
+        && ((request.resource.data.origin == 'auto'
+              && request.resource.data.processId is string
+              && request.resource.data.containerId is string
+              && washId == request.resource.data.processId + '__' + request.resource.data.containerId
+              && washId.size() < 201)
+            || (request.resource.data.origin == 'planilha' && washId.matches('^hist-[a-z0-9-]{1,80}$'))
+            || (request.resource.data.origin == 'manual' && washId.matches('^man-[A-Za-z0-9]{20}$')))
+        && (!('processId' in request.resource.data) || (request.resource.data.processId is string && request.resource.data.processId.size() < 129))
+        && (!('containerId' in request.resource.data) || (request.resource.data.containerId is string && request.resource.data.containerId.size() < 65))
+        && request.resource.data.processRef is string
+        && request.resource.data.processRef.size() < 121
+        && request.resource.data.unit is string
+        && request.resource.data.unit.size() >= 1
+        && request.resource.data.unit.size() < 21
+        && (!('returnedAt' in request.resource.data) || (request.resource.data.returnedAt is string && request.resource.data.returnedAt.matches('^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$')))
+        && (!('paidAt' in request.resource.data) || (request.resource.data.paidAt is string && request.resource.data.paidAt.matches('^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$')))
+        && (!('amountBrl' in request.resource.data) || (request.resource.data.amountBrl is number && request.resource.data.amountBrl >= 0 && request.resource.data.amountBrl <= 1000000))
+        && request.resource.data.status in ['devolucao-pendente', 'isencao-solicitada', 'termo-enviado', 'nf-recebida', 'enviado-pagamento', 'pago', 'isento', 'sem-lavacao']
+        && (!('notes' in request.resource.data) || (request.resource.data.notes is string && request.resource.data.notes.size() < 501))
+        && (!('returnRemoved' in request.resource.data) || request.resource.data.returnRemoved is bool)
+        && (resource == null
+          ? (request.resource.data.createdAt == request.time && request.resource.data.createdById == request.auth.uid)
+          : (request.resource.data.createdAt == resource.data.createdAt
+            && request.resource.data.createdById == resource.data.createdById
+            && request.resource.data.origin == resource.data.origin
+            && request.resource.data.get('processId', null) == resource.data.get('processId', null)
+            && request.resource.data.get('containerId', null) == resource.data.get('containerId', null)))
+        && (!('createdByName' in request.resource.data) || (request.resource.data.createdByName is string && request.resource.data.createdByName.size() < 121))
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.updatedById == request.auth.uid
+        && request.resource.data.updatedByName is string
+        && request.resource.data.updatedByName.size() < 121;
+    }
+
+    match /controlWashes/{washId} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin() && isValidControlWash(washId);
+      allow delete: if false;
+    }
+
+    // C9 do Controle: historico de alteracoes do controle, SO' ADMIN, SO' ACRESCIMO (sem update/delete). Id `<controlId>__r<revision>`.
+    // O registro e' gravado na MESMA transacao/lote que grava o controle: `getAfter` confere que o controle gravado junto ficou
+    // exatamente nessa revisao (sem o controle na mesma operacao, o registro e' negado). Custo: 1 acesso (`getAfter`) por registro;
+    // o lote de importacao tem no maximo 10 controles + 10 registros (teto de 20 acessos por operacao de varios documentos).
+    // O 1o hasOnly e' o top-level (drift). LIMITACAO CONHECIDA (igual a das outras colecoes do Controle): os elementos de `changes`
+    // sao validados so' no cliente (src/features/controle/controlHistory.js); aqui valem o shape, os tetos e a autoria.
+    function isValidControlHistory(historyId) {
+      return request.resource.data.keys().hasOnly([
+          'schemaVersion', 'controlId', 'revision', 'kind', 'auto', 'event', 'summary', 'changes', 'truncated',
+          'actorId', 'actorName', 'at',
+        ])
+        && request.resource.data.keys().hasAll([
+          'schemaVersion', 'controlId', 'revision', 'kind', 'auto', 'summary', 'changes', 'truncated', 'actorId', 'at',
+        ])
+        && request.resource.data.schemaVersion == 1
+        && request.resource.data.controlId is string
+        && request.resource.data.controlId.size() >= 1
+        && request.resource.data.controlId.size() <= 128
+        && request.resource.data.revision is int
+        && request.resource.data.revision >= 1
+        && historyId == request.resource.data.controlId + '__r' + string(request.resource.data.revision)
+        && request.resource.data.kind in ['criacao', 'importacao', 'valores', 'cambio', 'packing', 'draft', 'prazos', 'vinculo']
+        && request.resource.data.auto is bool
+        && (!('event' in request.resource.data)
+          || (request.resource.data.event is string && request.resource.data.event.size() <= 40))
+        && request.resource.data.summary is string
+        && request.resource.data.summary.size() >= 1
+        && request.resource.data.summary.size() <= 300
+        && request.resource.data.changes is list
+        && request.resource.data.changes.size() <= 30
+        && request.resource.data.truncated is bool
+        && request.resource.data.actorId == request.auth.uid
+        && (!('actorName' in request.resource.data)
+          || (request.resource.data.actorName is string && request.resource.data.actorName.size() <= 120))
+        && request.resource.data.at == request.time
+        && getAfter(/databases/$(database)/documents/controls/$(request.resource.data.controlId)).data.revision == request.resource.data.revision;
+    }
+
+    match /controlHistory/{historyId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() && isValidControlHistory(historyId);
+      allow update, delete: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

@@ -4120,7 +4120,8 @@ describe('F6a - Comunicados (valores do AdminComunicados.dc.html)', () => {
     // o resumo e' derivado (D10): nenhum campo "summary" entra no rascunho nem no payload
     expect(panel).not.toMatch(/summary:\s/)
     expect(panel).not.toContain("handleAnnouncementDraftChange('summary'")
-    expect(read('firestore.rules')).not.toContain('summary')
+    // (o resumo do histórico do Controle, C9, é de outra coleção: o bloco `controlHistory` fica fora desta conferência)
+    expect(read('firestore.rules').split('// C9 do Controle: historico de alteracoes')[0]).not.toContain('summary')
   })
 
   it('JSX: arvore por matchMedia, raiz .admin-panel--announcements, h3 preservado, resumo pelos 140 caracteres', () => {

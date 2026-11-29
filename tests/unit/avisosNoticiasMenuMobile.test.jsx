@@ -577,7 +577,7 @@ describe('F6 Menu (mobile)', () => {
     expect(container.querySelector('.menu-profile')).toBeNull()
   })
 
-  it('admin vê "Administração" com as 7 seções reais e cada uma navega para a sua rota', () => {
+  it('admin vê "Administração" com as 8 seções reais e cada uma navega para a sua rota', () => {
     const { container } = renderMenu('admin')
     expect(screen.getByRole('heading', { level: 2, name: 'Administração' })).toBeInTheDocument()
     const routes = {
@@ -588,10 +588,11 @@ describe('F6 Menu (mobile)', () => {
       'Lead time': '/admin/lead-time',
       'Chamados de suporte Chamados abertos pelos usuários': '/admin/suporte',
       'Relatório de Carga Aviso por e-mail e tabela Item x Emb.': '/admin/relatorio-carga',
+      'Parâmetros do Controle Tarifas por vigência e PTAX': '/admin/controle-parametros',
     }
-    // S9-F: o grupo "Conferência" vem antes; o das 7 seções é o que segue o título "Administração".
+    // S9-F: o grupo "Conferência" vem antes; o das 8 seções é o que segue o título "Administração".
     const groupEl = container.querySelector('.m-gh + .m-group')
-    expect(within(groupEl).getAllByRole('button')).toHaveLength(7)
+    expect(within(groupEl).getAllByRole('button')).toHaveLength(8)
     for (const [label, route] of Object.entries(routes)) {
       mockNavigate.mockClear()
       fireEvent.click(within(groupEl).getByRole('button', { name: label }))
