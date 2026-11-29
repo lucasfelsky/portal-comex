@@ -1,7 +1,7 @@
 // Modal "Criar controle a partir de um processo" (C3): lista so os processos ativos sem controle, busca sem acento,
 // clique navega para a aba Controle do processo e estados. Dados sinteticos.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 
@@ -63,16 +63,17 @@ describe('CreateFromProcessModal', () => {
     renderModal()
     await screen.findByRole('button', { name: 'Criar controle de TESTE FCL 001-26' })
     await user.type(screen.getByLabelText('Buscar processo'), 'agua')
+    // a lista filtra após o último caractere: espera (no CI, com a máquina carregada, o filtro chegava depois da checagem)
+    await waitFor(() => expect(screen.queryByText('TESTE FCL 001-26')).toBeNull())
     expect(screen.getByText('TESTE NVT ÁGUA 002-26')).toBeInTheDocument()
-    expect(screen.queryByText('TESTE FCL 001-26')).toBeNull()
 
     await user.clear(screen.getByLabelText('Buscar processo'))
     await user.type(screen.getByLabelText('Buscar processo'), '1001')
-    expect(screen.getByText('TESTE FCL 001-26')).toBeInTheDocument()
+    expect(await screen.findByText('TESTE FCL 001-26')).toBeInTheDocument()
 
     await user.clear(screen.getByLabelText('Buscar processo'))
     await user.type(screen.getByLabelText('Buscar processo'), 'zzz')
-    expect(screen.getByText('Nenhum processo com essa busca.')).toBeInTheDocument()
+    expect(await screen.findByText('Nenhum processo com essa busca.')).toBeInTheDocument()
   })
 
   it('clicar fecha o modal e navega para /processos com o state da aba Controle', async () => {

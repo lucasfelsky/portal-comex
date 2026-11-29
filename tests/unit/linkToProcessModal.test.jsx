@@ -84,7 +84,7 @@ describe('LinkToProcessModal', () => {
     renderModal()
     await screen.findByRole('button', { name: 'Vincular a ZETA SEA 777-26' })
     await user.type(screen.getByRole('searchbox', { name: 'Buscar processo' }), 'zeta')
-    expect(screen.queryByRole('button', { name: 'Vincular a ALFA SEA 901-26' })).toBeNull()
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Vincular a ALFA SEA 901-26' })).toBeNull())
     expect(screen.getByRole('button', { name: 'Vincular a ZETA SEA 777-26' })).toBeInTheDocument()
   })
 
