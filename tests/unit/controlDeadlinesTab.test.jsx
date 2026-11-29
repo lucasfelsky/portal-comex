@@ -5,7 +5,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 
@@ -137,8 +137,9 @@ describe('título do card: "calculados pelo ETD" num pop-up', () => {
     const trigger = screen.getByRole('button', { name: 'Como os prazos são calculados' })
     expect(trigger).toHaveAttribute('aria-describedby', tip.id)
     expect(tip).not.toHaveClass('ctl-hint__tip--open')
+    // a origem muda de "do controle" para "do processo" quando o processo termina de carregar: espera o texto final
+    await waitFor(() => expect(tip.textContent).toBe('Calculados pelo ETD 01/12/2026 · do processo'))
     expect(tip.textContent.trim().startsWith('·')).toBe(false)
-    expect(tip.textContent).toBe('Calculados pelo ETD 01/12/2026 · do processo')
   })
 
   it('sem ETD não há ícone nem pop-up', async () => {
