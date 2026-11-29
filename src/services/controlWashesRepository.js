@@ -210,6 +210,39 @@ export async function createControlWashes(washes, actor = null, { batchSize = DE
   return result
 }
 
+// Exclui UMA lavação (só admin, pelas rules). `expectedRevision` evita apagar o que mudou em outra sessão (conflito ->
+// 'controlWash/revision-conflict'); inexistente -> 'controlWash/not-found'. Auditoria só com a origem (sem unidade nem valor).
+// -> { deleted: true }
+export async function deleteControlWash(washId, { expectedRevision } = {}, actor = null) {
+  if (typeof washId !== 'string' || washId === '' || !Number.isInteger(expectedRevision)) {
+    throw codedError(CONTROL_WASH_INVALID_PATCH_CODE, 'Exclusão não permitida na lavação.')
+  }
+  let origin = ''
+  if (!isFirebaseConfigured || !firestore) {
+    const current = readLocal()
+    const existing = current.find((item) => item.id === washId)
+    if (!existing) throw codedError(CONTROL_WASH_NOT_FOUND_CODE, 'Lavação não encontrada.')
+    if ((existing.revision ?? 0) !== expectedRevision) throw codedError(CONTROL_WASH_REVISION_CONFLICT_CODE, 'revision-conflict')
+    origin = String(existing.origin ?? '')
+    writeLocal(current.filter((item) => item.id !== washId))
+  } else {
+    const uid = auth?.currentUser?.uid
+    if (!uid) throw new Error(NOT_AUTHENTICATED_MESSAGE)
+    const ref = doc(firestore, COLLECTION_ID, washId)
+    await runTransaction(firestore, async (transaction) => {
+      const snapshot = await transaction.get(ref)
+      if (!snapshot.exists()) throw codedError(CONTROL_WASH_NOT_FOUND_CODE, 'Lavação não encontrada.')
+      const data = snapshot.data()
+      const currentRevision = Number.isInteger(data.revision) ? data.revision : 0
+      if (currentRevision !== expectedRevision) throw codedError(CONTROL_WASH_REVISION_CONFLICT_CODE, 'revision-conflict')
+      origin = String(data.origin ?? '')
+      transaction.delete(ref)
+    })
+  }
+  await auditBestEffort('Lavação de contêiner excluída', `Lavação · origem ${origin || 'desconhecida'}`, actor)
+  return { deleted: true }
+}
+
 // Atualiza uma lavação por patch. Só aceita CONTROL_WASH_PATCH_FIELDS; null/''/undefined REMOVE a chave opcional
 // (amountBrl, paidAt, returnedAt, notes, returnRemoved) e é recusado em status/processRef/unit. O documento final é
 // validado com `validateWash`. Doc inteiro, `revision + 1` (conflito -> 'controlWash/revision-conflict'), `origin`,

@@ -9,6 +9,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 const mockUseAuth = vi.fn()
 const mockListWashes = vi.fn()
 const mockUpdateWash = vi.fn()
+const mockDeleteWash = vi.fn()
 const mockCreateWashes = vi.fn()
 const mockListControls = vi.fn()
 const mockListProcesses = vi.fn()
@@ -21,6 +22,7 @@ vi.mock('../../src/services/controlWashesRepository', () => ({
   CONTROL_WASH_REVISION_CONFLICT_CODE: 'controlWash/revision-conflict',
   listControlWashes: (...args) => mockListWashes(...args),
   updateControlWash: (...args) => mockUpdateWash(...args),
+  deleteControlWash: (...args) => mockDeleteWash(...args),
   createControlWashes: (...args) => mockCreateWashes(...args),
   generateManualWashId: () => 'man-ABCDEFGHIJ0123456789',
 }))
@@ -449,6 +451,64 @@ describe('ControlWashesPage - editar', () => {
     await user.click(dialog.getByRole('button', { name: 'Salvar' }))
     expect(await dialog.findByRole('alert')).toHaveTextContent('A lavação mudou em outra sessão. Recarregue.')
     expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+})
+
+describe('ControlWashesPage - excluir', () => {
+  const openEdit = async (user, unit = 'ALFU9000003') => {
+    await user.click(screen.getByRole('button', { name: `Editar lavação de ${unit}` }))
+    const dialog = await screen.findByRole('dialog', { name: `Editar lavação · ${unit}` })
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true))
+    return within(dialog)
+  }
+
+  it('"Excluir lavação" pede confirmação; confirmar apaga com a revisão da linha e a linha some sem recarregar', async () => {
+    mockDeleteWash.mockResolvedValue({ deleted: true })
+    const user = userEvent.setup()
+    await renderLoaded()
+    expect(screen.getByText('ALFU9000003')).toBeInTheDocument()
+    const dialog = await openEdit(user)
+    await user.click(dialog.getByRole('button', { name: 'Excluir lavação' }))
+    const confirm = await screen.findByRole('alertdialog')
+    expect(confirm).toHaveTextContent('A lavação de ALFU9000003 será apagada e não dá para desfazer')
+    expect(mockDeleteWash).not.toHaveBeenCalled()
+    await user.click(within(confirm).getByRole('button', { name: 'Excluir' }))
+    await waitFor(() => expect(mockDeleteWash).toHaveBeenCalledTimes(1))
+    expect(mockDeleteWash).toHaveBeenCalledWith('hist-alfu9000003-20250610', { expectedRevision: 1 }, expect.anything())
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.queryByText('ALFU9000003')).toBeNull()
+    expect(mockListWashes).toHaveBeenCalledTimes(1)
+  })
+
+  it('Cancelar na confirmação não apaga nada', async () => {
+    const user = userEvent.setup()
+    await renderLoaded()
+    const dialog = await openEdit(user)
+    await user.click(dialog.getByRole('button', { name: 'Excluir lavação' }))
+    const confirm = await screen.findByRole('alertdialog')
+    await user.click(within(confirm).getByRole('button', { name: 'Cancelar' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(mockDeleteWash).not.toHaveBeenCalled()
+    expect(screen.getByText('ALFU9000003')).toBeInTheDocument()
+  })
+
+  it('lavação que mudou em outra sessão: mostra o aviso de conflito e mantém a linha', async () => {
+    mockDeleteWash.mockRejectedValue(Object.assign(new Error('x'), { code: 'controlWash/revision-conflict' }))
+    const user = userEvent.setup()
+    await renderLoaded()
+    const dialog = await openEdit(user)
+    await user.click(dialog.getByRole('button', { name: 'Excluir lavação' }))
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Excluir' }))
+    expect(await screen.findByText('A lavação mudou em outra sessão. Recarregue.')).toBeInTheDocument()
+    expect(screen.getByText('ALFU9000003')).toBeInTheDocument()
+  })
+
+  it('"Nova lavação" não tem o botão Excluir', async () => {
+    const user = userEvent.setup()
+    await renderLoaded()
+    await user.click(screen.getByRole('button', { name: 'Nova lavação' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Nova lavação' })
+    expect(within(dialog).queryByRole('button', { name: 'Excluir lavação' })).toBeNull()
   })
 })
 

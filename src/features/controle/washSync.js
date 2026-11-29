@@ -9,8 +9,8 @@
 //    nem observação;
 //  - data apagada ou contêiner removido do processo: marca `returnRemoved: true`. NUNCA apaga a lavação;
 //  - data que volta: `returnedAt` novo e `returnRemoved` sai do documento;
-//  - não cria se já existe lavação (qualquer origem) com a mesma unidade e a mesma data de devolução (a aba LAVAÇÃO importada
-//    pela planilha tem o mesmo evento com outro id): evita duplicar.
+//  - não cria se já existe lavação (qualquer origem) com a mesma unidade e a mesma data de devolução OU o mesmo processo (a aba
+//    LAVAÇÃO importada pela planilha tem o mesmo evento com outro id e, às vezes, sem data ou com outro dia): evita duplicar.
 // Tudo idempotente: rodar de novo sobre o estado já sincronizado não gera operação.
 import { listProcesses } from '../../services/processesRepository'
 import { createControlWashes, listControlWashes, updateControlWash } from '../../services/controlWashesRepository'
@@ -28,6 +28,7 @@ const dateOf = (value) => {
   return isValidDateKey(key) ? key : ''
 }
 const unitKey = (value) => text(value).replace(/\s+/g, '').toUpperCase()
+const refKey = (value) => text(value).replace(/\s+/g, ' ').toUpperCase()
 
 function processContainers(process) {
   return Array.isArray(process?.containers) ? process.containers.filter((container) => container && typeof container === 'object') : []
@@ -59,7 +60,13 @@ function planProcess(process, washes, todayKey) {
 
     if (!existing) {
       if (desired.returnedAt === '' || desired.returnedAt > todayKey) continue
-      const sameEvent = washes.some((wash) => wash.returnedAt === desired.returnedAt && unitKey(wash.unit) === unitKey(desired.unit))
+      // Mesma unidade e (mesma data de devolução OU mesmo processo): é o mesmo evento. A aba LAVAÇÃO importada nem sempre tem
+      // a data de Chegadas (vem vazia ou com outro dia), então só a data deixava passar a duplicata.
+      const sameEvent = washes.some(
+        (wash) =>
+          unitKey(wash.unit) === unitKey(desired.unit) &&
+          (wash.returnedAt === desired.returnedAt || (refKey(wash.processRef) !== '' && refKey(wash.processRef) === refKey(desired.processRef)))
+      )
       if (sameEvent) continue
       creates.push({
         id: desired.id,

@@ -401,6 +401,7 @@ export default function ControlWashesPage({ todayKey: todayKeyProp }) {
                 if (modal.type === 'edit') applyEdit(modal.wash, patch, revision)
                 else reload()
               }}
+              onDeleted={(removed) => setState((current) => ({ ...current, washes: current.washes.filter((item) => item.id !== removed.id) }))}
             />
           )}
         </Suspense>

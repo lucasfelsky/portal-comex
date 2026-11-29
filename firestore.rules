@@ -1638,7 +1638,8 @@ service cloud.firestore {
     match /controlWashes/{washId} {
       allow read: if isAdmin();
       allow create, update: if isAdmin() && isValidControlWash(washId);
-      allow delete: if false;
+      // Excluir uma lavação (duplicata ou lançada por engano) é só do admin; é a ÚNICA coleção do Controle com delete.
+      allow delete: if isAdmin();
     }
 
     // C9 do Controle: historico de alteracoes do controle, SO' ADMIN, SO' ACRESCIMO (sem update/delete). Id `<controlId>__r<revision>`.
