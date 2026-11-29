@@ -31,7 +31,7 @@ export default function ControlSummaryTab({ control, result }) {
 
   return (
     <>
-      <div className="ctl-kpis ctl-kpis--5">
+      <div className="ctl-kpis">
         <Kpi
           label="Net/kg operacional"
           value={totals.netKgBrl === null ? '–' : `R$ ${formatNumber(totals.netKgBrl, 2)}`}
@@ -48,7 +48,6 @@ export default function ControlSummaryTab({ control, result }) {
           value={formatBrl(operationalBrl)}
           sub={`${formatNumber(quantities.netKg, 0)} kg líquidos`}
         />
-        <Kpi label="Tributos" value={formatBrl(taxes.total)} sub="II, IPI, PIS e COFINS" />
       </div>
       <div className="ctl-grid2">
         <div className="ctl-card">

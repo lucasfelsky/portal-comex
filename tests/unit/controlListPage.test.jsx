@@ -139,7 +139,9 @@ describe('ControlListPage: conteudo', () => {
     expect(row).toHaveTextContent('11/03 → 20/04')
     expect(row).toHaveTextContent('2.000') // kg liquidos
     expect(row).toHaveTextContent('8.806') // custo operacional, 0 casas
-    expect(row).toHaveTextContent('4,40') // Net/kg, 2 casas
+    expect(row).toHaveTextContent('0,5000') // Adicional CFR (US$/kg, 4 casas): frete 1.000 ÷ 2.000 kg
+    expect(screen.getByRole('columnheader', { name: 'Adicional CFR US$' })).toBeInTheDocument()
+    expect(screen.queryByRole('columnheader', { name: /Net\/kg op/ })).toBeNull()
     expect(within(row).getByText('Aguardando embarque')).toBeInTheDocument()
     expect(within(screen.getByText('TESTE NVT 002-26').closest('tr')).getByText('Em trânsito')).toBeInTheDocument()
   })

@@ -12,16 +12,15 @@ const renderSummary = (control = makeControl('proc-a')) => render(<ControlSummar
 const kpi = (label) => screen.getByText(label, { selector: '.ctl-kpi__l' }).parentElement
 
 describe('ControlSummaryTab', () => {
-  it('5 KPIs: Net/kg, mercadoria, Adicional CFR, custo operacional e tributos', () => {
+  it('4 KPIs: Net/kg, mercadoria, Adicional CFR e custo operacional (o card de tributos fica só no quadro de baixo)', () => {
     renderSummary()
     expect(kpi('Net/kg operacional')).toHaveTextContent('R$ 4,40')
     expect(kpi('Net/kg operacional')).toHaveTextContent('US$ 0,881 por kg')
     expect(kpi('Mercadoria')).toHaveTextContent('US$ 5.000,00')
-    expect(document.querySelectorAll('.ctl-kpis--5 .ctl-kpi')).toHaveLength(5)
+    expect(document.querySelectorAll('.ctl-kpis .ctl-kpi')).toHaveLength(4)
     expect(kpi('Custo operacional')).toHaveTextContent('R$ 8.806,00')
     expect(kpi('Custo operacional')).toHaveTextContent('2.000 kg líquidos')
-    expect(kpi('Tributos')).toHaveTextContent('R$ 5.537,50')
-    expect(kpi('Tributos')).toHaveTextContent('II, IPI, PIS e COFINS')
+    expect(screen.queryByText('Tributos', { selector: '.ctl-kpi__l' })).toBeNull()
   })
 
   it('Adicional CFR = frete marítimo total ÷ kg líquidos dos itens (S12 da planilha), com 4 casas e a conta embaixo', () => {

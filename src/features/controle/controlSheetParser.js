@@ -117,6 +117,10 @@ function parseCostLine(row, label, ctx) {
     if (adValue === 0) return { ...base, currency: 'USD', basis: 'container', value: 0, override: false }
     return { ...base, currency: 'BRL', basis: 'shipment', value: adValue, override: true }
   }
+  // AB com valor e AD vazia (sem número): a planilha não soma a linha no custo (esquecimento), mas a conta do IOF a conta.
+  // O Portal soma a linha normalmente (decisão do Lucas, 2026-11-29): US$ por contêiner, como as outras taxas de
+  // terminal/segurança, e dentro da base do IOF (a marca `iofBase` vem logo abaixo, pela fórmula do IOF).
+  if (abValue !== 0 && !isNumber(ad?.v)) return { ...base, currency: 'USD', basis: 'container', value: abValue, override: false }
   if (near(abValue * containers * ptaxWithMargin, adValue)) return { ...base, currency: 'USD', basis: 'container', value: abValue, override: false }
   if (near(abValue * containers, adValue)) return { ...base, currency: 'BRL', basis: 'container', value: abValue, override: false }
   if (near(abValue * ptaxWithMargin, adValue)) return { ...base, currency: 'USD', basis: 'shipment', value: abValue, override: false }

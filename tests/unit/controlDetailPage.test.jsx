@@ -233,7 +233,7 @@ describe('Resumo', () => {
     expect(kpi('Mercadoria')).toHaveTextContent('R$ 25.000,00 no PTAX')
     expect(kpi('Custo operacional')).toHaveTextContent('R$ 8.806,00')
     expect(kpi('Custo operacional')).toHaveTextContent('2.000 kg líquidos')
-    expect(kpi('Tributos')).toHaveTextContent('R$ 5.537,50')
+    expect(screen.queryByText('Tributos', { selector: '.ctl-kpi__l' })).toBeNull()
   })
 
   it('barra, legenda e formula', async () => {
