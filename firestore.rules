@@ -1462,9 +1462,10 @@ service cloud.firestore {
         && request.resource.data.updatedByName.size() < 121;
     }
 
-    // `controlId == processId` quando vinculado a Chegadas (1 processo = 1 controle); historico
-    // (sem processo) usa `hist-<slug da aba>`. `status == 'historico'` <=> `processId == null`, e
-    // historico e' somente leitura (sem update). Itens, packing list e custos operacionais ficam
+    // `controlId == processId` quando vinculado a Chegadas (1 processo = 1 controle). Sem processo ha 2 casos:
+    // historico (`hist-<slug da aba>`, status 'historico', somente leitura) e PREVISAO (`prev-<slug do nome>`,
+    // status 'previsao', so' CONSOLIDADO, editavel). `processId` e' imutavel no update: a previsao nunca vira
+    // processo no proprio doc; o vinculo cria `controls/<processId>`. Itens, packing list e custos operacionais ficam
     // EMBUTIDOS no doc. LIMITACAO CONHECIDA (igual ao S2, isValidItemPackagingCatalog): as rules
     // nao iteram listas; aqui so' o shape do doc, os tetos de tamanho, a autoria e a trava de
     // `revision`. Elementos 2..N de `items`, `packingList` e `operationalCosts` sao validados so'
@@ -1488,7 +1489,11 @@ service cloud.firestore {
             && request.resource.data.status in ['andamento', 'concluido'])
           || (request.resource.data.processId == null
             && request.resource.data.status == 'historico'
-            && controlId.matches('^hist-[a-z0-9-]{1,120}$')))
+            && controlId.matches('^hist-[a-z0-9-]{1,120}$'))
+          || (request.resource.data.processId == null
+            && request.resource.data.status == 'previsao'
+            && request.resource.data.kind == 'CONSOLIDADO'
+            && controlId.matches('^prev-[a-z0-9-]{1,120}$')))
         && request.resource.data.processRef is string
         && request.resource.data.processRef.size() >= 1
         && request.resource.data.processRef.size() <= 120
@@ -1573,7 +1578,7 @@ service cloud.firestore {
     match /controls/{controlId} {
       allow read: if isAdmin();
       allow create: if isAdmin() && isValidControl(controlId);
-      allow update: if isAdmin() && resource.data.processId != null && isValidControl(controlId);
+      allow update: if isAdmin() && (resource.data.processId != null || resource.data.status == 'previsao') && isValidControl(controlId);
       allow delete: if false;
     }
 

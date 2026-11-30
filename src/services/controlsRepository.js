@@ -5,7 +5,9 @@ import {
   CONTROL_PTAX_SOURCES,
   CONTROL_SYNC_FIELDS,
   buildHistoricControlId,
+  buildPrevisionControlId,
   isHistoricControlId,
+  isPrevisionControlId,
   validateControlDraft,
   validateDeadlines,
 } from '../features/controle/controlModel'
@@ -157,7 +159,7 @@ async function writeControlUpdate(controlId, buildNext, expectedRevision, actor,
     const current = readLocalControls()
     const existing = current.find((item) => item.id === controlId)
     if (!existing) throw codedError(CONTROL_NOT_FOUND_CODE, 'Controle não encontrado.')
-    if (existing.processId === null) throw codedError(CONTROL_HISTORIC_READONLY_CODE, 'Controle histórico é somente leitura.')
+    if (existing.processId === null && existing.status !== 'previsao') throw codedError(CONTROL_HISTORIC_READONLY_CODE, 'Controle histórico é somente leitura.')
     if ((existing.revision ?? 0) !== expectedRevision) throw codedError(CONTROL_REVISION_CONFLICT_CODE, 'revision-conflict')
     const updated = {
       ...buildNext(existing),
@@ -180,7 +182,7 @@ async function writeControlUpdate(controlId, buildNext, expectedRevision, actor,
     const snapshot = await transaction.get(ref)
     if (!snapshot.exists()) throw codedError(CONTROL_NOT_FOUND_CODE, 'Controle não encontrado.')
     const data = snapshot.data()
-    if (data.processId === null) throw codedError(CONTROL_HISTORIC_READONLY_CODE, 'Controle histórico é somente leitura.')
+    if (data.processId === null && data.status !== 'previsao') throw codedError(CONTROL_HISTORIC_READONLY_CODE, 'Controle histórico é somente leitura.')
     const currentRevision = Number.isInteger(data.revision) ? data.revision : 0
     if (currentRevision !== expectedRevision) throw codedError(CONTROL_REVISION_CONFLICT_CODE, 'revision-conflict')
 
@@ -330,7 +332,7 @@ export async function updateControlDeadlines(controlId, deadlines, { expectedRev
 // opcionais null/''/undefined são OMITIDAS. -> { id, revision: 1 }
 export async function createControlFromProcess(control, actor = null) {
   const id = control?.processId
-  if (typeof id !== 'string' || id === '' || isHistoricControlId(id) || id.startsWith('hist-')) {
+  if (typeof id !== 'string' || id === '' || isHistoricControlId(id) || id.startsWith('hist-') || isPrevisionControlId(id) || id.startsWith('prev-')) {
     throw codedError(CONTROL_INVALID_PROCESS_ID_CODE, 'Este processo não pode ter controle vinculado.')
   }
   const base = {}
@@ -378,6 +380,64 @@ export async function createControlFromProcess(control, actor = null) {
   return { id, revision: 1 }
 }
 
+// Cria a PREVISÃO (controle Consolidado sem processo) em `controls/prev-<slug do nome>`, a partir de um controle montado
+// por buildPrevisionFromOrders. Recusa controle que não é previsão ou sem nome utilizável (control/invalid-patch), id inválido
+// e doc existente (transação: control/already-exists). Grava revision 1 + `controlHistory/<id>__r1` (kind `criacao`, event
+// `previsao`) na MESMA transação. Chaves opcionais null/''/undefined são OMITIDAS. Auditoria sem nome, kg nem preço. -> { id, revision: 1 }
+export async function createPrevisionControl(control, actor = null) {
+  const base = {}
+  for (const [key, value] of Object.entries(control ?? {})) {
+    if (!isEmptyOptional(value)) base[key] = value
+  }
+  if (base.processId !== undefined && base.processId !== null) {
+    throw codedError(CONTROL_INVALID_PATCH_CODE, 'Previsão não tem processo.')
+  }
+  base.processId = null
+  const id = buildPrevisionControlId(base.sheetName ?? base.processRef)
+  if (!id) throw codedError(CONTROL_INVALID_PROCESS_ID_CODE, 'Nome inválido para a previsão.')
+  const check = validateControlDraft(base)
+  if (!check.valid) throw codedError(CONTROL_INVALID_PATCH_CODE, `Controle inválido: ${check.errors[0]}`)
+  if (base.status !== 'previsao') throw codedError(CONTROL_INVALID_PATCH_CODE, 'Controle inválido: só a previsão pode ser criada sem processo.')
+  const actorName = resolveActorName(actor)
+  const history = { kind: 'criacao', event: 'previsao' }
+
+  if (!isFirebaseConfigured || !firestore) {
+    const current = readLocalControls()
+    if (current.some((item) => item.id === id)) throw codedError(CONTROL_ALREADY_EXISTS_CODE, 'Já existe um controle com este nome.')
+    const now = new Date().toISOString()
+    const entry = buildHistoryOrThrow({ controlId: id, revision: 1, history, before: null, after: base, uid: 'local', actorName })
+    writeLocalControls([
+      ...current,
+      { ...base, id, revision: 1, createdAt: now, createdById: 'local', createdByName: actorName, updatedAt: now, updatedById: 'local', updatedByName: actorName },
+    ])
+    appendLocalHistory([{ id: historyIdFor(id, 1), ...entry }], now)
+  } else {
+    const uid = auth?.currentUser?.uid
+    if (!uid) throw new Error(NOT_AUTHENTICATED_MESSAGE)
+
+    const ref = doc(firestore, COLLECTION_ID, id)
+    const entry = buildHistoryOrThrow({ controlId: id, revision: 1, history, before: null, after: base, uid, actorName })
+    await runTransaction(firestore, async (transaction) => {
+      const snapshot = await transaction.get(ref)
+      if (snapshot.exists()) throw codedError(CONTROL_ALREADY_EXISTS_CODE, 'Já existe um controle com este nome.')
+      transaction.set(ref, {
+        ...base,
+        revision: 1,
+        createdAt: serverTimestamp(),
+        createdById: uid,
+        createdByName: actorName,
+        updatedAt: serverTimestamp(),
+        updatedById: uid,
+        updatedByName: actorName,
+      })
+      transaction.set(doc(firestore, HISTORY_COLLECTION_ID, historyIdFor(id, 1)), { ...entry, at: serverTimestamp() })
+    })
+  }
+
+  await auditBestEffort('Previsão de controle criada', id, 1, actor)
+  return { id, revision: 1 }
+}
+
 // Cria os controles da IMPORTAÇÃO da planilha (C4.2), idempotente: transação por lote de 10 que LÊ antes, PULA o que
 // já existe (nunca `set` em controle existente: o histórico não aceita update e a importação nunca sobrescreve edição) e
 // grava revision 1. Id = processId (vinculado) ou `hist-<slug da aba>` (histórico). Cada controle é validado com
@@ -392,7 +452,7 @@ export async function createImportedControls(controls, actor = null, { onProgres
     }
     const linked = typeof base.processId === 'string' && base.processId !== ''
     const id = linked ? base.processId : buildHistoricControlId(base.sheetName)
-    if (!id || (linked && (isHistoricControlId(id) || id.startsWith('hist-')))) {
+    if (!id || (linked && (isHistoricControlId(id) || id.startsWith('hist-') || isPrevisionControlId(id) || id.startsWith('prev-'))) || (!linked && base.status === 'previsao')) {
       throw codedError(CONTROL_INVALID_PROCESS_ID_CODE, 'Há controles com id inválido: nenhum foi gravado.')
     }
     if (!linked) base.processId = null

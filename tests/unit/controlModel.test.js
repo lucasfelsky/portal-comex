@@ -8,7 +8,10 @@ import {
   buildControlId,
   buildHistoricControlId,
   createEmptyControl,
+  buildPrevisionControlId,
   isHistoricControlId,
+  isPrevisionControl,
+  isPrevisionControlId,
   validateControlDraft,
   validateDraft,
 } from '../../src/features/controle/controlModel.js'
@@ -27,9 +30,9 @@ describe('constantes do esquema', () => {
     for (const key of CONTROL_REQUIRED_FIELDS) expect(CONTROL_FIELDS).toContain(key)
   })
 
-  it('kinds sao os mesmos de processCategoryOptions e status sao 3', () => {
+  it('kinds sao os mesmos de processCategoryOptions e status sao 4', () => {
     expect([...CONTROL_KINDS].sort()).toEqual([...processCategoryOptions].sort())
-    expect(CONTROL_STATUSES).toEqual(['andamento', 'concluido', 'historico'])
+    expect(CONTROL_STATUSES).toEqual(['andamento', 'concluido', 'historico', 'previsao'])
   })
 })
 
@@ -51,6 +54,67 @@ describe('ids', () => {
     expect(long).toMatch(/^hist-[a-z0-9-]{1,120}$/)
     expect(isHistoricControlId(long)).toBe(true)
     expect(isHistoricControlId('proc-1')).toBe(false)
+  })
+})
+
+describe('Previsão: id, status e item do DBCorp', () => {
+  const previsao = (overrides = {}) => ({
+    ...createEmptyControl({ processRef: 'CON CN 901-26', kind: 'CONSOLIDADO', sheetName: 'CON CN 901-26', source: 'portal' }),
+    status: 'previsao',
+    ...overrides,
+  })
+
+  it('buildPrevisionControlId gera prev-<slug> compativel com a regex das rules, com o mesmo slug do histórico', () => {
+    expect(buildPrevisionControlId('CON CN 901-26')).toBe('prev-con-cn-901-26')
+    expect(buildPrevisionControlId('Ação Química #1')).toBe('prev-acao-quimica-1')
+    expect(buildPrevisionControlId('')).toBeNull()
+    expect(buildPrevisionControlId('###')).toBeNull()
+    expect(buildPrevisionControlId(null)).toBeNull()
+    const long = buildPrevisionControlId('a'.repeat(300))
+    expect(long).toMatch(/^prev-[a-z0-9-]{1,120}$/)
+    expect(isPrevisionControlId(long)).toBe(true)
+    expect(buildPrevisionControlId('SYN-001-26')?.slice(5)).toBe(buildHistoricControlId('SYN-001-26')?.slice(5))
+  })
+
+  it('isPrevisionControlId só aceita o padrão prev-', () => {
+    expect(isPrevisionControlId('prev-con-cn-901-26')).toBe(true)
+    expect(isPrevisionControlId('prev-ABC')).toBe(false)
+    expect(isPrevisionControlId('prev-')).toBe(false)
+    expect(isPrevisionControlId('hist-con-cn-901-26')).toBe(false)
+    expect(isPrevisionControlId('proc-1')).toBe(false)
+    expect(isPrevisionControlId(null)).toBe(false)
+  })
+
+  it('isPrevisionControl = status previsao e sem processo', () => {
+    expect(isPrevisionControl(previsao())).toBe(true)
+    expect(isPrevisionControl({ status: 'previsao', processId: null })).toBe(true)
+    expect(isPrevisionControl({ status: 'previsao', processId: 'proc-1' })).toBe(false)
+    expect(isPrevisionControl({ status: 'historico', processId: null })).toBe(false)
+    expect(isPrevisionControl(null)).toBe(false)
+  })
+
+  it('previsão consolidada sem processo é válida', () => {
+    expect(validateControlDraft(previsao())).toEqual({ valid: true, errors: [] })
+  })
+
+  it('previsão só vale para CONSOLIDADO e nunca com processId', () => {
+    for (const kind of ['FCL', 'LCL', 'AEREO']) {
+      expect(validateControlDraft(previsao({ kind })).valid, kind).toBe(false)
+    }
+    expect(validateControlDraft(previsao({ processId: 'proc-1' })).valid).toBe(false)
+    expect(validateControlDraft(previsao({ status: 'andamento' })).valid).toBe(false)
+  })
+
+  it('histórico continua valendo para qualquer tipo', () => {
+    expect(validateControlDraft(previsao({ status: 'historico', kind: 'FCL' })).valid).toBe(true)
+  })
+
+  it('item dbcorp com fornecedor (até 80) é válido; fornecedor maior é recusado', () => {
+    const item = { id: 'd-1', order: 0, po: 'ALFA SEA 901-26', orderNumber: '9001', description: 'RESINA OMEGA', qtyKg: 1000, supplier: 'ALFA', source: 'dbcorp' }
+    expect(validateControlDraft(previsao({ items: [item] })).valid).toBe(true)
+    expect(validateControlDraft(previsao({ items: [{ ...item, supplier: 'x'.repeat(80) }] })).valid).toBe(true)
+    expect(validateControlDraft(previsao({ items: [{ ...item, supplier: 'x'.repeat(81) }] })).valid).toBe(false)
+    expect(validateControlDraft(previsao({ items: [{ ...item, supplier: 5 }] })).valid).toBe(false)
   })
 })
 
@@ -190,7 +254,7 @@ describe('C3: campos novos do modelo', () => {
     expect(validateControlDraft(linked({ items: [item] })).valid).toBe(true)
     expect(validateControlDraft(linked({ items: [{ ...item, processItemId: 'x'.repeat(129) }] })).valid).toBe(false)
     expect(validateControlDraft(linked({ items: [{ ...item, source: 'fup' }] })).valid).toBe(false)
-    expect(CONTROL_ITEM_SOURCES).toEqual(['planilha', 'chegadas', 'manual'])
+    expect(CONTROL_ITEM_SOURCES).toEqual(['planilha', 'chegadas', 'manual', 'dbcorp'])
   })
 
   it('item de Chegadas sem preco, NCM, II e IPI e valido', () => {

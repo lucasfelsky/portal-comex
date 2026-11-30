@@ -52,8 +52,12 @@ describe('paridade controls: modelo do cliente x isValidControl', () => {
     expect(quoted(source[1]).sort()).toEqual([...CONTROL_SOURCES].sort())
 
     const active = code(body).match(/status\s+in\s+\[([^\]]*)\]/)
-    expect(quoted(active[1]).sort()).toEqual(CONTROL_STATUSES.filter((status) => status !== 'historico').sort())
+    expect(quoted(active[1]).sort()).toEqual(CONTROL_STATUSES.filter((status) => status !== 'historico' && status !== 'previsao').sort())
     expect(code(body)).toMatch(/status\s*==\s*'historico'/)
+    // Previsão (sem processo): status próprio, só CONSOLIDADO, id `prev-<slug>`.
+    expect(code(body)).toMatch(/status\s*==\s*'previsao'/)
+    expect(code(body)).toMatch(/kind\s*==\s*'CONSOLIDADO'/)
+    expect(code(body)).toMatch(/\^prev-\[a-z0-9-\]\{1,120\}\$/)
 
     const mode = code(body).match(/insurance\.mode\s+in\s+\[([^\]]*)\]/)
     expect(quoted(mode[1]).sort()).toEqual([...CONTROL_INSURANCE_MODES].sort())

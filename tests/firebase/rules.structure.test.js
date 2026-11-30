@@ -1011,14 +1011,14 @@ describe('firestore.rules structure', () => {
       expect(body).toMatch(/allow\s+delete:\s*if\s+false\s*;/)
     })
 
-    it('controls: read so isAdmin(), update exige processId != null (historico e somente leitura) e delete: if false', () => {
+    it('controls: read so isAdmin(), update exige processId != null ou status previsao (historico e somente leitura) e delete: if false', () => {
       const body = readMatch('controls')
       expect(body).toMatch(/allow\s+read:\s*if\s+isAdmin\s*\(\s*\)\s*;/)
       expect(body).toMatch(
         /allow\s+create:\s*if\s+isAdmin\s*\(\s*\)\s*&&\s*isValidControl\s*\(\s*controlId\s*\)\s*;/
       )
       expect(body).toMatch(
-        /allow\s+update:\s*if\s+isAdmin\s*\(\s*\)\s*&&\s*resource\.data\.processId\s*!=\s*null\s*&&\s*isValidControl\s*\(\s*controlId\s*\)\s*;/
+        /allow\s+update:\s*if\s+isAdmin\s*\(\s*\)\s*&&\s*\(\s*resource\.data\.processId\s*!=\s*null\s*\|\|\s*resource\.data\.status\s*==\s*'previsao'\s*\)\s*&&\s*isValidControl\s*\(\s*controlId\s*\)\s*;/
       )
       expect(body).toMatch(/allow\s+delete:\s*if\s+false\s*;/)
     })
@@ -1085,6 +1085,7 @@ describe('firestore.rules structure', () => {
       expect(body).toMatch(/tariffs\.size\(\)\s*<=\s*10/)
       expect(body).toMatch(/processId\s*==\s*controlId/)
       expect(body).toMatch(/\^hist-\[a-z0-9-\]\{1,120\}\$/)
+      expect(body).toMatch(/\^prev-\[a-z0-9-\]\{1,120\}\$/)
       expect(body).toMatch(/notes\.size\(\)\s*<=\s*2000/)
       expect(body).toMatch(/sheetName\.size\(\)\s*<=\s*40/)
       expect(body).toMatch(/dangerousGoods\s+is\s+bool/)

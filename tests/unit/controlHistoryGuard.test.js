@@ -91,8 +91,8 @@ describe('controlHistoryGuard - TODA gravação de controle registra o históric
     return repository.slice(start, next === -1 ? undefined : next)
   }
 
-  it('as 6 funções públicas de escrita existem (se surgir uma nova, este teste obriga a decidir o histórico dela)', () => {
-    expect(exportedWriters.sort()).toEqual(['createControlFromProcess', 'createImportedControls', 'updateControl', 'updateControlDeadlines', 'updateControlEdits', 'updateControlPtax'])
+  it('as 7 funções públicas de escrita existem (se surgir uma nova, este teste obriga a decidir o histórico dela)', () => {
+    expect(exportedWriters.sort()).toEqual(['createControlFromProcess', 'createImportedControls', 'createPrevisionControl', 'updateControl', 'updateControlDeadlines', 'updateControlEdits', 'updateControlPtax'])
   })
 
   it('cada uma passa por writeControlUpdate (que grava o registro) ou grava o próprio registro na transação', () => {
@@ -104,12 +104,12 @@ describe('controlHistoryGuard - TODA gravação de controle registra o históric
     }
   })
 
-  it('todo transaction.set de controle (3 pontos de escrita) tem o seu transaction.set do histórico', () => {
+  it('todo transaction.set de controle (4 pontos de escrita) tem o seu transaction.set do histórico', () => {
     const sets = [...repository.matchAll(/transaction\.set\(([^\n]*)/g)].map((match) => match[1])
     const historySets = sets.filter((line) => /HISTORY_COLLECTION_ID/.test(line))
     const controlSets = sets.filter((line) => !/HISTORY_COLLECTION_ID/.test(line))
-    expect(controlSets).toHaveLength(3)
-    expect(historySets).toHaveLength(3)
+    expect(controlSets).toHaveLength(4)
+    expect(historySets).toHaveLength(4)
   })
 
   it('o registro é montado e validado ANTES de transaction.set (buildHistoryOrThrow vem antes de cada set de controle)', () => {

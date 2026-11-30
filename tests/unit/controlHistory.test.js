@@ -182,6 +182,26 @@ describe('buildHistoryEntry', () => {
     expect(imported).toMatchObject({ kind: 'importacao', auto: true, summary: 'Criado pela importação da planilha', changes: [] })
   })
 
+  it('resumo por evento: previsão criada, controle criado a partir da previsão e previsão vinculada', () => {
+    const previsao = edit(base(), { processId: null, status: 'previsao', kind: 'CONSOLIDADO' })
+    const created = buildHistoryEntry({ controlId: 'prev-a', revision: 1, kind: 'criacao', event: 'previsao', after: previsao, actor: ACTOR })
+    expect(created).toMatchObject({ kind: 'criacao', event: 'previsao', summary: 'Previsão criada a partir dos pedidos do DBCorp', changes: [] })
+    expect(validateHistoryEntry(created).valid).toBe(true)
+
+    const linked = buildHistoryEntry({ controlId: 'proc-a', revision: 1, kind: 'criacao', event: 'vinculoPrevisao', after: base(), actor: ACTOR })
+    expect(linked).toMatchObject({ kind: 'criacao', event: 'vinculoPrevisao', summary: 'Controle criado a partir da previsão (pedidos do DBCorp)' })
+
+    // A previsão é regravada sem alteração: sem diff, entra o resumo do evento em vez do texto genérico do tipo.
+    const superseded = buildHistoryEntry({ controlId: 'prev-a', revision: 2, kind: 'vinculo', event: 'previsaoVinculada', before: previsao, after: previsao, actor: ACTOR })
+    expect(superseded).toMatchObject({ kind: 'vinculo', event: 'previsaoVinculada', summary: 'Previsão vinculada ao processo de Chegadas' })
+    expect(validateHistoryEntry(superseded).valid).toBe(true)
+  })
+
+  it('sem evento (ou evento desconhecido) mantém os textos de sempre', () => {
+    expect(buildHistoryEntry({ controlId: 'proc-a', revision: 1, kind: 'criacao', event: 'outro', after: base(), actor: ACTOR }).summary).toBe('Controle criado a partir do processo em Chegadas')
+    expect(buildHistoryEntry({ controlId: 'proc-a', revision: 2, kind: 'vinculo', before: base(), after: base(), actor: ACTOR }).summary).toBe('Controle atualizado a partir do processo em Chegadas')
+  })
+
   it('não guarda o controle inteiro: só as chaves do registro e um tamanho pequeno', () => {
     const big = edit(base(), { items: Array.from({ length: 40 }, (_, index) => ({ id: `i${index}`, sqCode: `S${index}`, description: 'D'.repeat(200), priceUsd: 1 })) })
     const after = edit(big, { items: big.items.map((item) => ({ ...item, priceUsd: 2 })), notes: 'N'.repeat(500) })
