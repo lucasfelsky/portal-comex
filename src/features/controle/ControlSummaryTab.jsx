@@ -1,3 +1,4 @@
+import { isPrevisionControl } from './controlModel'
 import { formatBrl, formatNumber, formatUsd } from './controlView'
 import './controle.css'
 
@@ -19,6 +20,8 @@ export default function ControlSummaryTab({ control, result }) {
   const pisPct = control.tariffs?.tributos?.values?.pisPct
   const cofinsPct = control.tariffs?.tributos?.values?.cofinsPct
   const operationalBrl = totals.operationalBrl
+  // Previsão sem frete informado: "–" (o 0,0000 só diria que o adicional é zero).
+  const noPrevisionFreight = isPrevisionControl(control) && !(freight.totalUsd > 0)
   const parts =
     operationalBrl === null
       ? null
@@ -40,8 +43,14 @@ export default function ControlSummaryTab({ control, result }) {
         <Kpi label="Mercadoria" value={formatUsd(merchandise.fobUsd)} sub={`${formatBrl(merchandise.fobBrl)} no PTAX`} />
         <Kpi
           label="Adicional CFR"
-          value={quantities.itemsKg > 0 ? `US$ ${formatNumber(freight.cfrAddPerKgUsd, 4)}` : '–'}
-          sub={quantities.itemsKg > 0 ? `frete ${formatUsd(freight.totalUsd)} ÷ ${formatNumber(quantities.itemsKg, 0)} kg líquidos` : 'sem quantidade nos itens'}
+          value={quantities.itemsKg > 0 && !noPrevisionFreight ? `US$ ${formatNumber(freight.cfrAddPerKgUsd, 4)}` : '–'}
+          sub={
+            noPrevisionFreight && quantities.itemsKg > 0
+              ? 'frete ainda não informado'
+              : quantities.itemsKg > 0
+                ? `frete ${formatUsd(freight.totalUsd)} ÷ ${formatNumber(quantities.itemsKg, 0)} kg líquidos`
+                : 'sem quantidade nos itens'
+          }
         />
         <Kpi
           label="Custo operacional"

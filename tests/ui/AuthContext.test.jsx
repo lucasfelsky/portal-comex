@@ -96,6 +96,12 @@ vi.mock('../../src/services/authRepository', () => ({
   sendCustomVerificationEmail: (...args) => mockRequestCustomVerificationEmail(...args),
 }))
 
+// A planilha do DBCorp lida no modal "Novo controle" nao sobrevive a sessao (logout ou sessao encerrada).
+const { mockClearConsolidationSheet } = vi.hoisted(() => ({ mockClearConsolidationSheet: vi.fn() }))
+vi.mock('../../src/features/controle/consolidationSheet', () => ({
+  clearConsolidationSheetCache: (...args) => mockClearConsolidationSheet(...args),
+}))
+
 import { AuthContext, AuthProvider } from '../../src/contexts/AuthContext'
 
 // --- Helpers ---
@@ -316,6 +322,28 @@ describe('AuthProvider', () => {
       await result.current.logout()
     })
     expect(mockSignOut).toHaveBeenCalled()
+  })
+
+  it('logout e sessao encerrada limpam a planilha do DBCorp lida no modal Novo controle', async () => {
+    const user = makeUser()
+    const observer = setupAuthObserver(user)
+    const { result } = renderHook(() => React.useContext(AuthContext), {
+      wrapper: ({ children }) => <AuthProvider>{children}</AuthProvider>,
+    })
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    mockClearConsolidationSheet.mockClear()
+
+    await act(async () => {
+      await result.current.logout()
+    })
+    expect(mockClearConsolidationSheet).toHaveBeenCalledTimes(1)
+
+    // sessao encerrada por outro caminho (token expirado, logout em outra aba): o observer recebe `null`
+    mockClearConsolidationSheet.mockClear()
+    await act(async () => {
+      await observer.emit(null)
+    })
+    expect(mockClearConsolidationSheet).toHaveBeenCalledTimes(1)
   })
 
   it('refreshAuthenticatedUser com forceClaimsRefresh=true passa o flag para getIdTokenResult', async () => {

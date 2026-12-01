@@ -7,6 +7,7 @@ import {
   CONTROL_EXCEL_MAX_PACKING,
   layoutForControl,
 } from './controlExcelLayout'
+import { isPrevisionControl } from './controlModel'
 import { dateKeyToExcelSerial } from './prazosSheet'
 
 // Controle + resultado do motor -> células da aba (C6.1). Módulo PURO (sem React, sem Firestore, sem xlsx).
@@ -67,12 +68,10 @@ function dmy(dateKey) {
 }
 
 function exportNote(control, warnings, { exportedAtKey, exportedAtTime }) {
-  const historic = control?.status === 'historico' || control?.processId === null || control?.processId === undefined
-  const lines = [
-    `Exportado do Portal COMEX em ${dmy(exportedAtKey)}${exportedAtTime ? ` às ${exportedAtTime}` : ''} · revisão ${control?.revision ?? '-'} · ${
-      historic ? 'Histórico (somente leitura) · PTAX da planilha' : 'Vinculado ao processo'
-    }`,
-  ]
+  const prevision = isPrevisionControl(control)
+  const historic = !prevision && (control?.status === 'historico' || control?.processId === null || control?.processId === undefined)
+  const origin = historic ? 'Histórico (somente leitura) · PTAX da planilha' : prevision ? 'Previsão (sem processo) · datas previstas' : 'Vinculado ao processo'
+  const lines = [`Exportado do Portal COMEX em ${dmy(exportedAtKey)}${exportedAtTime ? ` às ${exportedAtTime}` : ''} · revisão ${control?.revision ?? '-'} · ${origin}`]
   for (const warning of describeExportWarnings(warnings)) lines.push(warning.text)
   return lines.join('\n')
 }

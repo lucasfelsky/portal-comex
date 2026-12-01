@@ -13,6 +13,7 @@ import { auth, firestore, isFirebaseConfigured } from '../lib/firebase'
 import { getUserClaims } from '../lib/claims'
 import { getRolePermissions } from '../features/admin/rolePermissions'
 import { setCoaAutoReadActor } from '../features/processes/coaAutoReadSession'
+import { clearConsolidationSheetCache } from '../features/controle/consolidationSheet'
 import {
   sendCustomPasswordResetEmail as requestCustomPasswordResetEmail,
   sendCustomVerificationEmail as requestCustomVerificationEmail,
@@ -178,6 +179,8 @@ export function AuthProvider({ children }) {
       setAuthError('')
 
       if (!nextUser) {
+        // A planilha do DBCorp lida no modal "Novo controle" não sobrevive à sessão.
+        clearConsolidationSheetCache()
         setUser(null)
         setProfile(null)
         setLoading(false)
@@ -270,6 +273,7 @@ export function AuthProvider({ children }) {
       return
     }
 
+    clearConsolidationSheetCache()
     await signOut(auth)
   }
 

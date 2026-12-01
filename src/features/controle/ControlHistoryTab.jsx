@@ -4,7 +4,6 @@ import Skeleton from '../../components/Skeleton'
 import { listControlHistory } from '../../services/controlsRepository'
 import { buildActionErrorMessage } from '../../utils/errorMessages'
 import { HISTORY_FILTERS, HISTORY_KIND_LABELS } from './controlHistory'
-import { isHistoricControl } from './controlDeadlines'
 import { plural } from './plural'
 import './controle.css'
 import './controle-historico.css'
@@ -40,7 +39,8 @@ function Diff({ change, showLabel = true }) {
 // Aba "Histórico" do controle (C9, quadro 2 do mock-up v11): quem, quando, tipo, resumo e "antes → depois" de cada gravação. Só leitura e
 // só admin (a página do controle é só admin; as rules também). Os registros só são acrescentados: ninguém edita nem apaga.
 export default function ControlHistoryTab({ control }) {
-  const historic = isHistoricControl(control)
+  // Só o histórico importado da planilha não tem registros; a Previsão (sem processo) lê os dela.
+  const historic = control?.status === 'historico'
   const [state, setState] = useState({ status: historic ? 'ready' : 'loading', entries: [], error: '' })
   const [reloadToken, setReloadToken] = useState(0)
   const [filter, setFilter] = useState('todos')

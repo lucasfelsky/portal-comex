@@ -89,9 +89,10 @@ export function suggestProcessRef({ q17, firstItemPo, kind, processes }) {
 
 // Casa os itens da aba com os do processo por (PO, descrição) normalizados, só com candidato único. A PO da aba pode ser
 // a do item do processo ou o próprio nome do processo (FCL/LCL/Aéreo). Item casado vira `source: 'chegadas'` +
-// `processItemId`, mantendo TODOS os valores da aba; sem par fica `source: 'planilha'`.
+// `processItemId`, mantendo TODOS os valores da aba; sem par fica `source: 'planilha'` (ou, com `keepUnpairedSource`, a `source`
+// que o item já tinha: o vínculo da Previsão deixa o item sem par como "DBCorp").
 // -> { items, paired, unpaired, processWithoutPair }
-export function pairSheetItemsWithProcess(items, processSnapshot, { processName = '' } = {}) {
+export function pairSheetItemsWithProcess(items, processSnapshot, { processName = '', keepUnpairedSource = false } = {}) {
   const candidates = Array.isArray(processSnapshot?.items) ? processSnapshot.items : []
   const used = new Set()
   let paired = 0
@@ -106,7 +107,7 @@ export function pairSheetItemsWithProcess(items, processSnapshot, { processName 
           norm(candidate.description) === itemDescription &&
           (norm(candidate.po) === itemPo || (processName !== '' && norm(processName) === itemPo))
       )
-    if (found.length !== 1) return { ...item, source: 'planilha' }
+    if (found.length !== 1) return keepUnpairedSource ? { ...item } : { ...item, source: 'planilha' }
     used.add(found[0].position)
     paired += 1
     return { ...item, source: 'chegadas', processItemId: found[0].candidate.processItemId }

@@ -192,6 +192,12 @@ describe('nota Q2, entradas e pureza', () => {
     expect(cell(hist, 'Q2').v).toBe('Exportado do Portal COMEX em 28/11/2026 · revisão 3 · Histórico (somente leitura) · PTAX da planilha')
   })
 
+  it('nota da Previsão (sem processo, status previsao): "Previsão (sem processo) · datas previstas"; não vira "Histórico"', () => {
+    const prevision = build(base({ processId: null, status: 'previsao', kind: 'CONSOLIDADO' }))
+    expect(cell(prevision, 'Q2').v).toBe('Exportado do Portal COMEX em 28/11/2026 · revisão 3 · Previsão (sem processo) · datas previstas')
+    expect(cell(prevision, 'Q2').v).not.toMatch(/Histórico|somente leitura/)
+  })
+
   it('Q17 leva a referência completa; entradas A:J e packing nas linhas certas; ID de pedido numérico vira número', () => {
     const sheet = build(base({ processRef: 'CON CN 37-26 (REF COMPLETA)' }))
     expect(cell(sheet, 'Q17').v).toBe('CON CN 37-26 (REF COMPLETA)')

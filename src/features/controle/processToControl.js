@@ -124,14 +124,14 @@ function controlItemFrom(snapshotItem, order) {
 }
 
 // Tabela de armazenagem que o controle vai precisar (pelo tipo; ver resolveStorageTable do motor).
-function requiredTariffTables(kind, dangerousGoods) {
+export function requiredTariffTables(kind, dangerousGoods) {
   const storage = kind === 'LCL' || kind === 'AEREO' ? 'nvtBarraDoRio' : dangerousGoods ? 'itapoaDg' : 'itapoa'
   return ['cambio', 'tributos', 'despachante', storage]
 }
 
 // Só as tabelas que o tipo usa (achado 1 da revisão da C3): um NVT por controle (Barra do Rio por padrão; o Poly só
 // entra quando o admin o escolhe na edição) e as comuns. Antes o snapshot levava as 7 e o motor usava o Poly.
-function selectTariffsForKind(tariffDocs, kind, dangerousGoods, referenceDateKey) {
+export function selectTariffsForKind(tariffDocs, kind, dangerousGoods, referenceDateKey) {
   const required = requiredTariffTables(kind, dangerousGoods)
   const docs = Array.isArray(tariffDocs) ? tariffDocs.filter((doc) => required.includes(doc?.table)) : []
   return selectControlTariffs(docs, referenceDateKey)
@@ -426,7 +426,7 @@ export function diffControlWithProcess(control, snapshot, { tariffDocs = null, t
 
 // Troca a vigência só das tabelas que o controle JÁ tem, sem acrescentar nenhuma (achado 2 da revisão da C3):
 // o terminal NVT escolhido (a presença de nvtPoly) e as vigências escolhidas à mão (pinned) ficam como estão.
-function refreshExistingTariffs(currentTariffs, tariffDocs, referenceDateKey) {
+export function refreshExistingTariffs(currentTariffs, tariffDocs, referenceDateKey) {
   const selection = selectControlTariffs(tariffDocs, referenceDateKey)
   const next = {}
   for (const [table, entry] of Object.entries(currentTariffs ?? {})) {

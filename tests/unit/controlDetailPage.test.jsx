@@ -110,6 +110,39 @@ describe('cabecalho', () => {
   })
 })
 
+describe('controle vinculado e histórico seguem como antes (sem os deltas da Previsão)', () => {
+  it('vinculado: sem selo "Previsão", sem banner, ETD completo, "Prazos e lavagem" livre', async () => {
+    await renderLoaded()
+    expect(within(screen.getByRole('heading', { level: 2 })).queryByText('Previsão')).toBeNull()
+    expect(screen.queryByText(/Este controle ainda não tem processo/)).toBeNull()
+    expect(screen.queryByText('previsto')).toBeNull()
+    expect(screen.getByText('ETD').nextSibling).toHaveTextContent(/^11\/03\/2030$/)
+    const tab = screen.getByRole('tab', { name: 'Prazos e lavagem' })
+    expect(tab).toBeEnabled()
+    expect(tab).not.toHaveAttribute('title')
+    expect(tab.querySelector('svg')).toBeNull()
+    expect(screen.queryByLabelText('ETD previsto')).toBeNull()
+  })
+
+  it('histórico: mesmas garantias e a aba de prazos continua livre', async () => {
+    mockGetControl.mockResolvedValue(makeControl('hist-x', { status: 'historico', processId: null }))
+    await renderLoaded('/controle/hist-x')
+    expect(within(screen.getByRole('heading', { level: 2 })).queryByText('Previsão')).toBeNull()
+    expect(screen.queryByText(/Este controle ainda não tem processo/)).toBeNull()
+    expect(screen.getByText('Histórico · somente leitura')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Prazos e lavagem' })).toBeEnabled()
+    expect(screen.getByText('FOB')).toBeInTheDocument()
+  })
+
+  it('as setas passam por "Prazos e lavagem" no controle vinculado', async () => {
+    const user = userEvent.setup()
+    await renderLoaded()
+    await user.click(screen.getByRole('tab', { name: 'Custos operacionais' }))
+    await user.keyboard('{ArrowRight}')
+    expect(screen.getByRole('tab', { name: 'Prazos e lavagem' })).toHaveAttribute('aria-selected', 'true')
+  })
+})
+
 describe('cabeçalho: pop-up do PTAX com margem', () => {
   it('a conta da margem não fica visível na faixa: abre ao passar o mouse, ao focar e ao tocar; Esc fecha', async () => {
     const user = userEvent.setup()

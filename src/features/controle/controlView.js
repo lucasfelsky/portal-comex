@@ -1,5 +1,6 @@
 // Helpers PUROS das telas do Controle (C2): formatos pt-BR, grupo/status da lista, pontos de prazo e rótulos.
 import { normalizeComparableText } from '../processes/processStatus'
+import { isPrevisionControl } from './controlModel'
 import { isValidDateKey } from './controlTariffs'
 
 // Número no padrão pt-BR com `digits` casas fixas (1.234,50 · 5,5000 · 0,125). Inválido -> '–'.
@@ -76,8 +77,9 @@ export function addDays(dateKey, amount) {
   return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`
 }
 
-// Grupo da lista: sem ETD -> prévia; ETA anterior a hoje -> encerrados; senão em andamento.
+// Grupo da lista: Previsão (sem processo) -> previsão; sem ETD -> prévia; ETA anterior a hoje -> encerrados; senão em andamento.
 export function controlGroup(control, todayKey) {
+  if (isPrevisionControl(control)) return 'previsao'
   const etd = control?.draft?.etd
   const eta = control?.draft?.eta
   if (!isValidDateKey(etd)) return 'previa'
@@ -88,6 +90,7 @@ export function controlGroup(control, todayKey) {
 
 // Selo "Chegadas" da lista. -> { text, tone }
 export function controlStatus(control, todayKey) {
+  if (isPrevisionControl(control)) return { text: 'Previsão', tone: 'ok' }
   const etd = control?.draft?.etd
   const eta = control?.draft?.eta
   if (!isValidDateKey(etd)) return { text: 'Prévia, sem ETD', tone: '' }

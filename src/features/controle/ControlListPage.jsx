@@ -29,7 +29,7 @@ import './controle-import.css'
 import './controle-washes.css'
 
 // Os modais só carregam quando o admin os abre (o de prazos ainda puxa o leitor de planilha).
-const CreateFromProcessModal = lazy(() => import('./CreateFromProcessModal'))
+const NewControlModal = lazy(() => import('./NewControlModal'))
 const PrazosImportModal = lazy(() => import('./PrazosImportModal'))
 
 const PAGE_SIZE = 12
@@ -41,6 +41,8 @@ const FILTERS = [
   ['encerrados', 'Encerrados'],
   ['todos', 'Todos'],
 ]
+// Chip da Previsão (Consolidada sem processo): vem depois de "Todos" e só aparece com pelo menos uma Previsão na lista.
+const PREVISION_FILTER = ['previsao', 'Previsão']
 const KINDS = ['FCL', 'LCL', 'CONSOLIDADO', 'AEREO']
 
 // Tela /controle (quadro 1 do mock-up v6): KPIs, filtros e a tabela dos controles. Só admin (rota protegida).
@@ -86,13 +88,15 @@ export default function ControlListPage({ todayKey: todayKeyProp }) {
       const result = computeControl(control, control.tariffs)
       // Data-base resolvida (sobrescrita > processo > controle): os pontos e o ETD → ETA seguem o processo.
       const base = resolveDeadlineBase(control, { process: processById.get(control.processId) ?? null })
+      const group = controlGroup(control, todayKey)
       return {
         control,
         result,
         base,
-        group: controlGroup(control, todayKey),
+        group,
         status: controlStatus(control, todayKey),
-        dots: deadlinesForControl(control, base, todayKey),
+        // A Previsão ainda não tem processo: sem prazos (BL, INV/PCK, seguro e relatório começam com o processo).
+        dots: group === 'previsao' ? [] : deadlinesForControl(control, base, todayKey),
       }
     })
   }, [state.controls, state.processes, todayKey])
@@ -122,8 +126,11 @@ export default function ControlListPage({ todayKey: todayKeyProp }) {
       return (etdA || '9999').localeCompare(etdB || '9999')
     })
   const shown = visible.slice(0, limit)
+  const hasPrevision = rows.some((row) => row.group === 'previsao')
+  const filters = hasPrevision ? [...FILTERS, PREVISION_FILTER] : FILTERS
 
   // KPIs: sempre sobre TODOS os controles em andamento (como no mock-up), sem os filtros da barra.
+  // A Previsão fica fora (P10): ainda não é processo, então não soma kg nem mercadoria.
   const running = rows.filter((row) => row.group === 'andamento')
   const totalKg = running.reduce((sum, row) => sum + row.result.quantities.netKg, 0)
   const merchandiseBrl = running.reduce((sum, row) => sum + row.result.merchandise.fobBrl, 0)
@@ -179,7 +186,7 @@ export default function ControlListPage({ todayKey: todayKeyProp }) {
           <div className="ctl-kpi">
             <div className="ctl-kpi__l">Em andamento</div>
             <div className="ctl-kpi__v">{running.length}</div>
-            <div className="ctl-kpi__s">{`de ${plural(rows.length, 'controle', 'controles')}`}</div>
+            <div className="ctl-kpi__s">{`de ${plural(rows.filter((row) => row.group !== 'previsao').length, 'controle', 'controles')}`}</div>
           </div>
           <div className="ctl-kpi">
             <div className="ctl-kpi__l">Kg líquidos previstos</div>
@@ -212,7 +219,7 @@ export default function ControlListPage({ todayKey: todayKeyProp }) {
               }}
             />
           </label>
-          {FILTERS.map(([key, label]) => (
+          {filters.map(([key, label]) => (
             <button
               key={key}
               type="button"
@@ -285,7 +292,7 @@ export default function ControlListPage({ todayKey: todayKeyProp }) {
                   </td>
                 </tr>
               ) : (
-                shown.map(({ control, result, status, dots, base }) => (
+                shown.map(({ control, result, status, dots, base, group }) => (
                   <tr
                     key={control.id}
                     className="ctl-row"
@@ -305,13 +312,25 @@ export default function ControlListPage({ todayKey: todayKeyProp }) {
                     </td>
                     <td className="r ctl-num">{`${distinctPoCount(control.items)} / ${control.items.length}`}</td>
                     <td>{podLabel(control.pod ?? control.draft?.pod)}</td>
-                    <td className="ctl-num">{`${formatDayMonth(base.etd.date)} → ${formatDayMonth(base.eta.date)}`}</td>
+                    <td className="ctl-num">
+                      {group === 'previsao' && formatDayMonth(base.etd.date) !== '–' ? (
+                        <>
+                          {formatDayMonth(base.etd.date)} <small className="ctl-muted">previsto</small> {`→ ${formatDayMonth(base.eta.date)}`}
+                        </>
+                      ) : (
+                        `${formatDayMonth(base.etd.date)} → ${formatDayMonth(base.eta.date)}`
+                      )}
+                    </td>
                     <td className="r ctl-num">{formatNumber(result.quantities.netKg, 0)}</td>
                     <td className="r ctl-num">
                       {result.totals.operationalBrl === null ? '–' : formatNumber(result.totals.operationalBrl, 0)}
                     </td>
                     <td className="r ctl-num">
-                      <b>{result.quantities.itemsKg > 0 ? formatNumber(result.freight.cfrAddPerKgUsd, 4) : '–'}</b>
+                      {result.quantities.itemsKg > 0 && !(group === 'previsao' && !(result.freight.totalUsd > 0)) ? (
+                        <b>{formatNumber(result.freight.cfrAddPerKgUsd, 4)}</b>
+                      ) : (
+                        '–'
+                      )}
                     </td>
                     <td>
                       {dots.length > 0 ? (
@@ -369,8 +388,8 @@ export default function ControlListPage({ todayKey: todayKeyProp }) {
           <button type="button" className="secondary-button" onClick={() => navigate('/controle/importar')}>
             <Icon name="upload" size={16} /> Importar planilha
           </button>
-          <button type="button" className="primary-button" onClick={() => setCreateOpen(true)}>
-            <Icon name="plus" size={16} /> Criar a partir de um processo
+          <button type="button" className="primary-button" onClick={() => setCreateOpen(true)} disabled={state.status !== 'ready'}>
+            <Icon name="plus" size={16} /> Novo controle
           </button>
         </div>
       </div>
@@ -390,7 +409,7 @@ export default function ControlListPage({ todayKey: todayKeyProp }) {
       ) : null}
       {createOpen ? (
         <Suspense fallback={null}>
-          <CreateFromProcessModal onClose={() => setCreateOpen(false)} existingIds={new Set(state.controls.map((item) => item.id))} />
+          <NewControlModal onClose={() => setCreateOpen(false)} controls={state.controls} todayKey={todayKey} profile={profile} />
         </Suspense>
       ) : null}
     </div>

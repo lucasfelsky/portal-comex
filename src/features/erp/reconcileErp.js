@@ -1284,6 +1284,16 @@ export function diffProcessAgainstReference(process, hint, { fieldAuthority } = 
   }
 }
 
+// D-15: embarque a consolidar = so' a REF `LCL - FOB SHANGHAI` ainda sem embarque (estagio 0).
+export function isAwaitingConsolidation(shipment) {
+  return (
+    shipment.kind === 'LCL' &&
+    CONSOLIDATION_HUB_ORIGINS.includes(foldText(shipment.originHint)) &&
+    foldText(shipment.incoterm) === 'FOB' &&
+    shipment.stage === 0
+  )
+}
+
 function classifyErpOnly(shipment, today) {
   const flags = []
   const etd = shipment.transport.etd
@@ -1296,7 +1306,6 @@ function classifyErpOnly(shipment, today) {
   let category = 'indefinido'
   const sinceEta = shipment.transport.eta === '' ? null : daysBetween(shipment.transport.eta, today)
   const stage = shipment.stage
-  const hubOrigin = CONSOLIDATION_HUB_ORIGINS.includes(foldText(shipment.originHint))
   const hasBookedStatus = shipment.statuses.some((status) => foldText(status) === 'AG. EMBARQUE')
 
   if (shipment.kind === 'NACIONAL') category = 'nacional'
@@ -1307,7 +1316,7 @@ function classifyErpOnly(shipment, today) {
     (shipment.transport.etaFinal !== '' || shipment.nfDate !== '' || (sinceEta !== null && sinceEta > RECENT_RECEIPT_DAYS))
   ) category = 'possivelmente_recebido_oculto'
   // D-15: so' a REF `LCL - FOB SHANGHAI` (CIF/CFR SHANGHAI nao consolidam la').
-  else if (shipment.kind === 'LCL' && hubOrigin && foldText(shipment.incoterm) === 'FOB' && stage === 0) category = 'a_consolidar'
+  else if (isAwaitingConsolidation(shipment)) category = 'a_consolidar'
   else if (stage === 0 && !hasBookedStatus) category = 'aguardando_prontidao_pagamento'
   else if (stage === 0) category = 'aguardando_embarque'
   else if (stage === 1 || stage === 2) category = 'embarcado_sem_processo'

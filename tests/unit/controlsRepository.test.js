@@ -1024,3 +1024,233 @@ describe('Previsão: fallback localStorage', () => {
     await expect(updateControl('x', { draft: {} }, { expectedRevision: 1 }, ADMIN)).rejects.toMatchObject({ code: CONTROL_HISTORIC_READONLY_CODE })
   })
 })
+
+describe('Previsão: auditoria da edição do ETD previsto', () => {
+  const previsionData = (overrides = {}) =>
+    controlData({ processId: null, processRef: 'CON CN 901-26', sheetName: 'CON CN 901-26', status: 'previsao', kind: 'CONSOLIDADO', draft: { etd: '2030-03-11', pod: 'NAVEGANTES' }, ...overrides })
+
+  it('mudou só o ETD: "Controle editado · datas" (não "frete"); o registro do histórico segue o do draft', async () => {
+    const transaction = fakeTransaction(previsionData())
+    await updateControlEdits('prev-con-cn-901-26', { draft: { etd: '2030-04-01', pod: 'NAVEGANTES' } }, { expectedRevision: 3 }, ADMIN)
+    expect(mockCreateAuditEvent.mock.calls[0][0]).toMatchObject({ action: 'Controle editado', target: 'Controle prev-con-cn-901-26 · revisão 4 · datas' })
+    expect(transaction.set.mock.calls[1][1].changes.some((change) => change.label === 'ETD')).toBe(true)
+  })
+
+  it('ETD com as tarifas trocadas: "datas, tarifas"; frete mudado junto: "frete e datas"', async () => {
+    fakeTransaction(previsionData())
+    await updateControlEdits('prev-con-cn-901-26', { draft: { etd: '2030-04-01', pod: 'NAVEGANTES' }, tariffs: {} }, { expectedRevision: 3 }, ADMIN)
+    expect(mockCreateAuditEvent.mock.calls[0][0].target).toMatch(/revisão 4 · datas, tarifas$/)
+    fakeTransaction(previsionData())
+    await updateControlEdits('prev-con-cn-901-26', { draft: { etd: '2030-04-01', pod: 'NAVEGANTES', oceanFreightPerCntrUsd: 900 } }, { expectedRevision: 3 }, ADMIN)
+    expect(mockCreateAuditEvent.mock.calls[1][0].target).toMatch(/revisão 4 · frete e datas$/)
+  })
+
+  it('controle vinculado: mudar o frete segue "frete"', async () => {
+    fakeTransaction(controlData({ draft: { etd: '2030-03-11', oceanFreightPerCntrUsd: 1000 } }))
+    await updateControlEdits('proc-1', { draft: { etd: '2030-03-11', oceanFreightPerCntrUsd: 1200 } }, { expectedRevision: 3 }, ADMIN)
+    expect(mockCreateAuditEvent.mock.calls[0][0].target).toBe('Controle proc-1 · revisão 4 · frete')
+  })
+})
+
+// ---- Vínculo Previsão → processo CON: UMA transação (cria o controle do processo + regrava a Previsão, 2 registros do histórico) ----
+import { linkPrevisionToProcess } from '../../src/services/controlsRepository'
+import { buildLinkedFromPrevision } from '../../src/features/controle/controlLink'
+
+describe('linkPrevisionToProcess', () => {
+  const PREVISION_ID = 'prev-con-cn-901-26'
+  const process = () => ({
+    id: 'proc-con',
+    name: 'CON CN 901-26',
+    processNumber: 'CON CN 901-26',
+    category: 'CONSOLIDADO',
+    etd: '2030-04-01',
+    eta: '2030-05-10',
+    items: [{ id: 'pi-1', commercialName: 'RESINA OMEGA', quantity: 1000, poNumber: 'ALFA SEA 901-26' }],
+  })
+  const previsionData = (overrides = {}) =>
+    controlData({
+      processId: null,
+      processRef: 'CON CN 901-26',
+      sheetName: 'CON CN 901-26',
+      status: 'previsao',
+      kind: 'CONSOLIDADO',
+      incoterm: 'FOB',
+      items: [{ id: 'd-1', order: 0, po: 'ALFA SEA 901-26', orderNumber: '9001', description: 'RESINA OMEGA', qtyKg: 1000, priceUsd: 2.5, supplier: 'ALFA', source: 'dbcorp' }],
+      draft: { etd: '2030-03-11', ddl: '2030-03-01', pod: 'NAVEGANTES', oceanFreightPerCntrUsd: 900 },
+      packingList: [{ id: 'p1', po: 'ALFA SEA 901-26', netKg: 900 }],
+      operationalCosts: [{ key: 'iof', label: 'IOF (3,5%)', currency: 'USD', basis: 'shipment', value: 12 }],
+      insurance: { mode: 'auto' },
+      tariffs: {},
+      ...overrides,
+    })
+  const args = (overrides = {}) => ({
+    previsionId: PREVISION_ID,
+    expectedRevision: 3,
+    process: process(),
+    buildLinked: (data) => buildLinkedFromPrevision(data, process(), { tariffDocs: [], todayKey: '2030-03-01' }),
+    ...overrides,
+  })
+
+  // Transação que serve cada doc pelo caminho (a `fakeTransaction` acima devolve o mesmo doc para qualquer referência).
+  function linkTransaction(docs) {
+    const transaction = {
+      get: vi.fn(async (ref) => ({ exists: () => docs[ref.path] !== undefined, data: () => docs[ref.path] })),
+      set: vi.fn(),
+    }
+    mockRunTransaction.mockImplementation(async (_db, callback) => callback(transaction))
+    return transaction
+  }
+
+  it('Firestore: lê os 2 docs, depois grava 4 vezes na mesma transação (controle do processo r1, registro r1, Previsão r+1, registro r+1)', async () => {
+    const transaction = linkTransaction({ [`controls/${PREVISION_ID}`]: previsionData() })
+
+    await expect(linkPrevisionToProcess(args(), ADMIN)).resolves.toEqual({ id: 'proc-con', revision: 1 })
+
+    expect(mockRunTransaction).toHaveBeenCalledTimes(1)
+    expect(transaction.get.mock.calls.map(([ref]) => ref.path).sort()).toEqual([`controls/${PREVISION_ID}`, 'controls/proc-con'])
+    // nenhuma escrita antes das 2 leituras
+    expect(Math.max(...transaction.get.mock.invocationCallOrder)).toBeLessThan(Math.min(...transaction.set.mock.invocationCallOrder))
+    expect(transaction.set.mock.calls.map(([ref]) => ref.path)).toEqual(['controls/proc-con', 'controlHistory/proc-con__r1', `controls/${PREVISION_ID}`, `controlHistory/${PREVISION_ID}__r4`])
+
+    const [created, createdHistory, regrown, regrownHistory] = transaction.set.mock.calls.map(([, data]) => data)
+    expect(created).toMatchObject({
+      processId: 'proc-con',
+      processRef: 'CON CN 901-26',
+      sheetName: 'CON CN 901-26',
+      status: 'andamento',
+      kind: 'CONSOLIDADO',
+      source: 'portal',
+      revision: 1,
+      createdAt: 'SERVER_TIMESTAMP',
+      createdById: 'uid-1',
+      createdByName: 'Admin Teste',
+      updatedAt: 'SERVER_TIMESTAMP',
+    })
+    expect(created.draft).toEqual({ etd: '2030-04-01', eta: '2030-05-10', pod: 'NAVEGANTES', oceanFreightPerCntrUsd: 900 })
+    expect(created.items[0]).toMatchObject({ source: 'chegadas', processItemId: 'pi-1', priceUsd: 2.5, qtyKg: 1000 })
+    expect(created.operationalCosts[0].value).toBe(12)
+    expect(created).not.toHaveProperty('id')
+    expect(createdHistory).toMatchObject({ controlId: 'proc-con', revision: 1, kind: 'criacao', event: 'vinculoPrevisao', summary: 'Controle criado a partir da previsão (pedidos do DBCorp)', at: 'SERVER_TIMESTAMP' })
+
+    // a Previsão é regravada INTEIRA e inalterada: só a revisão e a autoria de atualização mudam
+    const before = previsionData()
+    expect(regrown).toEqual({ ...before, revision: 4, updatedAt: 'SERVER_TIMESTAMP', updatedById: 'uid-1', updatedByName: 'Admin Teste' })
+    expect(regrown.processId).toBeNull()
+    expect(regrown.status).toBe('previsao')
+    expect(regrownHistory).toMatchObject({ controlId: PREVISION_ID, revision: 4, kind: 'vinculo', event: 'previsaoVinculada', summary: 'Previsão vinculada ao processo de Chegadas', changes: [], at: 'SERVER_TIMESTAMP' })
+  })
+
+  it('o buildLinked recebe a Previsão LIDA na transação (com id), não a da tela', async () => {
+    linkTransaction({ [`controls/${PREVISION_ID}`]: previsionData({ notes: 'lido do banco' }) })
+    const buildLinked = vi.fn((data) => buildLinkedFromPrevision(data, process(), { tariffDocs: [], todayKey: '2030-03-01' }))
+    await linkPrevisionToProcess(args({ buildLinked }), ADMIN)
+    expect(buildLinked).toHaveBeenCalledTimes(1)
+    expect(buildLinked.mock.calls[0][0]).toMatchObject({ id: PREVISION_ID, notes: 'lido do banco', status: 'previsao' })
+  })
+
+  it('revisão defasada -> control/revision-conflict, sem gravar nada', async () => {
+    const transaction = linkTransaction({ [`controls/${PREVISION_ID}`]: previsionData({ revision: 5 }) })
+    await expect(linkPrevisionToProcess(args(), ADMIN)).rejects.toMatchObject({ code: CONTROL_REVISION_CONFLICT_CODE })
+    expect(transaction.set).not.toHaveBeenCalled()
+    expect(mockCreateAuditEvent).not.toHaveBeenCalled()
+  })
+
+  it('processo que já tem controle -> control/already-exists, sem gravar nada', async () => {
+    const transaction = linkTransaction({ [`controls/${PREVISION_ID}`]: previsionData(), 'controls/proc-con': controlData() })
+    await expect(linkPrevisionToProcess(args(), ADMIN)).rejects.toMatchObject({ code: CONTROL_ALREADY_EXISTS_CODE })
+    expect(transaction.set).not.toHaveBeenCalled()
+  })
+
+  it('Previsão inexistente -> control/not-found; documento que não é previsão -> control/invalid-patch', async () => {
+    let transaction = linkTransaction({})
+    await expect(linkPrevisionToProcess(args(), ADMIN)).rejects.toMatchObject({ code: CONTROL_NOT_FOUND_CODE })
+    expect(transaction.set).not.toHaveBeenCalled()
+    for (const wrong of [{ status: 'historico' }, { status: 'andamento' }, { processId: 'proc-x', status: 'andamento' }]) {
+      transaction = linkTransaction({ [`controls/${PREVISION_ID}`]: previsionData(wrong) })
+      await expect(linkPrevisionToProcess(args(), ADMIN)).rejects.toMatchObject({ code: CONTROL_INVALID_PATCH_CODE })
+      expect(transaction.set).not.toHaveBeenCalled()
+    }
+  })
+
+  it('buildLinked que recusa (ou devolve controle de outro processo) -> control/invalid-patch, sem gravar', async () => {
+    const transaction = linkTransaction({ [`controls/${PREVISION_ID}`]: previsionData() })
+    await expect(linkPrevisionToProcess(args({ buildLinked: () => ({ ok: false, reason: 'tipo-diferente', errors: [] }) }), ADMIN)).rejects.toMatchObject({ code: CONTROL_INVALID_PATCH_CODE })
+    await expect(linkPrevisionToProcess(args({ buildLinked: (data) => buildLinkedFromPrevision(data, { ...process(), id: 'outro' }, {}) }), ADMIN)).rejects.toMatchObject({ code: CONTROL_INVALID_PATCH_CODE })
+    await expect(linkPrevisionToProcess(args({ buildLinked: (data) => ({ ok: true, control: { ...buildLinkedFromPrevision(data, process(), {}).control, kind: 'XXX' } }) }), ADMIN)).rejects.toMatchObject({ code: CONTROL_INVALID_PATCH_CODE })
+    expect(transaction.set).not.toHaveBeenCalled()
+  })
+
+  it('entradas inválidas são recusadas antes do Firestore (ids hist-/prev- no processo, id que não é prev-, revisão ou construtor ausente)', async () => {
+    for (const bad of [{ id: 'hist-x' }, { id: 'prev-abc' }, { id: '' }, { id: undefined }]) {
+      await expect(linkPrevisionToProcess(args({ process: { ...process(), ...bad } }), ADMIN)).rejects.toMatchObject({ code: CONTROL_INVALID_PROCESS_ID_CODE })
+    }
+    await expect(linkPrevisionToProcess(args({ previsionId: 'hist-x' }), ADMIN)).rejects.toMatchObject({ code: CONTROL_INVALID_PATCH_CODE })
+    await expect(linkPrevisionToProcess(args({ previsionId: 'proc-1' }), ADMIN)).rejects.toMatchObject({ code: CONTROL_INVALID_PATCH_CODE })
+    await expect(linkPrevisionToProcess(args({ expectedRevision: undefined }), ADMIN)).rejects.toMatchObject({ code: CONTROL_INVALID_PATCH_CODE })
+    await expect(linkPrevisionToProcess(args({ buildLinked: null }), ADMIN)).rejects.toMatchObject({ code: CONTROL_INVALID_PATCH_CODE })
+    await expect(linkPrevisionToProcess(undefined, ADMIN)).rejects.toBeTruthy()
+    expect(mockRunTransaction).not.toHaveBeenCalled()
+  })
+
+  it('sem usuário autenticado não grava', async () => {
+    mockAuth.currentUser = null
+    await expect(linkPrevisionToProcess(args(), ADMIN)).rejects.toThrow(/autenticado/)
+    expect(mockRunTransaction).not.toHaveBeenCalled()
+  })
+
+  it('auditoria só com o id do processo e a revisão (sem nome da previsão, kg nem preço); falha na auditoria não vira erro', async () => {
+    linkTransaction({ [`controls/${PREVISION_ID}`]: previsionData() })
+    mockCreateAuditEvent.mockRejectedValueOnce(new Error('audit down'))
+    await expect(linkPrevisionToProcess(args(), ADMIN)).resolves.toEqual({ id: 'proc-con', revision: 1 })
+    linkTransaction({ [`controls/${PREVISION_ID}`]: previsionData() })
+    const second = { ...process(), id: 'proc-con-2' }
+    await linkPrevisionToProcess(args({ process: second, buildLinked: (data) => buildLinkedFromPrevision(data, second, { tariffDocs: [], todayKey: '2030-03-01' }) }), ADMIN)
+    const event = mockCreateAuditEvent.mock.calls[1][0]
+    expect(event).toMatchObject({ action: 'Previsão vinculada ao processo', actor: 'Admin Teste', target: 'Controle proc-con-2 · revisão 1' })
+    expect(JSON.stringify(event)).not.toMatch(/prev-|CON CN|1000|2,5|RESINA|ALFA/)
+  })
+
+  describe('fallback localStorage', () => {
+    beforeEach(() => {
+      state.configured = false
+    })
+
+    async function seed() {
+      await createPrevisionControl(newPrevision({ draft: { etd: '2030-03-11', ddl: '2030-03-01', pod: 'NAVEGANTES' } }), ADMIN)
+    }
+
+    it('cria o controle do processo, regrava a Previsão com revisão +1 e grava os 2 registros do histórico', async () => {
+      await seed()
+      await expect(linkPrevisionToProcess(args({ expectedRevision: 1 }), ADMIN)).resolves.toEqual({ id: 'proc-con', revision: 1 })
+
+      const linked = await getControl('proc-con')
+      expect(linked).toMatchObject({ processId: 'proc-con', status: 'andamento', kind: 'CONSOLIDADO', revision: 1, createdById: 'local', sheetName: 'CON CN 901-26' })
+      expect(linked.draft).toEqual({ etd: '2030-04-01', eta: '2030-05-10', pod: 'NAVEGANTES' })
+      expect(linked.items[0]).toMatchObject({ source: 'chegadas', processItemId: 'pi-1' })
+
+      const prevision = await getControl(PREVISION_ID)
+      expect(prevision).toMatchObject({ processId: null, status: 'previsao', revision: 2, items: newPrevision().items })
+
+      expect((await listControlHistory('proc-con')).map((entry) => [entry.revision, entry.kind, entry.event])).toEqual([[1, 'criacao', 'vinculoPrevisao']])
+      expect((await listControlHistory(PREVISION_ID)).map((entry) => [entry.revision, entry.kind, entry.event])).toEqual([[2, 'vinculo', 'previsaoVinculada'], [1, 'criacao', 'previsao']])
+    })
+
+    it('revisão defasada, processo já existente e Previsão inexistente recusam sem gravar nada', async () => {
+      await seed()
+      await expect(linkPrevisionToProcess(args({ expectedRevision: 9 }), ADMIN)).rejects.toMatchObject({ code: CONTROL_REVISION_CONFLICT_CODE })
+      await expect(linkPrevisionToProcess(args({ previsionId: 'prev-outro', expectedRevision: 1 }), ADMIN)).rejects.toMatchObject({ code: CONTROL_NOT_FOUND_CODE })
+      await expect(linkPrevisionToProcess(args({ expectedRevision: 1 }), ADMIN)).resolves.toBeTruthy()
+      // 2ª vez: a Previsão já está na revisão 2; mesmo com a revisão certa o processo já tem controle
+      await expect(linkPrevisionToProcess(args({ expectedRevision: 2 }), ADMIN)).rejects.toMatchObject({ code: CONTROL_ALREADY_EXISTS_CODE })
+      expect((await getControl(PREVISION_ID)).revision).toBe(2)
+      expect(JSON.parse(window.localStorage.getItem('sq-comex-controls'))).toHaveLength(2)
+    })
+
+    it('depois do vínculo, quem editava a Previsão na revisão antiga toma conflito; os dois docs seguem na coleção', async () => {
+      await seed()
+      await linkPrevisionToProcess(args({ expectedRevision: 1 }), ADMIN)
+      await expect(updateControl(PREVISION_ID, { draft: { etd: '2030-06-01' } }, { expectedRevision: 1 }, ADMIN)).rejects.toMatchObject({ code: CONTROL_REVISION_CONFLICT_CODE })
+      expect((await listControls()).map((item) => item.id).sort()).toEqual([PREVISION_ID, 'proc-con'])
+    })
+  })
+})

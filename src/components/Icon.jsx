@@ -455,6 +455,20 @@ const ICONS = {
       <path d="M4 13a8 8 0 0 0 14 4M20 19v-4h-4" />
     </>
   ),
+  // Previsão do Controle (mock-up "novo controle por modalidade"): aviso, consolidada (camadas) e carga fracionada.
+  info: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v5M12 8v.01" />
+    </>
+  ),
+  layers: <path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5" />,
+  cargoLcl: (
+    <>
+      <rect x="3" y="7" width="18" height="11" rx="1.5" />
+      <path d="M9 7v11M15 7v11M3 12h18" />
+    </>
+  ),
 }
 
 export default function Icon({ name, size = 18, className = '', strokeWidth = 1.75, ...rest }) {

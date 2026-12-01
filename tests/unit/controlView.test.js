@@ -88,6 +88,26 @@ describe('controlGroup / controlStatus', () => {
     expect(controlGroup(control('2026-10-01', null), TODAY)).toBe('andamento')
   })
 
+  it('Previsão (sem processo) -> grupo "previsao" e selo "Previsão" verde, antes da regra do ETD', () => {
+    const prevision = (etd, eta) => ({ status: 'previsao', processId: null, draft: { etd, eta } })
+    expect(controlGroup(prevision('2030-03-11', '2030-04-20'), TODAY)).toBe('previsao')
+    expect(controlGroup(prevision(undefined, undefined), TODAY)).toBe('previsao')
+    expect(controlGroup(prevision('2026-10-01', '2026-11-01'), TODAY)).toBe('previsao')
+    expect(controlStatus(prevision('2030-03-11', '2030-04-20'), TODAY)).toEqual({ text: 'Previsão', tone: 'ok' })
+    expect(controlStatus(prevision(undefined, undefined), TODAY)).toEqual({ text: 'Previsão', tone: 'ok' })
+  })
+
+  it('só é Previsão com status previsao E sem processo; o resto segue as regras de antes', () => {
+    expect(controlGroup({ status: 'previsao', processId: 'proc-a', draft: { etd: '2030-03-11' } }, TODAY)).toBe('andamento')
+    expect(controlGroup({ status: 'andamento', processId: null, draft: {} }, TODAY)).toBe('previa')
+    expect(controlStatus({ status: 'historico', processId: null, draft: { etd: '2030-03-11', eta: '2030-04-20' } }, TODAY).text).toBe('Aguardando embarque')
+  })
+
+  it('kindTone do produto segue (Consolidado verde, Aéreo amarelo): P2', () => {
+    expect(kindTone('CONSOLIDADO')).toBe('ok')
+    expect(kindTone('AEREO')).toBe('warn')
+  })
+
   it('selo: aguardando embarque, em transito e encerrado', () => {
     expect(controlStatus(control('2030-03-11', '2030-04-20'), TODAY)).toEqual({ text: 'Aguardando embarque', tone: 'info' })
     expect(controlStatus(control('2026-11-20', '2026-12-30'), TODAY)).toEqual({ text: 'Em trânsito', tone: 'info' })

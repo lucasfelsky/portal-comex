@@ -83,7 +83,7 @@ describe('controlHistoryGuard - só o repositório grava, só por transação, n
 
 describe('controlHistoryGuard - TODA gravação de controle registra o histórico', () => {
   const repository = code[REPOSITORY]
-  const exportedWriters = [...repository.matchAll(/export async function (update\w+|create\w+)\s*\(/g)].map((match) => match[1])
+  const exportedWriters = [...repository.matchAll(/export async function (update\w+|create\w+|link\w+)\s*\(/g)].map((match) => match[1])
 
   function bodyOf(name) {
     const start = repository.indexOf(`export async function ${name}(`)
@@ -91,8 +91,17 @@ describe('controlHistoryGuard - TODA gravação de controle registra o históric
     return repository.slice(start, next === -1 ? undefined : next)
   }
 
-  it('as 7 funções públicas de escrita existem (se surgir uma nova, este teste obriga a decidir o histórico dela)', () => {
-    expect(exportedWriters.sort()).toEqual(['createControlFromProcess', 'createImportedControls', 'createPrevisionControl', 'updateControl', 'updateControlDeadlines', 'updateControlEdits', 'updateControlPtax'])
+  it('as 8 funções públicas de escrita existem (se surgir uma nova, este teste obriga a decidir o histórico dela)', () => {
+    expect(exportedWriters.sort()).toEqual([
+      'createControlFromProcess',
+      'createImportedControls',
+      'createPrevisionControl',
+      'linkPrevisionToProcess',
+      'updateControl',
+      'updateControlDeadlines',
+      'updateControlEdits',
+      'updateControlPtax',
+    ])
   })
 
   it('cada uma passa por writeControlUpdate (que grava o registro) ou grava o próprio registro na transação', () => {
@@ -104,12 +113,23 @@ describe('controlHistoryGuard - TODA gravação de controle registra o históric
     }
   })
 
-  it('todo transaction.set de controle (4 pontos de escrita) tem o seu transaction.set do histórico', () => {
+  it('todo transaction.set de controle (6 pontos de escrita) tem o seu transaction.set do histórico', () => {
     const sets = [...repository.matchAll(/transaction\.set\(([^\n]*)/g)].map((match) => match[1])
     const historySets = sets.filter((line) => /HISTORY_COLLECTION_ID/.test(line))
     const controlSets = sets.filter((line) => !/HISTORY_COLLECTION_ID/.test(line))
-    expect(controlSets).toHaveLength(4)
-    expect(historySets).toHaveLength(4)
+    expect(controlSets).toHaveLength(6)
+    expect(historySets).toHaveLength(6)
+  })
+
+  it('o vínculo grava, na MESMA transação, os 2 controles (o do processo e a Previsão) e os 2 registros, depois de ler os 2 docs', () => {
+    const body = bodyOf('linkPrevisionToProcess')
+    const transaction = body.slice(body.indexOf('runTransaction('))
+    const sets = [...transaction.matchAll(/transaction\.set\(([^\n]*)/g)].map((match) => match[1])
+    expect(sets).toHaveLength(4)
+    expect(sets.map((line) => /HISTORY_COLLECTION_ID/.test(line))).toEqual([false, true, false, true])
+    expect(transaction.lastIndexOf('transaction.get(')).toBeLessThan(transaction.indexOf('transaction.set('))
+    expect(transaction.indexOf('buildHistoryOrThrow(')).toBeLessThan(transaction.indexOf('transaction.set('))
+    expect([...transaction.matchAll(/buildHistoryOrThrow\(/g)]).toHaveLength(2)
   })
 
   it('o registro é montado e validado ANTES de transaction.set (buildHistoryOrThrow vem antes de cada set de controle)', () => {

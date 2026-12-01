@@ -4,12 +4,14 @@ import ConfirmDialog from '../../components/ConfirmDialog'
 import Icon from '../../components/Icon'
 import { EditCell, TextCell } from './ControlEditCell'
 import { canAddItem, cellKeys, createManualItem, removeItem, setItemField } from './controlEditing'
+import { isPrevisionControl } from './controlModel'
 import { formatNumber } from './controlView'
 import './controle.css'
 import './controle-edit.css'
 import './controle-import.css'
 
 const FROM_PROCESS_HINT = 'Vem de Chegadas: altere no processo e use Atualizar'
+const FROM_DBCORP_HINT = 'Vem do DBCorp'
 
 // Aba "Itens e custos". Leitura = a tabela da C2/C3 (13 colunas, selos verde/vermelho, rodapé). Com `edit` (sessão de
 // edição da C3b) as células de preço, NCM, IPI e II viram inputs com a mesma aparência; PO, SQ, descrição e quantidade
@@ -22,6 +24,11 @@ export default function ControlItemsTab({ control, result, edit = null }) {
   const sum = (key) => result.items.reduce((total, item) => total + (item[key] ?? 0), 0)
   const fromSheet = items.some((item) => item.source === 'planilha')
   const fromProcess = items.some((item) => item.source === 'chegadas')
+  const fromDbcorp = items.some((item) => item.source === 'dbcorp')
+  // Total de kg do rodapé: na Previsão o item sem valor comercial (amostra) fica de fora, como no kg do cabeçalho.
+  const footerKg = isPrevisionControl(control)
+    ? items.reduce((total, item) => total + (item.excludedFromCost === true ? 0 : Number.isFinite(item.qtyKg) ? item.qtyKg : 0), 0)
+    : result.quantities.itemsKg
   const fromFup = items.some((item) => item.priceSource === 'fup')
   const typed = items.some(
     (item) =>
@@ -47,6 +54,8 @@ export default function ControlItemsTab({ control, result, edit = null }) {
           <small className="ctl-muted">
             {fromProcess ? <span className="ctl-src ctl-src--c">Chegadas</span> : null}
             {fromProcess ? ' PO, SQ, descrição, kg  ' : null}
+            {fromDbcorp ? <span className="ctl-src ctl-src--d">DBCorp</span> : null}
+            {fromDbcorp ? ' PO, pedido, descrição, kg  ' : null}
             {typed ? <span className="ctl-src">Digitado</span> : null}
             {typed ? ' preço, NCM, IPI e II  ' : null}
             {fromFup ? <span className="ctl-src ctl-src--d">DBCorp</span> : null}
@@ -57,7 +66,7 @@ export default function ControlItemsTab({ control, result, edit = null }) {
           </small>
         </h3>
         <div className="ctl-tw ctl-stk" style={{ border: 0, borderRadius: 0 }}>
-          <table className={edit ? 'ctl-edit-items' : undefined}>
+          <table className={[edit ? 'ctl-edit-items' : '', fromDbcorp ? 'ctl-items-dbcorp' : ''].filter(Boolean).join(' ') || undefined}>
             <thead>
               <tr>
                 <th>PO · pedido</th>
@@ -88,6 +97,7 @@ export default function ControlItemsTab({ control, result, edit = null }) {
                 const excluded = item.excludedFromCost === true
                 const noPrice = item.priceUsd == null
                 const manual = item.source === 'manual'
+                const lockHint = item.source === 'dbcorp' ? FROM_DBCORP_HINT : FROM_PROCESS_HINT
                 const name = item.description || 'item sem nome'
                 const dash = excluded ? (
                   <span title="Sem valor comercial na planilha">–</span>
@@ -106,7 +116,7 @@ export default function ControlItemsTab({ control, result, edit = null }) {
                           {manual ? (
                             <TextCell edit={edit} cellKey={field('po')} column="po" mono maxLength={60} value={item.po} label={`PO de ${name}`} onChange={(value) => setField(index, 'po', value)} />
                           ) : (
-                            <span className="ctl-mono" title={FROM_PROCESS_HINT}>
+                            <span className="ctl-mono" title={lockHint}>
                               {item.po}
                             </span>
                           )}
@@ -122,15 +132,16 @@ export default function ControlItemsTab({ control, result, edit = null }) {
                           </button>
                         </div>
                         {item.orderNumber ? <div className="ctl-sub-note">{`pedido ${item.orderNumber}`}</div> : null}
+                        {item.supplier ? <div className="ctl-sub-note ctl-sub-note--supplier">{item.supplier}</div> : null}
                       </td>
-                      <td className="ctl-mono" title={manual ? undefined : FROM_PROCESS_HINT}>
+                      <td className="ctl-mono" title={manual ? undefined : lockHint}>
                         {manual ? (
                           <TextCell edit={edit} cellKey={field('sqCode')} column="sq" mono maxLength={60} value={item.sqCode} label={`SQ de ${name}`} onChange={(value) => setField(index, 'sqCode', value)} />
                         ) : (
                           item.sqCode
                         )}
                       </td>
-                      <td className="ctl-desc" title={manual ? undefined : FROM_PROCESS_HINT}>
+                      <td className="ctl-desc" title={manual ? undefined : lockHint}>
                         {manual ? (
                           <TextCell edit={edit} cellKey={field('description')} column="desc" maxLength={300} value={item.description} label={`Descrição do item ${index + 1}`} onChange={(value) => setField(index, 'description', value)} />
                         ) : (
@@ -146,7 +157,7 @@ export default function ControlItemsTab({ control, result, edit = null }) {
                       <td className="r">
                         <EditCell edit={edit} cellKey={field('iiPct')} field="iiPct" column="ii" value={item.iiPct} label={`II % de ${name}`} />
                       </td>
-                      <td className="r ctl-num" title={manual ? undefined : FROM_PROCESS_HINT}>
+                      <td className="r ctl-num" title={manual ? undefined : lockHint}>
                         {manual ? (
                           <EditCell edit={edit} cellKey={field('qtyKg')} field="qtyKg" column="qty" value={item.qtyKg} label={`Quantidade kg de ${name}`} />
                         ) : (
@@ -176,7 +187,13 @@ export default function ControlItemsTab({ control, result, edit = null }) {
                   <tr key={item.id}>
                     <td>
                       <span className="ctl-mono">{item.po}</span>
+                      {excluded ? (
+                        <span className="ctl-badge ctl-badge--warn ctl-prev-sv" title="Sem valor comercial: o item não entra no custo">
+                          s/v
+                        </span>
+                      ) : null}
                       {item.orderNumber ? <div className="ctl-sub-note">{`pedido ${item.orderNumber}`}</div> : null}
+                      {item.supplier ? <div className="ctl-sub-note ctl-sub-note--supplier">{item.supplier}</div> : null}
                     </td>
                     <td className="ctl-mono">{item.sqCode}</td>
                     <td className="ctl-desc" title={item.description}>
@@ -201,7 +218,7 @@ export default function ControlItemsTab({ control, result, edit = null }) {
             <tfoot>
               <tr>
                 <td colSpan={6}>{`Total · ${plural(items.length, 'item', 'itens')}`}</td>
-                <td className="r ctl-num">{formatNumber(result.quantities.itemsKg, 0)}</td>
+                <td className="r ctl-num">{formatNumber(footerKg, 0)}</td>
                 <td />
                 <td className="r ctl-num">{formatNumber(sum('fobUsd'))}</td>
                 <td className="r ctl-num">{formatNumber(sum('cfrUsd'))}</td>
