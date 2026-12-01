@@ -9,6 +9,7 @@ import { HorizontalBars, MonthChart, RankTable } from './AnalisesCharts'
 import { aggregate, analisesYear, byKind, byMonth, byPod, costOverFobView, filterAnalisesRows, formatCostCompact, ranking, rowPod } from './analisesBoard'
 import { resolveDeadlineBase } from './controlDeadlines'
 import { computeControl } from './controlEngine'
+import { isPrevisionControl } from './controlModel'
 import { toDateKey } from './controlTariffs'
 import { formatNumber, kindLabel } from './controlView'
 import { plural } from './plural'
@@ -51,11 +52,14 @@ export default function ControlAnalisesPage({ todayKey: todayKeyProp }) {
   // Uma linha por controle: resultado do motor e a data de embarque (ETD) que a lista usa (processo, senão o próprio controle).
   const rows = useMemo(() => {
     const processesById = new Map((state.processes ?? []).map((process) => [process.id, process]))
-    return state.controls.map((control) => ({
-      control,
-      result: computeControl(control, control.tariffs),
-      etd: resolveDeadlineBase(control, { process: processesById.get(control.processId) ?? null }).etd.date,
-    }))
+    // A Previsão fica fora (P10): ainda não é processo, então não entra nas análises nem nas contagens de excluídos.
+    return state.controls
+      .filter((control) => !isPrevisionControl(control))
+      .map((control) => ({
+        control,
+        result: computeControl(control, control.tariffs),
+        etd: resolveDeadlineBase(control, { process: processesById.get(control.processId) ?? null }).etd.date,
+      }))
   }, [state.controls, state.processes])
 
   const pods = useMemo(() => [...new Set(rows.map(rowPod).filter((label) => label !== '–'))].sort((a, b) => a.localeCompare(b, 'pt-BR')), [rows])

@@ -85,19 +85,19 @@ beforeEach(() => {
 })
 
 describe('ControlListPage: conteudo', () => {
-  it('cabecalho (sem frase de apoio), com "Importar planilha" (C4) e "Criar a partir de um processo" (C3)', async () => {
+  it('cabecalho (sem frase de apoio), com "Importar planilha" (C4) e "Novo controle" (C3)', async () => {
     await renderLoaded()
     expect(screen.getByText('Chegadas', { selector: '.ctl-pghead__ey' })).toBeInTheDocument()
     expect(screen.queryByText(/Cada linha é um processo de Chegadas/)).toBeNull()
     expect(screen.getByRole('button', { name: /Importar planilha/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Criar a partir de um processo/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Novo controle/ })).toBeInTheDocument()
   })
 
-  it('"Importar planilha" navega para /controle/importar (antes de "Criar a partir de um processo")', async () => {
+  it('"Importar planilha" navega para /controle/importar (antes de "Novo controle")', async () => {
     const user = userEvent.setup()
     await renderLoaded()
-    const buttons = screen.getAllByRole('button', { name: /Importar planilha|Criar a partir de um processo/ })
-    expect(buttons.map((button) => button.textContent.trim())).toEqual(['Importar planilha', 'Criar a partir de um processo'])
+    const buttons = screen.getAllByRole('button', { name: /Importar planilha|Novo controle/ })
+    expect(buttons.map((button) => button.textContent.trim())).toEqual(['Importar planilha', 'Novo controle'])
     await user.click(buttons[0])
     expect(await screen.findByText('Tela de importação')).toBeInTheDocument()
   })
@@ -168,6 +168,122 @@ describe('ControlListPage: histórico já vinculado some', () => {
     renderList()
     expect(await screen.findByText('de 2 controles')).toBeInTheDocument()
     expect(screen.queryByText('ALFA SEA 901-26 (HIST)')).toBeNull()
+  })
+})
+
+// Previsão (Consolidada sem processo): chip com contador, selo, "previsto", sem prazos e fora dos KPIs (P10).
+const prevision = (overrides = {}) =>
+  makeControl('prev-con-cn-901-26', {
+    processId: null,
+    status: 'previsao',
+    kind: 'CONSOLIDADO',
+    incoterm: 'FOB',
+    processRef: 'CON CN 901-26',
+    sheetName: 'CON CN 901-26',
+    pod: 'NAVEGANTES',
+    draft: { etd: '2026-12-10', pod: 'NAVEGANTES' },
+    ...overrides,
+  })
+
+describe('ControlListPage: Previsão', () => {
+  it('o chip "Previsão" não aparece sem nenhuma Previsão', async () => {
+    await renderLoaded()
+    expect(screen.queryByRole('button', { name: /Previsão/ })).toBeNull()
+  })
+
+  it('com Previsão: chip com contador logo depois de "Todos"; a linha só aparece nele (e em Todos), com selo verde', async () => {
+    const user = userEvent.setup()
+    mockListControls.mockResolvedValue([...controls(), prevision()])
+    await renderLoaded()
+    const chips = screen.getAllByRole('button', { name: /^(Em andamento|Prévia|Encerrados|Todos|Previsão)\s*\d+$/ })
+    expect(chips.map((chip) => chip.textContent.replace(/\d+$/, ''))).toEqual(['Em andamento', 'Prévia', 'Encerrados', 'Todos', 'Previsão'])
+    expect(screen.getByRole('button', { name: /Previsão\s*1/ })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('button', { name: /Todos\s*5/ })).toBeInTheDocument()
+    expect(screen.queryByText('CON CN 901-26')).toBeNull() // o filtro inicial é "Em andamento"
+
+    await user.click(screen.getByRole('button', { name: /Previsão\s*1/ }))
+    const row = screen.getByText('CON CN 901-26').closest('tr')
+    expect(within(row).getByText('Consolidado')).toHaveClass('ctl-badge--ok')
+    const selo = within(row).getByText('Previsão')
+    expect(selo).toHaveClass('ctl-badge', 'ctl-badge--ok')
+    expect(screen.getAllByRole('row').slice(1)).toHaveLength(1)
+
+    await user.click(screen.getByRole('button', { name: /Todos/ }))
+    expect(screen.getByText('CON CN 901-26')).toBeInTheDocument()
+  })
+
+  it('ETD da Previsão: "dd/mm previsto → –" e nenhum ponto de prazo', async () => {
+    const user = userEvent.setup()
+    mockListControls.mockResolvedValue([prevision()])
+    await renderLoaded()
+    await user.click(screen.getByRole('button', { name: /Previsão\s*1/ }))
+    const row = screen.getByText('CON CN 901-26').closest('tr')
+    expect(row).toHaveTextContent('10/12 previsto → –')
+    expect(within(row).getByText('previsto').tagName).toBe('SMALL')
+    expect(within(row).getByText('previsto')).toHaveClass('ctl-muted')
+    expect(row.querySelector('.ctl-dots')).toBeNull()
+  })
+
+  it('sem ETD previsto a célula mostra "– → –" (sem o "previsto")', async () => {
+    const user = userEvent.setup()
+    mockListControls.mockResolvedValue([prevision({ draft: { pod: 'NAVEGANTES' } })])
+    await renderLoaded()
+    await user.click(screen.getByRole('button', { name: /Previsão\s*1/ }))
+    const row = screen.getByText('CON CN 901-26').closest('tr')
+    expect(row).toHaveTextContent('– → –')
+    expect(row).not.toHaveTextContent('previsto')
+  })
+
+  it('fica fora dos KPIs (andamento, kg, mercadoria, prazos e o "de N controles")', async () => {
+    mockListControls.mockResolvedValue([...controls(), prevision({ draft: { etd: '2026-11-26', pod: 'NAVEGANTES' } })])
+    await renderLoaded()
+    const kpi = (label) => screen.getByText(label, { selector: '.ctl-kpi__l' }).parentElement
+    expect(kpi('Em andamento')).toHaveTextContent('2')
+    expect(kpi('Em andamento')).toHaveTextContent('de 4 controles')
+    expect(kpi('Kg líquidos previstos')).toHaveTextContent('4.000')
+    expect(kpi('Mercadoria prevista')).toHaveTextContent('R$ 0,05 mi')
+    expect(kpi('Prazos na semana')).toHaveTextContent('2')
+  })
+
+  it('a Previsão já vinculada (mesmo nome em controle com processo) some da lista e da contagem', async () => {
+    mockListControls.mockResolvedValue([
+      prevision(),
+      makeControl('proc-con', { processRef: 'CON CN 901-26', sheetName: 'CON CN 901-26', kind: 'CONSOLIDADO' }),
+      prevision({ id: 'prev-con-cn-902-26', processRef: 'CON CN 902-26', sheetName: 'CON CN 902-26', draft: { oceanFreightPerCntrUsd: 1000, containers: 1, etd: '2026-12-10', pod: 'NAVEGANTES' } }),
+    ])
+    const user = userEvent.setup()
+    await renderLoaded()
+    expect(screen.getByRole('button', { name: /Previsão\s*1/ })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Todos\s*2/ }))
+    expect(screen.getAllByText('CON CN 901-26')).toHaveLength(1) // só o controle vinculado
+    expect(screen.getByText('CON CN 902-26')).toBeInTheDocument()
+  })
+
+  it('Adicional CFR: "–" (sem negrito) enquanto a Previsão não tem frete; com frete mostra o valor; o vinculado sem frete segue 0,0000', async () => {
+    const user = userEvent.setup()
+    const noFreight = { draft: { etd: '2026-12-10', pod: 'NAVEGANTES' } }
+    mockListControls.mockResolvedValue([
+      prevision(noFreight),
+      prevision({ id: 'prev-con-cn-902-26', processRef: 'CON CN 902-26', sheetName: 'CON CN 902-26', draft: { oceanFreightPerCntrUsd: 1000, containers: 1, etd: '2026-12-10', pod: 'NAVEGANTES' } }),
+      makeControl('proc-z', { processRef: 'TESTE SEM FRETE 009-26', draft: { containers: 1, etd: '2026-11-20', eta: '2026-12-30', pod: 'ITAPOA' } }),
+    ])
+    await renderLoaded()
+    await user.click(screen.getByRole('button', { name: /Todos/ }))
+    const cfrCell = (name) => screen.getByText(name).closest('tr').querySelectorAll('td')[7]
+    expect(cfrCell('CON CN 901-26')).toHaveTextContent(/^–$/)
+    expect(cfrCell('CON CN 901-26').querySelector('b')).toBeNull()
+    expect(cfrCell('CON CN 902-26')).toHaveTextContent('0,5000')
+    expect(cfrCell('CON CN 902-26').querySelector('b')).not.toBeNull()
+    expect(cfrCell('TESTE SEM FRETE 009-26')).toHaveTextContent('0,0000')
+  })
+
+  it('a busca por nome vale para a Previsão', async () => {
+    const user = userEvent.setup()
+    mockListControls.mockResolvedValue([...controls(), prevision()])
+    await renderLoaded()
+    await user.click(screen.getByRole('button', { name: /Todos/ }))
+    await user.type(screen.getByRole('searchbox', { name: 'Buscar controle' }), 'con cn')
+    expect(screen.getAllByRole('row').slice(1).map((row) => row.querySelector('b')?.textContent)).toEqual(['CON CN 901-26'])
   })
 })
 
@@ -276,8 +392,8 @@ describe('ControlListPage: exportar planilha (C6.2)', () => {
 
   it('o botão "Exportar planilha" fica no cabeçalho, antes de "Importar prazos"', async () => {
     await renderLoaded()
-    const buttons = screen.getAllByRole('button', { name: /Exportar planilha|Importar prazos|Importar planilha|Criar a partir de um processo/ })
-    expect(buttons.map((button) => button.textContent.trim())).toEqual(['Exportar planilha', 'Importar prazos', 'Importar planilha', 'Criar a partir de um processo'])
+    const buttons = screen.getAllByRole('button', { name: /Exportar planilha|Importar prazos|Importar planilha|Novo controle/ })
+    expect(buttons.map((button) => button.textContent.trim())).toEqual(['Exportar planilha', 'Importar prazos', 'Importar planilha', 'Novo controle'])
   })
 
   it('exporta só os controles do filtro atual, na ordem da lista, com o nome CONTROLES-AAAA-MM-DD.xlsx', async () => {
@@ -395,15 +511,39 @@ describe('ControlListPage: estados', () => {
   })
 })
 
-describe('ControlListPage: criar a partir de um processo', () => {
-  it('o botao abre o modal e o modal lista os processos (a lista ja leu 1 vez, para as datas; o modal le ao abrir)', async () => {
+describe('ControlListPage: novo controle', () => {
+  it('o botao abre o modal "Novo controle" na pergunta da modalidade (a lista ja leu 1 vez, para as datas; o modal le ao abrir)', async () => {
     const { listProcesses } = await import('../../src/services/processesRepository')
     const user = userEvent.setup()
     await renderLoaded()
     expect(listProcesses).toHaveBeenCalledTimes(1)
-    await user.click(screen.getByRole('button', { name: /Criar a partir de um processo/ }))
-    expect(await screen.findByRole('dialog', { name: 'Criar controle a partir de um processo' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Novo controle/ }))
+    const dialog = await screen.findByRole('dialog', { name: 'Novo controle' })
+    expect(within(dialog).getByText('Qual a modalidade do embarque?')).toBeInTheDocument()
+    expect(within(dialog).getAllByRole('button').map((button) => button.textContent)).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^FCL/), expect.stringMatching(/^LCL/), expect.stringMatching(/^Aéreo/), expect.stringMatching(/^Consolidada/)])
+    )
     await waitFor(() => expect(listProcesses).toHaveBeenCalledTimes(2))
+  })
+
+  it('o modal usa os controles da lista: o processo que já tem controle não é oferecido', async () => {
+    const { listProcesses } = await import('../../src/services/processesRepository')
+    const user = userEvent.setup()
+    await renderLoaded()
+    listProcesses.mockResolvedValueOnce([
+      { id: 'proc-a', name: 'TESTE ITAPOÁ 001-26', category: 'FCL', items: [] },
+      { id: 'proc-z', name: 'TESTE LIVRE 009-26', category: 'FCL', items: [] },
+    ])
+    await user.click(screen.getByRole('button', { name: /Novo controle/ }))
+    await user.click(await screen.findByRole('button', { name: /^FCL/ }))
+    expect(await screen.findByRole('button', { name: 'Criar controle de TESTE LIVRE 009-26' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Criar controle de TESTE ITAPOÁ 001-26' })).toBeNull()
+  })
+
+  it('o botao fica desabilitado enquanto a lista carrega', async () => {
+    mockListControls.mockReturnValue(new Promise(() => {}))
+    renderList()
+    expect(await screen.findByRole('button', { name: /Novo controle/ })).toBeDisabled()
   })
 })
 
@@ -473,7 +613,7 @@ describe('ControlListPage: datas do processo e prazos (C5.4)', () => {
 
   it('o botão "Importar prazos" fica no cabeçalho, antes de "Importar planilha"', async () => {
     await renderLoaded()
-    const buttons = screen.getAllByRole('button', { name: /Importar prazos|Importar planilha|Criar a partir de um processo/ })
-    expect(buttons.map((button) => button.textContent.trim())).toEqual(['Importar prazos', 'Importar planilha', 'Criar a partir de um processo'])
+    const buttons = screen.getAllByRole('button', { name: /Importar prazos|Importar planilha|Novo controle/ })
+    expect(buttons.map((button) => button.textContent.trim())).toEqual(['Importar prazos', 'Importar planilha', 'Novo controle'])
   })
 })

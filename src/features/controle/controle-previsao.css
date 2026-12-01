@@ -1,0 +1,584 @@
+/* Previsão do Controle (Consolidada sem processo, antes de o processo existir em Chegadas): banner azul, aba travada e
+   ETD previsto editável. Só classes ctl-prev-* e variações de ctl-tabs; tokens do app, nenhum hex. Não cresce controle.css. */
+
+.ctl-prev-bn {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  background: var(--info-50);
+  color: var(--info-700);
+  border-radius: 14px;
+  padding: 12px 14px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ctl-prev-bn > svg {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  margin-top: 1px;
+}
+
+/* Botão pequeno do banner (o mock usa .btn.sm: 34px, 6px 12px, 13px). */
+.ctl-prev-bn .ctl-prev-bn__btn {
+  margin-left: auto;
+  flex: none;
+  min-height: 34px;
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+/* Aba "Prazos e lavagem" travada: começa com o processo. */
+.ctl-tabs button.ctl-tab--locked {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+}
+
+.ctl-tabs button.ctl-tab--locked svg {
+  width: 14px;
+  height: 14px;
+}
+
+.ctl-tabs button[disabled] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* "previsto" ao lado do ETD (detalhe e lista). */
+.ctl-prev-tag {
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+/* ETD previsto no modo de edição: campo de data com a aparência das células editáveis. */
+.ctl-prev-etd {
+  width: 100%;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+}
+
+.ctl-prev-etd:focus {
+  border-color: var(--primary-700);
+  /* outline transparente: some na tela, mas aparece em modo de alto contraste (forced-colors). */
+  outline: 2px solid transparent;
+  box-shadow: 0 0 0 3px var(--primary-50);
+}
+
+.ctl-prev-etd:disabled {
+  opacity: 0.6;
+}
+
+/* Aba Itens da Previsão (itens do DBCorp): a subnota do fornecedor quebra a linha em vez de alargar a coluna da PO, e a
+   descrição não encolhe abaixo do teto do controle vinculado (no celular ela chegava a "Produt…"). */
+.ctl-items-dbcorp .ctl-desc {
+  min-width: 190px;
+}
+
+.ctl-sub-note--supplier {
+  max-width: 160px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Selo "s/v" (sem valor comercial) ao lado da PO, na visualização. */
+.ctl-prev-sv {
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
+/* Aviso de Previsão já vinculada a um processo (leva ao controle do processo). */
+.ctl-prev-linked {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  background: var(--warning-50);
+  color: var(--warning-700);
+  border-radius: 14px;
+  padding: 12px 14px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ctl-prev-linked .ctl-prev-linked__btn {
+  margin-left: auto;
+}
+
+@media (max-width: 560px) {
+  .ctl-prev-bn {
+    flex-wrap: wrap;
+  }
+
+  .ctl-prev-bn .ctl-prev-bn__btn {
+    margin-left: 0;
+  }
+}
+
+/* ===== Modal "Novo controle" (NewControlModal, quadros 1 a 4 do mock). Espelha .mods/.mod/.mi/.srcbar/.ptbl-w/.ptbl/
+   .mfoot/.frm/.nm/.afterlist/.lbl-note com os tokens do app (--line -> --border, --line-strong -> --border-strong,
+   --info -> --info-700, --warn -> --warning-700, --font-head -> --font-heading). Nenhum hex. ===== */
+
+/* Largura: 780px na modalidade e na lista de processos, 900px nos passos da Consolidada (o `.modal--wide` do app é 760px). */
+.modal.ctl-nc {
+  max-width: 780px;
+}
+
+.modal.ctl-nc-wide {
+  max-width: 900px;
+}
+
+/* Padding de baixo do .modal (24px; em <=720px o app usa 8px 20px max(20px, safe-area)): o rodapé fixo o ocupa com margem
+   negativa, então ele precisa do MESMO valor. */
+.modal.ctl-nc,
+.modal.ctl-nc-wide {
+  --ctl-nc-pad-b: 24px;
+}
+
+@media (max-width: 720px) {
+  .modal.ctl-nc,
+  .modal.ctl-nc-wide {
+    --ctl-nc-pad-b: max(20px, env(safe-area-inset-bottom));
+  }
+}
+
+/* O .modal__body é um grid de 1 coluna: sem min-width:0 o item cresce até a tabela mais larga e o modal estoura na
+   horizontal (celular). As tabelas rolam dentro do próprio wrapper. */
+.ctl-nc-root,
+.ctl-nc-step {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Rótulos e busca do modal: o `label` global do app é maiúsculo, 12px, cinza e com margem; aqui valem as medidas do mock
+   (15px / 400 / cor do texto), só dentro do modal. */
+.ctl-nc-root .ctl-search,
+.ctl-nc-root .ctl-nc-smp {
+  text-transform: none;
+  letter-spacing: normal;
+  margin-bottom: 0;
+}
+
+.ctl-nc-root .ctl-search {
+  font-size: 15px;
+  font-weight: 400;
+  color: var(--ink);
+}
+
+.ctl-nc-root .ctl-file-btn {
+  margin-bottom: 0;
+}
+
+.ctl-nc-small {
+  margin: 12px 0 0;
+  font-size: 13.5px;
+}
+
+.ctl-nc-sub {
+  margin: -10px 0 14px;
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+
+/* Quadro 1: seletor de modalidade (2 colunas; 1 coluna até 900px). */
+.ctl-nc-mods {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.ctl-nc-mod {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 4px 14px;
+  align-items: start;
+  text-align: left;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  border-radius: 16px;
+  padding: 14px 16px;
+  cursor: pointer;
+}
+
+.ctl-nc-mod:hover {
+  border-color: var(--primary-700);
+  background: var(--primary-50);
+}
+
+.ctl-nc-mod--new {
+  border-color: var(--primary-700);
+}
+
+.ctl-nc-mod__ico {
+  grid-row: span 3;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--neutral-50);
+  color: var(--ink);
+}
+
+.ctl-nc-mod--new .ctl-nc-mod__ico {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.ctl-nc-mod__name {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-family: var(--font-heading);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.ctl-nc-mod__desc {
+  color: var(--ink-soft);
+  font-size: 13.5px;
+}
+
+.ctl-nc-mod__src {
+  color: var(--primary-700);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+/* Quadro 2: "← Modalidades" e a lista de processos da modalidade. */
+.ctl-nc-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.ctl-nc-link {
+  border: 0;
+  background: none;
+  color: var(--primary-700);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0;
+}
+
+.ctl-nc-link:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ctl-nc-plist {
+  display: grid;
+  gap: 8px;
+  max-height: 340px;
+  margin: 10px 0 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.ctl-nc-plist li {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 10px 14px;
+  background: var(--surface);
+}
+
+.ctl-nc-plist li:hover,
+.ctl-nc-plist li:focus-within {
+  border-color: var(--primary-700);
+}
+
+/* O botão cobre a linha inteira (clicável como no mock), mas só o texto à esquerda é o nome acessível. */
+.ctl-nc-pick {
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  padding: 0;
+  cursor: pointer;
+}
+
+.ctl-nc-pick::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 14px;
+}
+
+.ctl-nc-pick:focus-visible {
+  outline: none;
+}
+
+.ctl-nc-pick:focus-visible::after {
+  outline: 2px solid var(--primary-700);
+  outline-offset: 2px;
+}
+
+.ctl-nc-note {
+  margin: 12px 0 0;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.ctl-nc-note--tight {
+  margin: -4px 0 12px;
+}
+
+/* Quadro 3: barra da planilha, busca, tabela de pedidos e rodapé fixo. */
+.ctl-nc-srcbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  font-size: 13.5px;
+}
+
+.ctl-nc-srcbar__file {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex: 1 1 300px;
+  min-width: 0;
+}
+
+.ctl-nc-srcbar__file > svg {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  color: var(--primary-700);
+}
+
+.ctl-nc-srcbar small {
+  display: block;
+  color: var(--ink-soft);
+}
+
+.ctl-file-btn.ctl-nc-sm {
+  min-height: 34px;
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+.ctl-nc-toolbar {
+  margin-bottom: 10px;
+}
+
+.ctl-nc-smp {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ctl-nc-chk {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--primary-700);
+  cursor: pointer;
+  vertical-align: middle;
+}
+
+/* Tabela dos pedidos (.ptbl-w + .ptbl): rola dentro do modal, cabeçalho fixo; seletor com a classe do app para vencer a ordem dos CSS. */
+.ctl-tw.ctl-nc-tw {
+  max-height: 300px;
+  overflow: auto;
+  border-radius: 14px;
+}
+
+.ctl-tw.ctl-nc-tw--short {
+  max-height: 230px;
+}
+
+.ctl-tw.ctl-nc-tw th,
+.ctl-tw.ctl-nc-tw td {
+  padding: 8px 10px;
+  font-size: 13px;
+}
+
+.ctl-tw.ctl-nc-tw thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.ctl-tw.ctl-nc-tw td.ctl-nc-wrap {
+  white-space: normal;
+  min-width: 190px;
+}
+
+.ctl-nc-row {
+  cursor: pointer;
+}
+
+.ctl-tw.ctl-nc-tw tr.ctl-nc-row--on td {
+  background: var(--primary-50);
+}
+
+.ctl-tw.ctl-nc-tw tr.ctl-nc-row--smp td {
+  color: var(--ink-soft);
+}
+
+.ctl-tw.ctl-nc-tw tr.ctl-nc-subtot td {
+  background: var(--surface-alt);
+  font-weight: 700;
+}
+
+.ctl-nc-none {
+  margin: 12px 0 0;
+  font-size: 13.5px;
+}
+
+/* Rodapé do modal: fixo no fim da rolagem (o `.modal` tem padding de 24px, que o rodapé ocupa com margem negativa). */
+.ctl-nc-foot {
+  position: sticky;
+  bottom: calc(-1 * var(--ctl-nc-pad-b, 24px));
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  margin: 14px 0 calc(-1 * var(--ctl-nc-pad-b, 24px));
+  padding: 14px 0 var(--ctl-nc-pad-b, 24px);
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.ctl-nc-tot {
+  font-size: 14px;
+}
+
+.ctl-nc-tot b {
+  font-family: var(--font-heading);
+}
+
+.ctl-nc-hint {
+  display: block;
+  margin-top: 2px;
+  color: var(--warning-700);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.ctl-nc-foot__actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* Quadro 4: nome do consolidado, ETD previsto e origem; lista "o que acontece". */
+.ctl-nc-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.6fr) minmax(0, 0.7fr);
+  gap: 12px;
+  align-items: end;
+  margin-bottom: 12px;
+}
+
+.ctl-nc-field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-soft);
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.ctl-nc-inp {
+  width: 100%;
+  min-height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--border-control, var(--border-strong));
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.ctl-nc-inp:disabled {
+  opacity: 0.6;
+}
+
+.ctl-nc-nm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 90px 56px;
+  gap: 8px;
+  align-items: center;
+}
+
+.ctl-nc-nm > span {
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+
+.ctl-nc-warn {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--warning-50);
+  color: var(--warning-700);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.ctl-nc-after {
+  margin: 12px 0 0;
+  padding-left: 18px;
+  color: var(--ink-soft);
+  font-size: 13.5px;
+}
+
+.ctl-nc-after li {
+  margin-bottom: 5px;
+}
+
+.ctl-nc-after li b {
+  color: var(--ink);
+}
+
+@media (max-width: 900px) {
+  .ctl-nc-mods {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  .ctl-nc-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

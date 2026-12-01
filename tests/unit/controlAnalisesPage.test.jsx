@@ -163,6 +163,35 @@ describe('KPIs', () => {
   })
 })
 
+describe('Previsão fica fora das análises (P10)', () => {
+  const prevision = (id, ref, extra = {}) => ctl(id, ref, '2026-05-05', 3000, { processId: null, status: 'previsao', kind: 'CONSOLIDADO', ...extra })
+
+  it('uma Previsão com ETD, kg e custo calculável não muda KPIs, ranking nem a contagem de controles', async () => {
+    const first = await renderLoaded()
+    const before = within(kpi('Controles')).getByText(/kg líquidos/).textContent
+    const costBefore = kpi('Custo operacional').textContent
+    first.unmount()
+    setup([...dataset(), prevision('prev-con-cn-901-26', 'CON CN 901-26')])
+    await renderLoaded()
+    expect(within(kpi('Controles')).getByText('4')).toBeInTheDocument()
+    expect(within(kpi('Controles')).getByText(/kg líquidos/).textContent).toBe(before)
+    expect(kpi('Custo operacional').textContent).toBe(costBefore)
+    expect(screen.queryByText('CON CN 901-26')).toBeNull()
+  })
+
+  it('nem entra na contagem de "sem custo calculável" quando falta tarifa', async () => {
+    setup([...dataset(), prevision('prev-con-cn-902-26', 'CON CN 902-26', { tariffs: {} })])
+    await renderLoaded()
+    expect(screen.getByText(/^1 controle sem custo calculável não entra nas análises/)).toBeInTheDocument()
+  })
+
+  it('o porto da Previsão também não vira opção do filtro', async () => {
+    setup([...dataset(), prevision('prev-con-cn-903-26', 'CON CN 903-26', { pod: 'NAVEGANTES', draft: { oceanFreightPerCntrUsd: 1000, containers: 1, etd: '2026-05-05', pod: 'NAVEGANTES' } })])
+    await renderLoaded()
+    expect(screen.queryByRole('option', { name: 'Navegantes' })).toBeNull()
+  })
+})
+
 describe('KPIs com poucos dados (nits da C8)', () => {
   it('custo abaixo de 1 milhão sai em "mil" (nunca "R$ 0,03 mi") e o do caso-base confere com o motor', async () => {
     await renderLoaded()

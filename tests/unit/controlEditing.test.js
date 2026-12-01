@@ -635,6 +635,38 @@ describe('describeEditSections', () => {
     expect(describeEditSections({ insurance: { mode: 'manual', valueUsd: 40 } })).toEqual(['seguro'])
     expect(describeEditSections({})).toEqual([])
   })
+
+  describe('seção draft rotulada pelo que mudou (com o controle de antes)', () => {
+    const before = { draft: { etd: '2026-12-10', pod: 'NAVEGANTES', oceanFreightPerCntrUsd: 1000 } }
+
+    it('só o ETD mudou: "datas", não "frete" (a edição do ETD previsto da Previsão)', () => {
+      expect(describeEditSections({ draft: { ...before.draft, etd: '2026-11-30' } }, before)).toEqual(['datas'])
+      // com as tarifas trocadas pela vigência da nova data
+      expect(describeEditSections({ draft: { ...before.draft, etd: '2026-11-30' }, tariffs: {} }, before)).toEqual(['datas', 'tarifas'])
+    })
+
+    it('ETD apagado ou preenchido do zero também é "datas"', () => {
+      const { etd, ...withoutEtd } = before.draft
+      expect(etd).toBe('2026-12-10')
+      expect(describeEditSections({ draft: withoutEtd }, before)).toEqual(['datas'])
+      expect(describeEditSections({ draft: { ...before.draft, eta: '2027-01-30' } }, before)).toEqual(['datas'])
+      expect(describeEditSections({ draft: { ...before.draft, etd: '2026-11-30' } }, { draft: withoutEtd })).toEqual(['datas'])
+    })
+
+    it('data e outro campo do draft mudaram juntos: "frete e datas"', () => {
+      expect(describeEditSections({ draft: { ...before.draft, etd: '2026-11-30', oceanFreightPerCntrUsd: 1200 } }, before)).toEqual(['frete e datas'])
+    })
+
+    it('mudou outro campo (ou nada de data): segue "frete", como nos controles vinculados', () => {
+      expect(describeEditSections({ draft: { ...before.draft, oceanFreightPerCntrUsd: 1200 } }, before)).toEqual(['frete'])
+      expect(describeEditSections({ draft: { ...before.draft } }, before)).toEqual(['frete'])
+    })
+
+    it('sem o controle de antes o rótulo é o de sempre ("frete")', () => {
+      expect(describeEditSections({ draft: { etd: '2026-11-30' } })).toEqual(['frete'])
+      expect(describeEditSections({ draft: { etd: '2026-11-30' } }, null)).toEqual(['frete'])
+    })
+  })
 })
 
 describe('pureza', () => {

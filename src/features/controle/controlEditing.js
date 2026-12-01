@@ -8,6 +8,7 @@ import {
   CONTROL_EDIT_FIELDS,
   CONTROL_MAX_ITEMS,
   CONTROL_MAX_OPERATIONAL_COSTS,
+  isPrevisionControl,
 } from './controlModel'
 import { selectControlTariffs } from './controlEngine'
 import { buildTariffId, parsePtBrNumber } from './controlTariffs'
@@ -199,12 +200,28 @@ export function buildEditPatch(control, session) {
   return patch
 }
 
-// Seções alteradas, em ordem fixa e sem valores (vai para a auditoria). -> string[]
-export function describeEditSections(patch) {
+// Datas do `draft`: mudar só elas (o ETD previsto da Previsão) não é mudança de "frete".
+const DRAFT_DATE_FIELDS = ['etd', 'eta', 'ddl']
+
+// Rótulo da seção `draft` pelo que mudou em relação ao `before` (o controle antes da edição): só datas -> "datas"; datas e outros
+// campos -> "frete e datas"; sem `before` ou sem data alterada -> "frete" (como sempre foi).
+function describeDraftSection(draft, before) {
+  if (!before || typeof before !== 'object') return 'frete'
+  const previous = before.draft && typeof before.draft === 'object' ? before.draft : {}
+  const next = draft && typeof draft === 'object' ? draft : {}
+  const changed = [...new Set([...Object.keys(previous), ...Object.keys(next)])].filter((field) => !deepEqual(previous[field], next[field]))
+  const dates = changed.filter((field) => DRAFT_DATE_FIELDS.includes(field))
+  if (dates.length === 0) return 'frete'
+  return dates.length === changed.length ? 'datas' : 'frete e datas'
+}
+
+// Seções alteradas, em ordem fixa e sem valores (vai para a auditoria). `before` (opcional) = o controle antes da edição, para
+// rotular a seção `draft` pelo que mudou. -> string[]
+export function describeEditSections(patch, before = null) {
   const keys = patch && typeof patch === 'object' ? Object.keys(patch) : []
   const sections = []
   if (keys.includes('items')) sections.push('itens')
-  if (keys.includes('draft')) sections.push('frete')
+  if (keys.includes('draft')) sections.push(describeDraftSection(patch.draft, before))
   if (keys.includes('operationalCosts')) sections.push('custos operacionais')
   if (keys.includes('insurance')) sections.push('seguro')
   if (keys.includes('tariffs')) sections.push('tarifas')
@@ -632,7 +649,8 @@ export function validateEditSession(session) {
 // Avisos de custo incompleto (o Net/kg ainda não é o final). Histórico não tem. Some quando o dado é preenchido.
 // -> [{ code, count?, total? }] com code: 'itens-sem-preco' | 'itens-sem-ncm' | 'sem-frete' | 'sem-custos-agente'.
 export function controlCompleteness(control) {
-  if (!control || control.processId == null || control.status === 'historico') return []
+  // A Previsão (sem processo, editável) também tem os avisos: é onde o admin preenche preço, NCM, frete e custos.
+  if (!control || control.status === 'historico' || (control.processId == null && !isPrevisionControl(control))) return []
   const codes = []
   const items = (Array.isArray(control.items) ? control.items : []).filter((item) => item.excludedFromCost !== true)
   const missingPrice = items.filter((item) => !isFiniteNumber(item.priceUsd)).length

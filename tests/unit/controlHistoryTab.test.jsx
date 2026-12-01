@@ -207,6 +207,14 @@ describe('estados', () => {
     expect(mockListHistory).not.toHaveBeenCalled()
   })
 
+  it('Previsão (sem processo, status previsao): lê os registros e não mostra o texto de histórico', async () => {
+    mockListHistory.mockResolvedValue([entry(1, 'criacao', 'Previsão criada a partir dos pedidos do DBCorp', { id: 'prev-con-cn-901-26__r1' })])
+    render(<ControlHistoryTab control={makeControl('prev-con-cn-901-26', { processId: null, status: 'previsao', kind: 'CONSOLIDADO' })} />)
+    expect(await screen.findByText('Previsão criada a partir dos pedidos do DBCorp')).toBeInTheDocument()
+    expect(mockListHistory).toHaveBeenCalledWith('prev-con-cn-901-26')
+    expect(screen.queryByText(/Controle histórico \(somente leitura\)/)).toBeNull()
+  })
+
   it('a revisão do controle mudou (nova gravação): recarrega o histórico', async () => {
     mockListHistory.mockResolvedValue(DATASET())
     const { rerender } = render(<ControlHistoryTab control={makeControl('proc-a', { revision: 3 })} />)

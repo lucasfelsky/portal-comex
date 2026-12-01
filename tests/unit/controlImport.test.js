@@ -93,6 +93,19 @@ describe('pairSheetItemsWithProcess', () => {
     expect(result.items.map((item) => item.source)).toEqual(['planilha', 'planilha', 'chegadas', 'planilha'])
     expect(result.paired).toBe(1)
   })
+
+  it('keepUnpairedSource: o item sem par mantém a origem que tinha (a Previsão deixa "DBCorp"); o casado vira de Chegadas; o padrão segue "planilha"', () => {
+    const items = [sheetItem({ id: 'a', source: 'dbcorp' }), sheetItem({ id: 'b', description: 'OUTRO', source: 'dbcorp' }), sheetItem({ id: 'c', description: 'MAIS UM', source: 'manual' })]
+    const kept = pairSheetItemsWithProcess(items, snapshot, { processName: 'ALFA SEA 901-26', keepUnpairedSource: true })
+    expect(kept.items.map((item) => item.source)).toEqual(['chegadas', 'dbcorp', 'manual'])
+    expect(kept.items[0]).toMatchObject({ processItemId: 'pi-1', qtyKg: 900, priceUsd: 2 })
+    expect(kept.items[1]).not.toHaveProperty('processItemId')
+    expect({ paired: kept.paired, unpaired: kept.unpaired, processWithoutPair: kept.processWithoutPair }).toEqual({ paired: 1, unpaired: 2, processWithoutPair: 1 })
+    // sem a opção o comportamento atual continua intacto
+    const legacy = pairSheetItemsWithProcess(items, snapshot, { processName: 'ALFA SEA 901-26' })
+    expect(legacy.items.map((item) => item.source)).toEqual(['chegadas', 'planilha', 'planilha'])
+    expect(pairSheetItemsWithProcess(items, snapshot, { processName: 'ALFA SEA 901-26', keepUnpairedSource: false }).items.map((item) => item.source)).toEqual(['chegadas', 'planilha', 'planilha'])
+  })
 })
 
 describe('buildImportPreview + applyImportDecisions', () => {

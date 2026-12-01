@@ -7,9 +7,30 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing'
 import { collection, deleteDoc, doc, getDoc, getDocs, query, runTransaction, serverTimestamp, setDoc, Timestamp, where, writeBatch } from 'firebase/firestore'
+
+// A transação do vínculo roda com a função REAL do repositório (`linkPrevisionToProcess`) contra as rules: o repositório lê
+// `firebase/firestore/lite` e `lib/firebase`, aqui trocados pelo SDK completo (mesma API) e pelo Firestore autenticado do emulador.
+const live = vi.hoisted(() => ({ db: null, uid: null }))
+vi.mock('../../src/lib/firebase', () => ({
+  isFirebaseConfigured: true,
+  get firestore() {
+    return live.db
+  },
+  auth: {
+    get currentUser() {
+      return live.uid ? { uid: live.uid } : null
+    },
+  },
+}))
+vi.mock('firebase/firestore/lite', async () => import('firebase/firestore'))
+vi.mock('../../src/services/auditRepository', () => ({ createAuditEvent: async () => {} }))
+vi.mock('../../src/services/exchangeRatesRepository', () => ({ getDailyPtaxRates: async () => ({}) }))
+
+import { buildLinkedFromPrevision } from '../../src/features/controle/controlLink'
+import { CONTROL_ALREADY_EXISTS_CODE, CONTROL_REVISION_CONFLICT_CODE, linkPrevisionToProcess } from '../../src/services/controlsRepository'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const RULES_PATH = join(HERE, '..', '..', 'firestore.rules')
@@ -700,6 +721,77 @@ describeEmulator('firestore.rules: Controle (emulador)', () => {
       )
       expect((await currentPrev(db, 'proc-9')).revision).toBe(1)
       expect((await currentPrev(db)).revision).toBe(2)
+    })
+
+    // Função REAL do repositório (transação do vínculo) contra as rules: o controle do processo e a Previsão regravada passam em
+    // `isValidControl` e os 2 registros passam no `getAfter` do histórico.
+    describe('linkPrevisionToProcess (repositório real)', () => {
+      const CON_PROCESS = {
+        id: 'proc-9',
+        name: 'CON CN 901-26',
+        processNumber: 'CON CN 901-26',
+        category: 'CONSOLIDADO',
+        etd: '2026-12-20',
+        eta: '2027-01-30',
+        items: [{ id: 'pi-1', commercialName: 'RESINA OMEGA', quantity: 1000, poNumber: 'ALFA SEA 901-26' }],
+      }
+      const link = (overrides = {}) =>
+        linkPrevisionToProcess(
+          {
+            previsionId: PREV_ID,
+            expectedRevision: 1,
+            process: CON_PROCESS,
+            buildLinked: (data) => buildLinkedFromPrevision(data, CON_PROCESS, { tariffDocs: [], todayKey: '2026-11-30' }),
+            ...overrides,
+          },
+          { name: 'Admin' }
+        )
+      const as = (db) => {
+        live.db = db
+        live.uid = ADMIN_UID
+      }
+
+      it('vincula: cria controls/<processId> r1 + regrava a previsão r2, com os 2 registros do histórico', async () => {
+        await seedPrev()
+        const db = admin()
+        as(db)
+        await expect(link()).resolves.toEqual({ id: 'proc-9', revision: 1 })
+
+        const linked = await currentPrev(db, 'proc-9')
+        expect(linked).toMatchObject({ processId: 'proc-9', status: 'andamento', kind: 'CONSOLIDADO', source: 'portal', revision: 1, sheetName: 'CON CN 901-26' })
+        expect(linked.draft).toMatchObject({ etd: '2026-12-20', eta: '2027-01-30' })
+        expect(linked.items[0]).toMatchObject({ source: 'chegadas', processItemId: 'pi-1', qtyKg: 1000 })
+        const prevision = await currentPrev(db)
+        expect(prevision).toMatchObject({ processId: null, status: 'previsao', kind: 'CONSOLIDADO', revision: 2, items: [expect.objectContaining({ source: 'dbcorp' })] })
+
+        const created = (await assertSucceeds(getDoc(histRef(db, 'proc-9__r1')))).data()
+        expect(created).toMatchObject({ controlId: 'proc-9', revision: 1, kind: 'criacao', event: 'vinculoPrevisao', actorId: ADMIN_UID })
+        const regrown = (await assertSucceeds(getDoc(histRef(db, `${PREV_ID}__r2`)))).data()
+        expect(regrown).toMatchObject({ controlId: PREV_ID, revision: 2, kind: 'vinculo', event: 'previsaoVinculada', summary: 'Previsão vinculada ao processo de Chegadas' })
+      })
+
+      it('revisão defasada e processo que já tem controle recusam sem gravar nada', async () => {
+        await seedPrev()
+        const db = admin()
+        as(db)
+        await expect(link({ expectedRevision: 7 })).rejects.toMatchObject({ code: CONTROL_REVISION_CONFLICT_CODE })
+        expect((await currentPrev(db)).revision).toBe(1)
+        await seedControl('proc-9', { processRef: 'CON CN 901-26', kind: 'CONSOLIDADO' })
+        await expect(link()).rejects.toMatchObject({ code: CONTROL_ALREADY_EXISTS_CODE })
+        expect((await currentPrev(db)).revision).toBe(1)
+      })
+
+      it('perfil sem acesso não vincula (as rules negam a transação)', async () => {
+        await seedPrev()
+        const db = admin('user-1', { role: 'user', email: 'user@sqquimica.com' })
+        as(db)
+        await expect(link()).rejects.toBeTruthy()
+        await testEnv.withSecurityRulesDisabled(async (context) => {
+          const plain = context.firestore() // uma instância por contexto (o SDK recusa configurar a mesma duas vezes)
+          expect((await getDoc(doc(plain, 'controls/proc-9'))).exists()).toBe(false)
+          expect((await getDoc(prevRef(plain))).data().revision).toBe(1)
+        })
+      })
     })
 
     describe('perfis sem acesso: get, list, create e update negados', () => {

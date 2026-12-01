@@ -280,7 +280,9 @@ export async function updateControlEdits(controlId, patch, { expectedRevision, h
     throw codedError(CONTROL_INVALID_PATCH_CODE, 'Alteração não permitida no controle.')
   }
 
+  let before = null // o controle lido pela escrita (rotula a seção `draft` da auditoria: "datas" quando só o ETD mudou)
   const buildNext = (data) => {
+    before = data
     const next = { ...data }
     for (const key of keys) next[key] = patch[key]
     const probe = { ...next }
@@ -291,7 +293,7 @@ export async function updateControlEdits(controlId, patch, { expectedRevision, h
   }
 
   await writeControlUpdate(controlId, buildNext, expectedRevision, actor, { kind: 'valores', ...history })
-  await auditBestEffort('Controle editado', controlId, expectedRevision + 1, actor, describeEditSections(patch).join(', '))
+  await auditBestEffort('Controle editado', controlId, expectedRevision + 1, actor, describeEditSections(patch, before).join(', '))
 
   return { revision: expectedRevision + 1 }
 }
@@ -436,6 +438,118 @@ export async function createPrevisionControl(control, actor = null) {
 
   await auditBestEffort('Previsão de controle criada', id, 1, actor)
   return { id, revision: 1 }
+}
+
+// Vincula a PREVISÃO ao processo CON de Chegadas, numa TRANSAÇÃO só (4 escritas): cria `controls/<process.id>` (revisão 1, kind
+// `criacao`, event `vinculoPrevisao`) e regrava a Previsão INALTERADA com `revision + 1` (kind `vinculo`, event `previsaoVinculada`),
+// cada uma com o seu registro em `controlHistory` (as rules conferem por getAfter que o controle gravado junto está na mesma
+// revisão). Lê antes de escrever: a Previsão tem de existir, ser previsão e estar em `expectedRevision` (senão
+// control/revision-conflict: quem a editava em outra aba toma conflito) e `controls/<process.id>` não pode existir
+// (control/already-exists). `buildLinked(dadosLidosDaPrevisão)` devolve `{ ok, control }` (ver buildLinkedFromPrevision); ok=false ou
+// controle inválido -> control/invalid-patch, sem gravar nada. Auditoria só com o id do processo. -> { id: processId, revision: 1 }
+// LIMITAÇÃO CONHECIDA: o repositório não impede re-vincular uma Previsão JÁ vinculada (ela segue `previsao`, só com a revisão
+// maior); quem barra é a UI (aviso + vínculo desligado via `findLinkedFor`) e a trava de revisão / já-existe do processo.
+export async function linkPrevisionToProcess({ previsionId, expectedRevision, process, buildLinked } = {}, actor = null) {
+  const processId = process?.id
+  if (
+    typeof processId !== 'string' ||
+    processId === '' ||
+    isHistoricControlId(processId) ||
+    processId.startsWith('hist-') ||
+    isPrevisionControlId(processId) ||
+    processId.startsWith('prev-')
+  ) {
+    throw codedError(CONTROL_INVALID_PROCESS_ID_CODE, 'Este processo não pode ter controle vinculado.')
+  }
+  if (!isPrevisionControlId(previsionId) || !Number.isInteger(expectedRevision) || typeof buildLinked !== 'function') {
+    throw codedError(CONTROL_INVALID_PATCH_CODE, 'Vínculo inválido: previsão ou revisão ausente.')
+  }
+  const actorName = resolveActorName(actor)
+
+  // Monta o controle do processo a partir da Previsão lida e valida (mesmas regras de createControlFromProcess).
+  function buildLinkedBase(previsionData) {
+    if (previsionData.processId !== null && previsionData.processId !== undefined) {
+      throw codedError(CONTROL_INVALID_PATCH_CODE, 'Controle inválido: só a previsão pode ser vinculada a um processo.')
+    }
+    if (previsionData.status !== 'previsao') {
+      throw codedError(CONTROL_INVALID_PATCH_CODE, 'Controle inválido: só a previsão pode ser vinculada a um processo.')
+    }
+    const built = buildLinked({ ...previsionData, id: previsionId })
+    if (!built?.ok || !built.control) {
+      throw codedError(CONTROL_INVALID_PATCH_CODE, `Vínculo inválido: ${built?.reason ?? built?.errors?.[0] ?? 'não foi possível montar o controle'}.`)
+    }
+    const base = {}
+    for (const [key, value] of Object.entries(built.control)) {
+      if (!isEmptyOptional(value)) base[key] = value
+    }
+    if (base.processId !== processId || base.status !== 'andamento') {
+      throw codedError(CONTROL_INVALID_PATCH_CODE, 'Vínculo inválido: o controle montado não é o do processo.')
+    }
+    const check = validateControlDraft(base)
+    if (!check.valid) throw codedError(CONTROL_INVALID_PATCH_CODE, `Controle inválido: ${check.errors[0]}`)
+    return base
+  }
+  const createdHistory = { kind: 'criacao', event: 'vinculoPrevisao' }
+  const linkedHistory = { kind: 'vinculo', event: 'previsaoVinculada' }
+
+  if (!isFirebaseConfigured || !firestore) {
+    const current = readLocalControls()
+    const previsao = current.find((item) => item.id === previsionId)
+    if (!previsao) throw codedError(CONTROL_NOT_FOUND_CODE, 'Previsão não encontrada.')
+    if ((previsao.revision ?? 0) !== expectedRevision) throw codedError(CONTROL_REVISION_CONFLICT_CODE, 'revision-conflict')
+    if (current.some((item) => item.id === processId)) throw codedError(CONTROL_ALREADY_EXISTS_CODE, 'Este processo já tem controle.')
+    const base = buildLinkedBase(previsao)
+    const now = new Date().toISOString()
+    const created = { ...base, id: processId, revision: 1, createdAt: now, createdById: 'local', createdByName: actorName, updatedAt: now, updatedById: 'local', updatedByName: actorName }
+    const regrown = { ...previsao, revision: expectedRevision + 1, updatedAt: now, updatedById: 'local', updatedByName: actorName }
+    const createdEntry = buildHistoryOrThrow({ controlId: processId, revision: 1, history: createdHistory, before: null, after: base, uid: 'local', actorName })
+    const linkedEntry = buildHistoryOrThrow({ controlId: previsionId, revision: expectedRevision + 1, history: linkedHistory, before: previsao, after: regrown, uid: 'local', actorName })
+    writeLocalControls([...current.map((item) => (item.id === previsionId ? regrown : item)), created])
+    appendLocalHistory(
+      [
+        { id: historyIdFor(processId, 1), ...createdEntry },
+        { id: historyIdFor(previsionId, expectedRevision + 1), ...linkedEntry },
+      ],
+      now
+    )
+  } else {
+    const uid = auth?.currentUser?.uid
+    if (!uid) throw new Error(NOT_AUTHENTICATED_MESSAGE)
+
+    const processRef = doc(firestore, COLLECTION_ID, processId)
+    const previsionRef = doc(firestore, COLLECTION_ID, previsionId)
+    await runTransaction(firestore, async (transaction) => {
+      // Todas as leituras antes de qualquer escrita (regra das transações do Firestore).
+      const [previsionSnapshot, processSnapshot] = await Promise.all([transaction.get(previsionRef), transaction.get(processRef)])
+      if (!previsionSnapshot.exists()) throw codedError(CONTROL_NOT_FOUND_CODE, 'Previsão não encontrada.')
+      const data = previsionSnapshot.data()
+      const currentRevision = Number.isInteger(data.revision) ? data.revision : 0
+      if (currentRevision !== expectedRevision) throw codedError(CONTROL_REVISION_CONFLICT_CODE, 'revision-conflict')
+      if (processSnapshot.exists()) throw codedError(CONTROL_ALREADY_EXISTS_CODE, 'Este processo já tem controle.')
+
+      const base = buildLinkedBase(data)
+      // Sem `merge`: a Previsão é regravada INTEIRA (autorias de criação preservadas) só com a revisão e a autoria de atualização novas.
+      const next = { ...data, revision: expectedRevision + 1, updatedAt: serverTimestamp(), updatedById: uid, updatedByName: actorName }
+      const createdEntry = buildHistoryOrThrow({ controlId: processId, revision: 1, history: createdHistory, before: null, after: base, uid, actorName })
+      const linkedEntry = buildHistoryOrThrow({ controlId: previsionId, revision: expectedRevision + 1, history: linkedHistory, before: data, after: next, uid, actorName })
+      transaction.set(processRef, {
+        ...base,
+        revision: 1,
+        createdAt: serverTimestamp(),
+        createdById: uid,
+        createdByName: actorName,
+        updatedAt: serverTimestamp(),
+        updatedById: uid,
+        updatedByName: actorName,
+      })
+      transaction.set(doc(firestore, HISTORY_COLLECTION_ID, historyIdFor(processId, 1)), { ...createdEntry, at: serverTimestamp() })
+      transaction.set(previsionRef, next)
+      transaction.set(doc(firestore, HISTORY_COLLECTION_ID, historyIdFor(previsionId, expectedRevision + 1)), { ...linkedEntry, at: serverTimestamp() })
+    })
+  }
+
+  await auditBestEffort('Previsão vinculada ao processo', processId, 1, actor)
+  return { id: processId, revision: 1 }
 }
 
 // Cria os controles da IMPORTAÇÃO da planilha (C4.2), idempotente: transação por lote de 10 que LÊ antes, PULA o que
