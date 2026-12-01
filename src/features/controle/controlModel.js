@@ -25,6 +25,10 @@ export const CONTROL_ITEM_SOURCES = ['planilha', 'chegadas', 'manual', 'dbcorp']
 // Origem do PREÇO do item (C4): planilha importada, FUP do DBCorp ou digitado. Opcional, dentro do elemento do item
 // (as rules não inspecionam os elementos; validado só aqui).
 export const CONTROL_PRICE_SOURCES = ['planilha', 'fup', 'manual']
+// Campos de ORIGEM do item (vêm de Chegadas ou do DBCorp) que o admin pode digitar por cima na grade de itens. `manualFields` (opcional,
+// só em item `chegadas`/`dbcorp`) lista os que foram digitados à mão, para o "Atualizar" não trocá-los sem o admin marcar. As rules
+// não inspecionam os elementos de `items`; a validação é só aqui.
+export const CONTROL_ITEM_MANUAL_FIELDS = ['po', 'sqCode', 'description', 'qtyKg']
 // Campos do controle que vêm de Chegadas e que o "Atualizar" pode trocar (usados pelo diff e pelo updateControl).
 export const CONTROL_SYNC_FIELDS = ['processRef', 'kind', 'dangerousGoods', 'incoterm', 'pod', 'draft', 'items', 'packingList', 'tariffs']
 
@@ -219,6 +223,16 @@ function isOptionalText(value, maxLength) {
   return value === undefined || value === null || isText(value, maxLength)
 }
 
+// Lista de até 4 campos conhecidos, sem repetição.
+function isValidManualFields(value) {
+  return (
+    Array.isArray(value) &&
+    value.length <= CONTROL_ITEM_MANUAL_FIELDS.length &&
+    value.every((field) => CONTROL_ITEM_MANUAL_FIELDS.includes(field)) &&
+    new Set(value).size === value.length
+  )
+}
+
 // Item (A:J da aba). K:O são calculados pelo motor e NÃO são gravados.
 function validateItem(item, index, errors) {
   const label = `items[${index}]`
@@ -237,6 +251,7 @@ function validateItem(item, index, errors) {
   if (!isOptionalText(item.processItemId, 128)) errors.push(`${label}: processItemId inválido.`)
   if (item.source != null && !CONTROL_ITEM_SOURCES.includes(item.source)) errors.push(`${label}: origem inválida.`)
   if (item.priceSource != null && !CONTROL_PRICE_SOURCES.includes(item.priceSource)) errors.push(`${label}: origem do preço inválida.`)
+  if (item.manualFields != null && !isValidManualFields(item.manualFields)) errors.push(`${label}: manualFields inválido.`)
   if (item.excludedFromCost != null && typeof item.excludedFromCost !== 'boolean') {
     errors.push(`${label}: excludedFromCost deve ser booleano.`)
   }

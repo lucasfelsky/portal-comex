@@ -5,7 +5,7 @@
 import { foldText } from '../erp/erpText'
 import { erpOrderKey } from '../erp/reconcileErp'
 import { normalizeComparableText } from '../processes/processStatus'
-import { CONTROL_KINDS, CONTROL_MAX_ITEMS, CONTROL_MAX_PACKING_LIST } from './controlModel'
+import { CONTROL_ITEM_MANUAL_FIELDS, CONTROL_KINDS, CONTROL_MAX_ITEMS, CONTROL_MAX_PACKING_LIST } from './controlModel'
 import { controlReferenceDate, resolveStorageTable, selectControlTariffs } from './controlEngine'
 import { isValidDateKey } from './controlTariffs'
 import { formatDayMonth, formatNumber, podLabel } from './controlView'
@@ -214,7 +214,19 @@ function pairKey(po, description) {
 }
 
 function hasTypedValues(item) {
-  return item.priceUsd != null || Boolean(text(item.ncm)) || item.ipiPct != null || item.iiPct != null || item.excludedFromCost === true
+  return (
+    item.priceUsd != null ||
+    Boolean(text(item.ncm)) ||
+    item.ipiPct != null ||
+    item.iiPct != null ||
+    item.excludedFromCost === true ||
+    manualFieldsOf(item).length > 0
+  )
+}
+
+// Campos de origem (PO, SQ, descrição, kg) que o admin digitou à mão na grade de itens (G1); só lista os conhecidos.
+function manualFieldsOf(item) {
+  return Array.isArray(item?.manualFields) ? item.manualFields.filter((field) => CONTROL_ITEM_MANUAL_FIELDS.includes(field)) : []
 }
 
 function show(value) {
@@ -259,6 +271,34 @@ function pairItems(controlItems, snapshotItems) {
 
 function itemName(item) {
   return item.sqCode ? `${item.description} (${item.sqCode})` : item.description || 'item sem nome'
+}
+
+// Diferenças entre um item do controle e o do processo, uma por campo. `field` é o campo do item do controle;
+// `manual` = o admin digitou esse campo no Controle (manualFields). -> [{ field, name, before, after, value, manual }]
+function itemDifferences(controlItem, snapshotItem) {
+  const manual = manualFieldsOf(controlItem)
+  const parts = []
+  const push = (field, name, before, after, value) => parts.push({ field, name, before, after, value, manual: manual.includes(field) })
+  // PO e descrição comparam sem caixa e sem acento (o casamento por nome também ignora): só mudança real conta.
+  if (pairKey(controlItem.po, '') !== pairKey(snapshotItem.po, '')) push('po', 'PO', show(controlItem.po), show(snapshotItem.po), snapshotItem.po)
+  if (pairKey('', controlItem.description) !== pairKey('', snapshotItem.description)) {
+    push('description', 'Descrição', show(controlItem.description), show(snapshotItem.description), snapshotItem.description)
+  }
+  if (Number(controlItem.qtyKg) !== snapshotItem.qtyKg) {
+    push('qtyKg', 'Quantidade', `${formatNumber(Number(controlItem.qtyKg ?? 0), 0)} kg`, `${formatNumber(snapshotItem.qtyKg, 0)} kg`, snapshotItem.qtyKg)
+  }
+  if (snapshotItem.sqCode && text(controlItem.sqCode) !== snapshotItem.sqCode) push('sqCode', 'SQ', show(controlItem.sqCode), snapshotItem.sqCode, snapshotItem.sqCode)
+  if (snapshotItem.orderNumber && text(controlItem.orderNumber) !== snapshotItem.orderNumber) {
+    push('orderNumber', 'Pedido', show(controlItem.orderNumber), snapshotItem.orderNumber, snapshotItem.orderNumber)
+  }
+  return parts
+}
+
+function describeParts(parts) {
+  return {
+    before: parts.map(({ name, before }) => `${name} ${before}`).join(' · '),
+    after: parts.length === 1 ? parts[0].after : parts.map(({ name, after }) => `${name} ${after}`).join(' · '),
+  }
 }
 
 // -> { inSync, changes: [{ key, type, label, before, after, sentence, defaultSelected, note? }] }
@@ -332,32 +372,33 @@ export function diffControlWithProcess(control, snapshot, { tariffDocs = null, t
 
   const { pairs, added, removed } = pairItems(Array.isArray(control?.items) ? control.items : [], snapshot.items)
   for (const { snapshotItem, controlItem } of pairs) {
-    const parts = []
-    let qtyChange = null
-    // PO e descrição comparam sem caixa e sem acento (o casamento por nome também ignora): só mudança real conta.
-    if (pairKey(controlItem.po, '') !== pairKey(snapshotItem.po, '')) parts.push(['PO', show(controlItem.po), show(snapshotItem.po)])
-    if (pairKey('', controlItem.description) !== pairKey('', snapshotItem.description)) {
-      parts.push(['Descrição', show(controlItem.description), show(snapshotItem.description)])
+    // Campo digitado à mão no Controle (manualFields) sai do "alterado" e vira "valor digitado", desmarcado por padrão.
+    const differences = itemDifferences(controlItem, snapshotItem)
+    const parts = differences.filter((part) => !part.manual)
+    const manualParts = differences.filter((part) => part.manual)
+    if (parts.length > 0) {
+      const onlyQty = parts.length === 1 && parts[0].field === 'qtyKg'
+      add({
+        key: `item-changed:${controlItem.id}`,
+        type: 'item-changed',
+        label: `Item alterado: ${itemName(controlItem)}`,
+        ...describeParts(parts),
+        sentence: onlyQty
+          ? `A quantidade de ${itemName(controlItem)} passou de ${formatNumber(Number(controlItem.qtyKg ?? 0), 0)} para ${formatNumber(snapshotItem.qtyKg, 0)} kg`
+          : `O item ${itemName(controlItem)} mudou (${parts.map(({ name }) => name.toLowerCase()).join(', ')})`,
+      })
     }
-    if (Number(controlItem.qtyKg) !== snapshotItem.qtyKg) {
-      qtyChange = [formatNumber(Number(controlItem.qtyKg ?? 0), 0), formatNumber(snapshotItem.qtyKg, 0)]
-      parts.push(['Quantidade', `${qtyChange[0]} kg`, `${qtyChange[1]} kg`])
+    if (manualParts.length > 0) {
+      add({
+        key: `item-manual:${controlItem.id}`,
+        type: 'item-manual',
+        label: `Item com valor digitado: ${itemName(controlItem)}`,
+        ...describeParts(manualParts),
+        sentence: `O item ${itemName(controlItem)} tem valor digitado diferente de Chegadas (${manualParts.map(({ name }) => name.toLowerCase()).join(', ')})`,
+        defaultSelected: false,
+        note: 'Digitado no Controle. Marque para trocar pelo valor de Chegadas.',
+      })
     }
-    if (snapshotItem.sqCode && text(controlItem.sqCode) !== snapshotItem.sqCode) parts.push(['SQ', show(controlItem.sqCode), snapshotItem.sqCode])
-    if (snapshotItem.orderNumber && text(controlItem.orderNumber) !== snapshotItem.orderNumber) {
-      parts.push(['Pedido', show(controlItem.orderNumber), snapshotItem.orderNumber])
-    }
-    if (parts.length === 0) continue
-    add({
-      key: `item-changed:${controlItem.id}`,
-      type: 'item-changed',
-      label: `Item alterado: ${itemName(controlItem)}`,
-      before: parts.map(([name, before]) => `${name} ${before}`).join(' · '),
-      after: parts.length === 1 ? parts[0][2] : parts.map(([name, , after]) => `${name} ${after}`).join(' · '),
-      sentence: qtyChange && parts.length === 1
-        ? `A quantidade de ${itemName(controlItem)} passou de ${qtyChange[0]} para ${qtyChange[1]} kg`
-        : `O item ${itemName(controlItem)} mudou (${parts.map(([name]) => name.toLowerCase()).join(', ')})`,
-    })
   }
   for (const item of added) {
     add({
@@ -421,7 +462,8 @@ export function diffControlWithProcess(control, snapshot, { tariffDocs = null, t
     }
   }
 
-  return { inSync: changes.length === 0, changes }
+  // Valor digitado no Controle diferente de Chegadas é escolha do admin, não "Chegadas mudou": não tira o controle da sincronia.
+  return { inSync: changes.every((change) => change.type === 'item-manual'), changes }
 }
 
 // Troca a vigência só das tabelas que o controle JÁ tem, sem acrescentar nenhuma (achado 2 da revisão da C3):
@@ -498,14 +540,34 @@ export function applyProcessChanges(control, snapshot, selectedKeys, { tariffDoc
       const target = snapshotForControl.get(controlId)
       const index = items.findIndex((item) => item.id === controlId)
       if (target && index >= 0) {
-        items[index] = {
-          ...items[index],
-          po: target.po,
-          description: target.description,
-          qtyKg: target.qtyKg,
-          ...(target.sqCode ? { sqCode: target.sqCode } : {}),
-          ...(target.orderNumber ? { orderNumber: target.orderNumber } : {}),
+        // Campo digitado no Controle (manualFields) não é escrito aqui: só o `item-manual` marcado troca.
+        const current = items[index]
+        const typed = manualFieldsOf(current)
+        const next = { ...current }
+        if (!typed.includes('po')) next.po = target.po
+        if (!typed.includes('description')) next.description = target.description
+        if (!typed.includes('qtyKg')) next.qtyKg = target.qtyKg
+        if (target.sqCode && !typed.includes('sqCode')) next.sqCode = target.sqCode
+        if (target.orderNumber) next.orderNumber = target.orderNumber
+        items[index] = next
+        itemsTouched = true
+      }
+    } else if (change.type === 'item-manual') {
+      const controlId = change.key.slice('item-manual:'.length)
+      const target = snapshotForControl.get(controlId)
+      const index = items.findIndex((item) => item.id === controlId)
+      if (target && index >= 0) {
+        const next = { ...items[index] }
+        const applied = []
+        for (const part of itemDifferences(items[index], target)) {
+          if (!part.manual) continue
+          next[part.field] = part.value
+          applied.push(part.field)
         }
+        const remaining = manualFieldsOf(next).filter((field) => !applied.includes(field))
+        if (remaining.length > 0) next.manualFields = remaining
+        else delete next.manualFields
+        items[index] = next
         itemsTouched = true
       }
     } else if (change.type === 'item-added') {
@@ -557,7 +619,9 @@ export function describeSync(control, snapshot) {
 }
 
 // Resumo da divergência: 1 mudança = a frase; várias = "N alterações: a; b; c".
-export function describeChanges(changes) {
+// Valor digitado no Controle (`item-manual`) não entra: tem a própria linha na aba ("N itens com valor digitado...").
+export function describeChanges(allChanges) {
+  const changes = allChanges.filter((change) => change.type !== 'item-manual')
   if (changes.length === 0) return ''
   if (changes.length === 1) return changes[0].sentence
   const shown = changes.slice(0, 3).map((change) => change.sentence)

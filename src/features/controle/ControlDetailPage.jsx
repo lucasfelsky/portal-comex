@@ -39,8 +39,10 @@ import LinkToProcessModal from './LinkToProcessModal'
 import ControlSummaryTab from './ControlSummaryTab'
 import { canAddItem, controlCompleteness } from './controlEditing'
 import { findLinkedFor } from './controlLink'
+import { computeControl } from './controlEngine'
 import { CONTROL_MAX_ITEMS, isPrevisionControl } from './controlModel'
 import useControlEditor from './useControlEditor'
+import useControlItemsGrid from './useControlItemsGrid'
 import { plural } from './plural'
 import { runAutoDeadlinesOnOpen } from './prazosAutoSync'
 import { appendOrdersToItems, setPrevisionEtd } from './previsionControl'
@@ -50,8 +52,6 @@ import './controle-edit.css'
 import './controle-import.css'
 import './controle-previsao.css'
 
-// "Preencher com o DBCorp" (C4.3) só é baixado quando o admin abre o painel.
-const FupFillPanel = lazy(() => import('./FupFillPanel'))
 // "Adicionar pedidos" (Previsão): o passo de pedidos puxa o leitor de planilha, então só carrega quando o admin o abre.
 const ConsolidationOrdersStep = lazy(() => import('./ConsolidationOrdersStep'))
 
@@ -125,8 +125,6 @@ export default function ControlDetailPage() {
   // A aba Draft, uma vez aberta, fica montada (oculta) para não perder o packing list ainda não salvo.
   const [draftVisited, setDraftVisited] = useState(() => searchParams.get('aba') === 'draft')
   const [confirmExit, setConfirmExit] = useState(false)
-  const [fillOpen, setFillOpen] = useState(false)
-  const [fillMessage, setFillMessage] = useState('')
   const [todayKey] = useState(() => toDateKey(new Date()))
   // Controle vinculado que já substituiu esta Previsão (lido só quando a tela abre uma Previsão).
   const [linkedLookup, setLinkedLookup] = useState({ id: '', control: null })
@@ -140,7 +138,6 @@ export default function ControlDetailPage() {
   // leitura antiga (outro número) é ignorada. Foco: ao fechar com o botão travado (limite de itens) ele vai para "Salvar".
   const addRequestRef = useRef(0)
   const focusSaveRef = useRef(false)
-  const saveButtonRef = useRef(null)
 
   useEffect(() => {
     mountedRef.current = true
@@ -215,11 +212,23 @@ export default function ControlDetailPage() {
     profile,
     onSaved: (updated) => setState(updated ? { status: 'ready', control: updated, error: '' } : { status: 'notfound', control: null, error: '' }),
   })
-  // Uma guarda só para a página: edição de valores ou packing list sujo (link interno, paleta e fechar o navegador).
-  useUnsavedChangesGuard(editor.dirty || draftDirty)
+  // Grade da aba "Itens e custos": estado no nível da página (como o editor) para a prévia ao vivo e para a troca de aba.
+  const itemsGrid = useControlItemsGrid({
+    control: state.control,
+    profile,
+    onSaved: (updated) => setState(updated ? { status: 'ready', control: updated, error: '' } : { status: 'notfound', control: null, error: '' }),
+  })
+  // Uma guarda só para a página: edição de valores, packing list ou itens sujos (link interno, paleta e fechar o navegador).
+  useUnsavedChangesGuard(editor.dirty || draftDirty || itemsGrid.dirty)
 
-  const control = editor.control
-  const result = editor.result
+  // Prévia da grade: os itens dela entram no controle (e no motor) assim que ela é mexida; a edição de valores tem a prévia dela.
+  const gridPreview = useMemo(
+    () => (state.control && itemsGrid.touched ? { ...state.control, items: itemsGrid.items } : null),
+    [state.control, itemsGrid.touched, itemsGrid.items]
+  )
+  const gridResult = useMemo(() => (gridPreview ? computeControl(gridPreview, gridPreview.tariffs) : null), [gridPreview])
+  const control = editor.editing ? editor.control : (gridPreview ?? editor.control)
+  const result = editor.editing ? editor.result : (gridResult ?? editor.result)
   const prevision = isPrevisionControl(control)
   const lockedTabs = prevision ? PREVISION_LOCKED_TABS : []
   // Abas navegáveis: a travada fica de fora (`?aba=prazos` numa Previsão cai em "Resumo"; as setas a pulam).
@@ -227,22 +236,32 @@ export default function ControlDetailPage() {
   const requestedTab = searchParams.get('aba')
   const tab = openTabKeys.includes(requestedTab) ? requestedTab : 'resumo'
   const edit = editor.editing ? editor : null
-  // Saiu da edição (ou salvou) com a lista dos pedidos ainda abrindo ou com aviso pendente: nada disso pode reaparecer numa
-  // edição futura (ajuste de estado durante a renderização, o padrão do React para derivar estado de uma prop).
+  // Quem edita: Previsão e controle vinculado em andamento (histórico, Previsão já vinculada e verificação pendente ficam só leitura).
+  const historic = control?.status === 'historico'
+  // Previsão já vinculada a um processo: a edição e o botão de vincular ficam desligados (o aviso leva ao controle do processo).
+  // Enquanto a busca do vínculo não termina, a edição da Previsão fica desligada (o botão não aparece e some depois).
+  const lookupDone = !prevision || linkedLookup.id === control?.id
+  const linkedControl = prevision && lookupDone ? linkedLookup.control : null
+  const canEdit = !historic && (Boolean(control?.processId) || prevision) && lookupDone && linkedControl === null
+  // A grade está aberta para digitar (aba Itens, sem a sessão "Editar valores"): é onde "Adicionar pedidos" da Previsão atua.
+  const gridActive = canEdit && tab === 'itens' && !editor.editing
+  const addActive = prevision && gridActive
+  // Saiu da grade (outra aba, "Editar valores" aberto) com a lista dos pedidos ainda abrindo ou com aviso pendente: nada disso
+  // pode reaparecer depois (ajuste de estado durante a renderização, o padrão do React para derivar estado de uma prop).
   useEffect(() => {
     addRequestRef.current += 1
-  }, [editor.editing])
+  }, [addActive])
   // A janela fechou e o botão "Adicionar pedidos" ficou desabilitado (limite de itens): o foco que o Modal devolveria a ele se
-  // perde; vai para o "Salvar alterações", que existe e está habilitado (a edição ficou suja).
+  // perde; vai para o "Salvar itens", que existe e está habilitado (a grade ficou suja).
   useEffect(() => {
     if (addOrders.status !== 'closed' || !focusSaveRef.current) return
     focusSaveRef.current = false
-    saveButtonRef.current?.focus()
+    document.getElementById('ctl-items-save')?.focus()
   }, [addOrders.status])
-  const [wasEditing, setWasEditing] = useState(false)
-  if (wasEditing !== editor.editing) {
-    setWasEditing(editor.editing)
-    if (!editor.editing) {
+  const [wasAddActive, setWasAddActive] = useState(false)
+  if (wasAddActive !== addActive) {
+    setWasAddActive(addActive)
+    if (!addActive) {
       setAddOrders({ status: 'closed', controls: [] })
       setAddError('')
     }
@@ -255,7 +274,7 @@ export default function ControlDetailPage() {
   )
 
   async function openAddOrders() {
-    if (!edit || addOrders.status !== 'closed') return
+    if (!addActive || addOrders.status !== 'closed') return
     setAddError('')
     setAddOrders({ status: 'loading', controls: [] })
     addRequestRef.current += 1
@@ -277,11 +296,11 @@ export default function ControlDetailPage() {
     setAddError('')
   }
 
-  // Pedidos escolhidos entram na sessão de edição (fim da lista de itens); quem grava é o "Salvar alterações".
+  // Pedidos escolhidos entram na grade de itens (fim da lista); quem grava é o "Salvar itens".
   function applyAddedOrders(orders) {
-    if (!edit) return
-    const before = edit.session.items
-    const next = appendOrdersToItems(before, orders, edit.createId)
+    if (!addActive) return
+    const before = itemsGrid.items
+    const next = appendOrdersToItems(before, orders, itemsGrid.createId)
     const added = next.length - before.length
     // Defesa: pela tela não se chega aqui (a lista já esconde pedido cujo item está na sessão); só se o `id` repetir.
     if (added === 0) {
@@ -292,8 +311,8 @@ export default function ControlDetailPage() {
       setAddError(`Com esses pedidos a previsão passaria de ${CONTROL_MAX_ITEMS} itens (o máximo por controle). Escolha menos pedidos.`)
       return
     }
-    edit.update((session) => ({ ...session, items: next }))
-    setFillMessage(`${added} ${added === 1 ? 'item adicionado' : 'itens adicionados'} do DBCorp. Salve as alterações para gravar.`)
+    itemsGrid.replaceItems(next)
+    itemsGrid.setNotice(`${added} ${added === 1 ? 'item adicionado' : 'itens adicionados'} do DBCorp. Salve os itens para gravar.`)
     focusSaveRef.current = !canAddItem(next)
     closeAddOrders()
   }
@@ -348,7 +367,6 @@ export default function ControlDetailPage() {
 
   async function handleSave() {
     const outcome = await editor.save()
-    if (outcome.ok) setFillMessage('')
     if (!outcome.ok && outcome.firstCellKey) {
       document.querySelector(`[data-cell="${outcome.firstCellKey}"]`)?.focus()
     }
@@ -356,11 +374,7 @@ export default function ControlDetailPage() {
 
   function handleExit() {
     if (editor.dirty) setConfirmExit(true)
-    else {
-      setFillMessage('')
-      setFillOpen(false)
-      editor.discard()
-    }
+    else editor.discard()
   }
 
   if (state.status === 'loading') {
@@ -404,12 +418,6 @@ export default function ControlDetailPage() {
     )
   }
 
-  const historic = control.status === 'historico'
-  // Previsão já vinculada a um processo: a edição e o botão de vincular ficam desligados (o aviso leva ao controle do processo).
-  // Enquanto a busca do vínculo não termina, a edição da Previsão fica desligada (o botão não aparece e some depois).
-  const lookupDone = !prevision || linkedLookup.id === control.id
-  const linkedControl = prevision && lookupDone ? linkedLookup.control : null
-  const canEdit = !historic && (Boolean(control.processId) || prevision) && lookupDone && linkedControl === null
   // Previsão com vínculo conhecido OU ainda em verificação (URL direta de uma Previsão já vinculada): nada grava nela.
   const previsionFrozen = prevision && (!lookupDone || linkedControl !== null)
   const previsionFrozenReason = linkedControl !== null ? 'Esta previsão já foi vinculada: o PTAX segue no controle do processo' : 'Verificando se a previsão já foi vinculada…'
@@ -417,7 +425,7 @@ export default function ControlDetailPage() {
   const { rates, quantities, draftCheck, warnings } = result
   const completeness = historic ? [] : controlCompleteness(control)
   const lastChange = describeLastChange(control)
-  const editDisabledReason = draftDirty ? 'Salve o packing list antes' : undefined
+  const editDisabledReason = draftDirty ? 'Salve o packing list antes' : itemsGrid.dirty ? 'Salve os itens antes' : undefined
   // Metas da Previsão: pedidos (PO sem amostra), fornecedores (prefixo da PO, amostra conta) e kg sem amostra. Amostra =
   // PO "SAMPLE" ou item sem valor comercial; o item sem PO conta no kg (não é amostra), mas não vira pedido.
   const previsionOrders = new Set()
@@ -495,7 +503,7 @@ export default function ControlDetailPage() {
             ) : null}
             <ControlExportButton
               controls={state.control ? [state.control] : []}
-              disabled={editor.dirty || draftDirty}
+              disabled={editor.dirty || draftDirty || itemsGrid.dirty}
               disabledReason="Salve ou descarte as alterações antes de exportar"
             />
           </div>
@@ -573,7 +581,7 @@ export default function ControlDetailPage() {
                 </button>
               ) : null}
             </div>
-            {editor.editing && editor.dirty ? <span className="ctl-edit-preview">Prévia: alterações não salvas</span> : null}
+            {(editor.editing && editor.dirty) || itemsGrid.dirty ? <span className="ctl-edit-preview">Prévia: alterações não salvas</span> : null}
           </div>
         </div>
       </div>
@@ -598,8 +606,8 @@ export default function ControlDetailPage() {
             type="button"
             className="secondary-button ctl-prev-bn__btn"
             onClick={() => setLinkOpen(true)}
-            disabled={editor.editing || draftDirty || !lookupDone}
-            title={editor.editing || draftDirty ? 'Salve ou descarte as alterações antes de vincular' : !lookupDone ? previsionFrozenReason : undefined}
+            disabled={editor.editing || draftDirty || itemsGrid.dirty || !lookupDone}
+            title={editor.editing || draftDirty || itemsGrid.dirty ? 'Salve ou descarte as alterações antes de vincular' : !lookupDone ? previsionFrozenReason : undefined}
           >
             <Icon name="link" size={16} /> Vincular a um processo
           </button>
@@ -661,55 +669,49 @@ export default function ControlDetailPage() {
         {canEdit && tab !== 'draft' && tab !== 'hist' ? (
           editor.editing ? (
             <div className="ctl-pghead__actions">
-              {tab === 'itens' && prevision ? (
-                <button
-                  type="button"
-                  className="secondary-button"
-                  onClick={openAddOrders}
-                  disabled={addOrders.status !== 'closed' || editor.saving || !canAddItem(edit.session.items)}
-                  title={canAddItem(edit.session.items) ? undefined : `Máximo de ${CONTROL_MAX_ITEMS} itens por controle`}
-                >
-                  <Icon name="plus" size={14} /> Adicionar pedidos
-                </button>
-              ) : null}
-              {tab === 'itens' ? (
-                <button type="button" className="secondary-button" onClick={() => setFillOpen((open) => !open)} aria-expanded={fillOpen && tab === 'itens'}>
-                  <Icon name="sync" size={14} /> Preencher com o DBCorp
-                </button>
-              ) : null}
               <button type="button" className="secondary-button" onClick={handleExit} disabled={editor.saving}>
                 Sair da edição
               </button>
             </div>
-          ) : (
-            <button type="button" className="secondary-button" onClick={() => {
-                setFillMessage('')
-                editor.start()
-              }} disabled={draftDirty} title={editDisabledReason}>
+          ) : tab !== 'itens' ? (
+            // Na aba Itens a grade já abre editável (botão "Salvar itens"): "Editar valores" fica para custos, frete, seguro,
+            // tarifas e ETD.
+            <button type="button" className="secondary-button" onClick={editor.start} disabled={draftDirty || itemsGrid.dirty} title={editDisabledReason}>
               <Icon name="edit" size={14} /> Editar valores
             </button>
-          )
+          ) : null
         ) : null}
       </div>
 
       <div role="tabpanel" id="ctl-tabpanel" aria-labelledby={`ctl-tab-${tab}`} className={editor.editing ? 'ctl-tabpanel ctl-edit-panel' : 'ctl-tabpanel'}>
         {tab === 'resumo' ? <ControlSummaryTab control={control} result={result} /> : null}
-        {tab === 'itens' && edit && fillOpen ? (
-          <Suspense fallback={null}>
-            <FupFillPanel control={control} editor={editor} onClose={() => setFillOpen(false)} onApplied={(count) => setFillMessage(`${count} ${count === 1 ? 'item preenchido' : 'itens preenchidos'} com o DBCorp. Salve as alterações para gravar.`)} />
-          </Suspense>
-        ) : null}
-        {tab === 'itens' && edit && addError && addOrders.status === 'closed' ? (
+        {tab === 'itens' && gridActive && addError && addOrders.status === 'closed' ? (
           <div className="error-banner" role="alert">
             {addError}
           </div>
         ) : null}
-        {tab === 'itens' && edit && fillMessage ? (
-          <div className="success-banner" role="status">
-            {fillMessage}
-          </div>
+        {tab === 'itens' ? (
+          <ControlItemsTab
+            control={control}
+            result={result}
+            grid={itemsGrid}
+            readOnly={!canEdit}
+            locked={editor.editing}
+            extraActions={
+              prevision ? (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={openAddOrders}
+                  disabled={addOrders.status !== 'closed' || itemsGrid.saving || !canAddItem(itemsGrid.items)}
+                  title={canAddItem(itemsGrid.items) ? undefined : `Máximo de ${CONTROL_MAX_ITEMS} itens por controle`}
+                >
+                  <Icon name="plus" size={14} /> Adicionar pedidos
+                </button>
+              ) : null
+            }
+          />
         ) : null}
-        {tab === 'itens' ? <ControlItemsTab control={control} result={result} edit={edit} /> : null}
         {draftVisited || tab === 'draft' ? (
           <div hidden={tab !== 'draft'}>
             <ControlDraftTab
@@ -754,14 +756,14 @@ export default function ControlDetailPage() {
           <button type="button" className="secondary-button" onClick={handleExit} disabled={!editor.dirty || editor.saving}>
             Descartar alterações
           </button>
-          <button type="button" className="primary-button" ref={saveButtonRef} onClick={handleSave} disabled={!editor.dirty || editor.saving || editor.conflict}>
+          <button type="button" className="primary-button" onClick={handleSave} disabled={!editor.dirty || editor.saving || editor.conflict}>
             {editor.saving ? 'Salvando…' : 'Salvar alterações'}
           </button>
         </div>
       ) : null}
 
       {linkOpen && state.control ? <LinkToProcessModal control={state.control} onClose={() => setLinkOpen(false)} /> : null}
-      {prevision && edit && addOrders.status === 'open' ? (
+      {addActive && addOrders.status === 'open' ? (
         <Modal open onClose={closeAddOrders} title="Adicionar pedidos" className="ctl-nc-wide">
           <div className="ctl-nc-root">
             <p className="ctl-nc-sub">Escolha os pedidos do DBCorp que entram nesta previsão. Os itens vão para o fim da lista.</p>
@@ -796,14 +798,12 @@ export default function ControlDetailPage() {
       <ConfirmDialog
         open={confirmExit}
         title="Descartar alterações?"
-        message="As alterações de itens e custos deste controle serão perdidas."
+        message="As alterações de valores deste controle serão perdidas."
         confirmLabel="Descartar"
         cancelLabel="Continuar editando"
         tone="danger"
         onConfirm={() => {
           setConfirmExit(false)
-          setFillMessage('')
-          setFillOpen(false)
           editor.discard()
         }}
         onCancel={() => setConfirmExit(false)}

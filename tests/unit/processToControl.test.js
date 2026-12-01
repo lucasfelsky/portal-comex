@@ -571,3 +571,165 @@ describe('tarifas do snapshot (C3b: achados 1 e 2 da revisão da C3)', () => {
     expect(patch.items.find((item) => item.id === 'm-1')).toMatchObject({ source: 'manual', priceUsd: 4 })
   })
 })
+
+// G2: valor digitado no Controle (manualFields) é preservado e o "Atualizar" só troca com a caixa marcada.
+describe('valor digitado no Controle (manualFields)', () => {
+  const diffOf = (control, process) => diffControlWithProcess(control, processToControl(process), { tariffDocs: TARIFF_DOCS, todayKey: TODAY })
+  const typedKg = () => {
+    const control = build(conProcess()).control
+    control.items[1] = { ...control.items[1], qtyKg: 600, manualFields: ['qtyKg'] }
+    return control
+  }
+  const keysOf = (diff) => diff.changes.map((change) => change.key)
+  const apply = (control, process, keys) => ({
+    ...control,
+    ...applyProcessChanges(control, processToControl(process), keys, { tariffDocs: TARIFF_DOCS, createId, todayKey: TODAY }),
+  })
+
+  it('kg digitado diferente de Chegadas: sem item novo, com "item-manual" desmarcado, e o controle segue sincronizado', () => {
+    const diff = diffOf(typedKg(), conProcess())
+    expect(diff.changes.map((change) => change.type)).toEqual(['item-manual'])
+    expect(diff.changes[0]).toMatchObject({
+      key: 'item-manual:c-i2',
+      label: 'Item com valor digitado: PROD B',
+      before: 'Quantidade 600 kg',
+      after: '500 kg',
+      defaultSelected: false,
+      note: 'Digitado no Controle. Marque para trocar pelo valor de Chegadas.',
+    })
+    expect(diff.inSync).toBe(true)
+    expect(describeChanges(diff.changes)).toBe('')
+  })
+
+  it('o casamento por processItemId não muda: descrição digitada também não vira item novo nem removido', () => {
+    const control = build(conProcess()).control
+    control.items[0] = { ...control.items[0], description: 'Nome do Controle', manualFields: ['description'] }
+    const diff = diffOf(control, conProcess())
+    expect(diff.changes.map((change) => change.type)).toEqual(['item-manual'])
+    expect(diff.changes[0]).toMatchObject({ key: 'item-manual:c-i1', before: 'Descrição Nome do Controle', after: 'PROD A' })
+  })
+
+  it('a seleção padrão mantém o kg digitado e o patch não duplica o kg', () => {
+    const control = typedKg()
+    const process = conProcess({ eta: '2030-04-22' })
+    const defaults = diffOf(control, process).changes.filter((change) => change.defaultSelected).map((change) => change.key)
+    expect(defaults).toEqual(['field:eta'])
+    const patch = applyProcessChanges(control, processToControl(process), defaults, { tariffDocs: TARIFF_DOCS, createId, todayKey: TODAY })
+    expect(patch.items).toBeUndefined()
+    // sem item novo: o total de kg do controle (1.000 + 600 + 700 + 800) não dobra
+    const merged = { ...control, ...patch }
+    expect(merged.items.reduce((sum, item) => sum + item.qtyKg, 0)).toBe(3100)
+    expect(merged.items).toHaveLength(4)
+  })
+
+  it('marcar o "item-manual" grava o kg do processo e tira a marca (a chave sai, nunca fica [])', () => {
+    const control = typedKg()
+    const merged = apply(control, conProcess(), ['item-manual:c-i2'])
+    expect(merged.items[1].qtyKg).toBe(500)
+    expect(merged.items[1]).not.toHaveProperty('manualFields')
+    expect(merged.items).toHaveLength(control.items.length)
+    expect(diffOf(merged, conProcess())).toEqual({ inSync: true, changes: [] })
+  })
+
+  it('só os campos divergentes saem da marca; os outros campos digitados continuam marcados', () => {
+    const control = build(conProcess()).control
+    // kg e SQ marcados; só o kg diverge do processo (SQ do processo é vazio: nunca diverge)
+    control.items[1] = { ...control.items[1], qtyKg: 600, sqCode: 'SQ-9', manualFields: ['sqCode', 'qtyKg'] }
+    const merged = apply(control, conProcess(), ['item-manual:c-i2'])
+    expect(merged.items[1]).toMatchObject({ qtyKg: 500, sqCode: 'SQ-9', manualFields: ['sqCode'] })
+  })
+
+  it('PO mudou no processo e só o kg está marcado: "item-changed" marcado troca só a PO', () => {
+    const control = typedKg()
+    const process = conProcess({
+      purchaseOrders: [{ po: 'PO-1' }, { po: 'PO-2' }, { po: 'PO-3' }],
+      items: conProcess().items.map((item) => (item.id === 'i2' ? { ...item, poNumber: 'PO-2' } : item)),
+    })
+    const diff = diffOf(control, process)
+    expect(keysOf(diff)).toEqual(expect.arrayContaining(['item-changed:c-i2', 'item-manual:c-i2']))
+    expect(diff.changes.find((change) => change.key === 'item-changed:c-i2')).toMatchObject({ before: 'PO PO-1', after: 'PO-2', defaultSelected: true })
+    expect(diff.inSync).toBe(false)
+    const merged = apply(control, process, ['item-changed:c-i2'])
+    expect(merged.items[1]).toMatchObject({ po: 'PO-2', qtyKg: 600, manualFields: ['qtyKg'] })
+  })
+
+  it('"item-changed" nunca escreve campo marcado, mesmo com a caixa do kg desmarcada e outros campos mudando', () => {
+    const control = typedKg()
+    const process = conProcess({ items: conProcess().items.map((item) => (item.id === 'i2' ? { ...item, commercialName: 'PROD B2' } : item)) })
+    const merged = apply(control, process, ['item-changed:c-i2'])
+    expect(merged.items[1]).toMatchObject({ description: 'PROD B2', qtyKg: 600, manualFields: ['qtyKg'], processItemId: 'i2', source: 'chegadas' })
+  })
+
+  describe('"item-changed" preserva PO, descrição e SQ digitados quando outro campo (a quantidade) muda', () => {
+    const changedQty = (overrides = {}) =>
+      conProcess({ items: conProcess().items.map((item) => (item.id === 'i2' ? { ...item, quantity: 450, ...overrides } : item)) })
+
+    function applyItemChanged(control, snapshot) {
+      const diff = diffControlWithProcess(control, snapshot, { tariffDocs: TARIFF_DOCS, todayKey: TODAY })
+      expect(diff.changes.find((change) => change.key === 'item-changed:c-i2')).toMatchObject({ before: 'Quantidade 500 kg', after: '450 kg', defaultSelected: true })
+      const patch = applyProcessChanges(control, snapshot, ['item-changed:c-i2'], { tariffDocs: TARIFF_DOCS, createId, todayKey: TODAY })
+      return patch.items[1]
+    }
+
+    it('PO digitada', () => {
+      const control = build(conProcess()).control
+      control.items[1] = { ...control.items[1], po: 'PO-DIG', manualFields: ['po'] }
+      const item = applyItemChanged(control, processToControl(changedQty()))
+      expect(item).toMatchObject({ po: 'PO-DIG', qtyKg: 450, manualFields: ['po'] })
+    })
+
+    it('descrição digitada', () => {
+      const control = build(conProcess()).control
+      control.items[1] = { ...control.items[1], description: 'Nome digitado', manualFields: ['description'] }
+      const item = applyItemChanged(control, processToControl(changedQty()))
+      expect(item).toMatchObject({ description: 'Nome digitado', qtyKg: 450, manualFields: ['description'] })
+    })
+
+    it('SQ digitado (o SQ vem do ERP, não de process.items)', () => {
+      const control = build(conProcess()).control
+      control.items[1] = { ...control.items[1], sqCode: 'SQ-DIG', manualFields: ['sqCode'] }
+      const snapshot = processToControl(changedQty())
+      snapshot.items[1] = { ...snapshot.items[1], sqCode: 'SQ-ERP' }
+      const item = applyItemChanged(control, snapshot)
+      expect(item).toMatchObject({ sqCode: 'SQ-DIG', qtyKg: 450, manualFields: ['sqCode'] })
+    })
+  })
+
+  it('item removido no processo com valor digitado vem desmarcado, com a nota', () => {
+    const diff = diffOf(typedKg(), conProcess({ items: conProcess().items.filter((item) => item.id !== 'i2') }))
+    const removed = diff.changes.find((change) => change.type === 'item-removed')
+    expect(removed).toMatchObject({ key: 'item-removed:c-i2', defaultSelected: false, note: 'Tem valores digitados no Controle.' })
+  })
+
+  it('aplicar tudo e refazer o diff -> sincronizado, sem marca sobrando nos campos trocados', () => {
+    const control = typedKg()
+    const process = conProcess({ eta: '2030-04-22' })
+    const merged = apply(control, process, keysOf(diffOf(control, process)))
+    expect(diffOf(merged, process)).toEqual({ inSync: true, changes: [] })
+    expect(merged.items[1].qtyKg).toBe(500)
+  })
+
+  it('item sem manualFields (ou []) se comporta como antes: "item-changed" marcado e fora da sincronia', () => {
+    for (const manualFields of [undefined, []]) {
+      const control = build(conProcess()).control
+      control.items[1] = { ...control.items[1], qtyKg: 600, ...(manualFields ? { manualFields } : {}) }
+      const diff = diffOf(control, conProcess())
+      expect(diff.changes.map((change) => change.type)).toEqual(['item-changed'])
+      expect(diff.inSync).toBe(false)
+    }
+  })
+
+  it('não muta a entrada', () => {
+    const control = typedKg()
+    const process = conProcess({ eta: '2030-04-22' })
+    const before = structuredClone(control)
+    apply(control, process, keysOf(diffOf(control, process)))
+    expect(control).toEqual(before)
+  })
+
+  it('describeChanges ignora o "item-manual" e conta só as demais mudanças', () => {
+    const diff = diffOf(typedKg(), conProcess({ eta: '2030-04-22' }))
+    expect(diff.changes).toHaveLength(2)
+    expect(describeChanges(diff.changes)).toBe('O ETA passou de 20/04 para 22/04')
+  })
+})

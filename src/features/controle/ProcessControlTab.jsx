@@ -113,6 +113,7 @@ export default function ProcessControlTab({ process, erpReference = null, profil
     () => (control && control.status !== 'historico' ? diffControlWithProcess(control, snapshot, { tariffDocs, todayKey }) : { inSync: true, changes: [] }),
     [control, snapshot, tariffDocs, todayKey]
   )
+  const manualCount = diff.changes.filter((change) => change.type === 'item-manual').length
   const result = useMemo(() => (control ? computeControl(control, control.tariffs) : null), [control])
 
   function reload() {
@@ -327,7 +328,15 @@ export default function ProcessControlTab({ process, erpReference = null, profil
           </button>
         </div>
       )}
-      {!diff.inSync && panelOpen ? (
+      {manualCount > 0 ? (
+        <div className="ctl-footnote" role="status">
+          <span>{`${plural(manualCount, 'item', 'itens')} com valor digitado diferente de Chegadas.`}</span>{' '}
+          <button type="button" className="secondary-button" onClick={openPanel} aria-expanded={panelOpen}>
+            Revisar
+          </button>
+        </div>
+      ) : null}
+      {diff.changes.length > 0 && panelOpen ? (
         <ProcessSyncPanel
           changes={diff.changes}
           selected={selected}

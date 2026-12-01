@@ -291,7 +291,9 @@ describe('Resumo', () => {
 })
 
 describe('Itens e custos', () => {
+  // A tabela de leitura (selos, rodapé, "–") é a do controle histórico: o controle em andamento abre como grade editável (controlItemsEdit).
   it('tabela com os itens, rodape e selos de menor e maior Net/kg', async () => {
+    mockGetControl.mockResolvedValue(makeControl('proc-a', { status: 'historico', processId: null }))
     await renderLoaded('/controle/proc-a?aba=itens')
     const rows = screen.getAllByRole('row')
     // cabecalho + 2 itens + rodape
@@ -326,7 +328,7 @@ describe('Itens e custos', () => {
   })
 
   it('item sem valor comercial mostra "–" com a explicacao', async () => {
-    const control = makeControl('proc-a')
+    const control = makeControl('proc-a', { status: 'historico', processId: null })
     control.items.push({ id: 'x', order: 2, po: 'PO-X', sqCode: 'SQ-X', description: 'Amostra', ncm: '1', qtyKg: 100, priceUsd: 0, iiPct: 0, ipiPct: 0, source: 'planilha', excludedFromCost: true })
     mockGetControl.mockResolvedValue(control)
     await renderLoaded('/controle/proc-a?aba=itens')
@@ -581,7 +583,7 @@ describe('C3: vinculo com Chegadas, aba Draft e itens sem preco', () => {
   })
 
   it('item sem preco mostra "–" com a explicacao e a legenda "Chegadas"', async () => {
-    const control = makeControl('proc-a')
+    const control = makeControl('proc-a', { status: 'historico', processId: null })
     control.items = [{ id: 'c-1', order: 0, processItemId: '1', po: 'PO-A', description: 'PROD A', qtyKg: 1000, source: 'chegadas' }]
     mockGetControl.mockResolvedValue(control)
     await renderLoaded('/controle/proc-a?aba=itens')

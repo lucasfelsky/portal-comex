@@ -237,7 +237,7 @@ describe('validateControlDraft', () => {
 })
 
 // ---- C3: draft.bl*, processItemId, source do item e CONTROL_SYNC_FIELDS ----
-import { CONTROL_EDIT_FIELDS, CONTROL_ITEM_SOURCES, CONTROL_PRICE_SOURCES, CONTROL_SYNC_FIELDS } from '../../src/features/controle/controlModel.js'
+import { CONTROL_EDIT_FIELDS, CONTROL_ITEM_MANUAL_FIELDS, CONTROL_ITEM_SOURCES, CONTROL_PRICE_SOURCES, CONTROL_SYNC_FIELDS } from '../../src/features/controle/controlModel.js'
 
 describe('C3: campos novos do modelo', () => {
   it('draft.bl* aceitas (numero >= 0) e negativas ou texto recusadas', () => {
@@ -322,5 +322,33 @@ describe('C7: draft.blConfirmedAt e o registro automático em validateDraft/vali
       deadlines: { blApproval: { doneAt: '2026-11-20', auto: { event: 'draftConfirmed', eventDate: '2026-11-20' } }, invPck: { autoDismissed: true } },
     })
     expect(validateControlDraft(control).valid).toBe(true)
+  })
+})
+
+describe('G1: manualFields do item (campo de origem digitado à mão)', () => {
+  const item = { id: 'c-1', order: 0, source: 'chegadas', processItemId: 'pi-1', po: 'PO-SYN-1', description: 'Item A', qtyKg: 10 }
+  const check = (manualFields) => validateControlDraft(linked({ items: [{ ...item, manualFields }] }))
+
+  it('CONTROL_ITEM_MANUAL_FIELDS são os 4 campos de origem editáveis, na ordem do modelo', () => {
+    expect(CONTROL_ITEM_MANUAL_FIELDS).toEqual(['po', 'sqCode', 'description', 'qtyKg'])
+  })
+
+  it('chave ausente, null e lista válida (de 1 a 4 campos) são aceitas', () => {
+    expect(validateControlDraft(linked({ items: [item] })).valid).toBe(true)
+    expect(check(null).valid).toBe(true)
+    expect(check(['qtyKg']).valid).toBe(true)
+    expect(check(['po', 'sqCode', 'description', 'qtyKg']).valid).toBe(true)
+    expect(check([]).valid).toBe(true)
+  })
+
+  it('campo desconhecido, repetido, mais de 4 e valor que não é lista são recusados com a mensagem do campo', () => {
+    for (const bad of [['priceUsd'], ['qtyKg', 'qtyKg'], ['po', 'sqCode', 'description', 'qtyKg', 'po'], 'qtyKg', { 0: 'po' }, [1], [null], true]) {
+      expect(check(bad), JSON.stringify(bad)).toEqual({ valid: false, errors: ['items[0]: manualFields inválido.'] })
+    }
+  })
+
+  it('o campo fica dentro do elemento do item: não vira chave do controle', () => {
+    expect(CONTROL_FIELDS).not.toContain('manualFields')
+    expect(validateControlDraft(linked({ manualFields: ['po'] })).valid).toBe(false)
   })
 })

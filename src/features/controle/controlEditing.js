@@ -503,6 +503,17 @@ export function parseCell(cellKey, text) {
   return value === null ? { value: null, error: MSG_NUMBER } : { value, error: null }
 }
 
+// Origem do preço depois de o admin digitar `value` no preço de `previousItem` (`undefined` = sem origem). Preço digitado à mão
+// que muda o valor vira origem "manual" (o selo "DBCorp" não fica num preço que o admin trocou). Voltar ao preço ORIGINAL do
+// controle (`original` = { priceUsd, priceSource }) restaura a origem de antes (ou nenhuma, se não havia). Valor igual ao que já
+// está no item não mexe na origem.
+export function nextPriceSource(previousItem, original, value) {
+  if (previousItem.priceUsd === value) return previousItem.priceSource
+  if (original && original.priceUsd === value) return original.priceSource
+  if (value === null) return undefined
+  return 'manual'
+}
+
 // Digitou na célula: guarda o texto e, se ele é válido, atualiza o valor da sessão. Texto inválido fica só no
 // `texts` (o valor anterior continua) e NÃO vira 0.
 export function setCellText(session, cellKey, text) {
@@ -514,16 +525,12 @@ export function setCellText(session, cellKey, text) {
     const index = session.items.findIndex((item) => item.id === cell.id)
     if (index < 0) return next
     let items = setItemField(session.items, index, cell.field, value)
-    // Preço digitado à mão que muda o valor vira origem "manual" (o selo "DBCorp" não fica num preço que o admin trocou).
-    // Voltar ao preço ORIGINAL do controle restaura a origem de antes (ou nenhuma, se não havia) e não suja a sessão.
-    if (cell.field === 'priceUsd' && session.items[index].priceUsd !== value && items[index] !== session.items[index]) {
+    // Preço digitado à mão que muda o valor vira origem "manual" (regra em `nextPriceSource`).
+    if (cell.field === 'priceUsd' && items[index] !== session.items[index]) {
       const updated = { ...items[index] }
-      const original = session.originalItems?.[cell.id]
-      if (original && original.priceUsd === value) {
-        if (original.priceSource === undefined) delete updated.priceSource
-        else updated.priceSource = original.priceSource
-      } else if (value === null) delete updated.priceSource
-      else updated.priceSource = 'manual'
+      const priceSource = nextPriceSource(session.items[index], session.originalItems?.[cell.id], value)
+      if (priceSource === undefined) delete updated.priceSource
+      else updated.priceSource = priceSource
       items = items.map((entry, position) => (position === index ? updated : entry))
     }
     return { ...next, items }
@@ -588,6 +595,33 @@ export function cellDisplay(session, cellKey, field, value) {
 // ---------------------------------------------------------------------------------------------------------------
 // Validação e avisos
 
+// Validação dos itens (a parte de `validateEditSession` que olha `items`; a grade de itens usa a mesma). `texts` = texto pendente
+// por célula (uma quantidade com texto pendente não gera o erro de "obrigatória": o erro é o do próprio texto).
+// -> [{ path, cellKey?, message }] na ordem dos itens; `path` usa o índice atual ('items.3.ncm').
+export function validateItems(items, texts = {}) {
+  const errors = []
+  const push = (path, message, cellKey) => errors.push(cellKey ? { path, cellKey, message } : { path, message })
+
+  items.forEach((item, index) => {
+    if (item.source === 'manual') {
+      if (String(item.description ?? '').trim() === '') push(`items.${index}.description`, 'Informe a descrição do item.', cellKeys.item(item.id, 'description'))
+      else if (String(item.description).length > MAX_DESCRIPTION_LENGTH) push(`items.${index}.description`, `Use até ${MAX_DESCRIPTION_LENGTH} caracteres.`, cellKeys.item(item.id, 'description'))
+      if (!(isFiniteNumber(item.qtyKg) && item.qtyKg > 0) && !(cellKeys.item(item.id, 'qtyKg') in texts)) {
+        push(`items.${index}.qtyKg`, MSG_QTY, cellKeys.item(item.id, 'qtyKg'))
+      }
+    }
+    if (item.ncm != null && item.ncm !== '' && normalizeNcm(item.ncm) === null) push(`items.${index}.ncm`, MSG_NCM, cellKeys.item(item.id, 'ncm'))
+    for (const field of ['iiPct', 'ipiPct']) {
+      if (item[field] != null && !(isFiniteNumber(item[field]) && item[field] >= 0 && item[field] <= 100)) {
+        push(`items.${index}.${field}`, MSG_PERCENT, cellKeys.item(item.id, field))
+      }
+    }
+    if (item.priceUsd != null && !(isFiniteNumber(item.priceUsd) && item.priceUsd >= 0)) push(`items.${index}.priceUsd`, MSG_NUMBER, cellKeys.item(item.id, 'priceUsd'))
+  })
+  if (items.length > CONTROL_MAX_ITEMS) push('items', `Máximo de ${CONTROL_MAX_ITEMS} itens por controle.`)
+  return errors
+}
+
 // -> { valid, errors: [{ path, cellKey?, message }] }. `path` usa o índice atual ('items.3.ncm').
 export function validateEditSession(session) {
   const errors = []
@@ -606,23 +640,7 @@ export function validateEditSession(session) {
     push(path, error, cellKey)
   }
 
-  session.items.forEach((item, index) => {
-    if (item.source === 'manual') {
-      if (String(item.description ?? '').trim() === '') push(`items.${index}.description`, 'Informe a descrição do item.', cellKeys.item(item.id, 'description'))
-      else if (String(item.description).length > MAX_DESCRIPTION_LENGTH) push(`items.${index}.description`, `Use até ${MAX_DESCRIPTION_LENGTH} caracteres.`, cellKeys.item(item.id, 'description'))
-      if (!(isFiniteNumber(item.qtyKg) && item.qtyKg > 0) && !(cellKeys.item(item.id, 'qtyKg') in session.texts)) {
-        push(`items.${index}.qtyKg`, MSG_QTY, cellKeys.item(item.id, 'qtyKg'))
-      }
-    }
-    if (item.ncm != null && item.ncm !== '' && normalizeNcm(item.ncm) === null) push(`items.${index}.ncm`, MSG_NCM, cellKeys.item(item.id, 'ncm'))
-    for (const field of ['iiPct', 'ipiPct']) {
-      if (item[field] != null && !(isFiniteNumber(item[field]) && item[field] >= 0 && item[field] <= 100)) {
-        push(`items.${index}.${field}`, MSG_PERCENT, cellKeys.item(item.id, field))
-      }
-    }
-    if (item.priceUsd != null && !(isFiniteNumber(item.priceUsd) && item.priceUsd >= 0)) push(`items.${index}.priceUsd`, MSG_NUMBER, cellKeys.item(item.id, 'priceUsd'))
-  })
-  if (session.items.length > CONTROL_MAX_ITEMS) push('items', `Máximo de ${CONTROL_MAX_ITEMS} itens por controle.`)
+  errors.push(...validateItems(session.items, session.texts))
 
   session.operationalCosts.forEach((cost, index) => {
     if (cost.key !== IOF_KEY) {
