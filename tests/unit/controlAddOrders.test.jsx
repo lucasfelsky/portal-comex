@@ -1,5 +1,5 @@
-// "Adicionar pedidos" na edição da PREVISÃO (F6): reabre a lista de pedidos do DBCorp (planilha anexada, lida no navegador),
-// acrescenta os escolhidos como itens `dbcorp` no fim da lista, pela sessão de edição, e grava no "Salvar alterações" com a
+// "Adicionar pedidos" na grade de itens da PREVISÃO (F6 + G3): reabre a lista de pedidos do DBCorp (planilha anexada, lida no navegador),
+// acrescenta os escolhidos como itens `dbcorp` no fim da grade da aba Itens (sem "Editar valores") e grava no "Salvar itens" com a
 // trava de revisão e 1 registro de histórico. Repositório REAL no fallback local (sem Firebase); só o leitor da planilha e as
 // vigências são mockados. 100% sintético (ver `previsionSynthetic.js`): CON CN 901-26, ALFA/BETA/TETA, PEDIDO 9xxx.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -94,10 +94,10 @@ const file = () => new File(['x'], 'FUP_TESTE.xlsx')
 const addButton = () => screen.queryByRole('button', { name: 'Adicionar pedidos' })
 const dialog = () => screen.getByRole('dialog', { name: 'Adicionar pedidos' })
 const itemRows = () => [...screen.getAllByRole('table')[0].querySelectorAll('tbody tr')]
-const poList = () => itemRows().map((row) => row.querySelector('.ctl-mono')?.textContent)
+const poList = () => itemRows().map((row) => row.querySelector('input[data-col="po"]')?.value)
 
-async function startEdit(user) {
-  await user.click(await screen.findByRole('button', { name: /Editar valores/ }))
+// A grade da aba Itens já abre editável: só espera o botão (que depende da busca do vínculo terminar).
+async function startEdit() {
   await waitFor(() => expect(addButton()).toBeEnabled())
 }
 
@@ -131,32 +131,32 @@ afterEach(() => {
 })
 
 describe('botão "Adicionar pedidos"', () => {
-  it('aparece só na edição da aba Itens da Previsão, ao lado de "Preencher com o DBCorp"', async () => {
+  it('aparece na grade da aba Itens da Previsão (sem "Editar valores"), ao lado de "Preencher com o DBCorp"', async () => {
     const user = userEvent.setup()
     await seedPrevision()
     await renderLoaded()
-    await screen.findByRole('button', { name: /Editar valores/ })
-    expect(addButton()).toBeNull()
-
+    expect(addButton()).toBeNull() // aba Resumo
+    await user.click(screen.getByRole('tab', { name: 'Itens e custos' }))
     await startEdit(user)
+    expect(screen.queryByRole('button', { name: /Editar valores/ })).toBeNull()
     const fill = screen.getByRole('button', { name: /Preencher com o DBCorp/ })
     expect(addButton().parentElement).toBe(fill.parentElement)
     expect(addButton().querySelector('svg')).not.toBeNull()
 
     await user.click(screen.getByRole('tab', { name: 'Custos operacionais' }))
     expect(addButton()).toBeNull()
+    // com a sessão "Editar valores" aberta a grade fica só leitura: o botão some
+    await user.click(screen.getByRole('button', { name: /Editar valores/ }))
     await user.click(screen.getByRole('tab', { name: 'Itens e custos' }))
-    expect(addButton()).toBeEnabled()
-
-    await user.click(screen.getByRole('button', { name: 'Sair da edição' }))
     expect(addButton()).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Sair da edição' }))
+    expect(addButton()).toBeEnabled()
   })
 
   it('não existe no controle vinculado a um processo', async () => {
     const user = userEvent.setup()
     window.localStorage.setItem(CONTROLS_KEY, JSON.stringify([{ ...makeControl('proc-a'), createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-06-01T00:00:00.000Z' }]))
     await renderLoaded('/controle/proc-a?aba=itens')
-    await user.click(screen.getByRole('button', { name: /Editar valores/ }))
     expect(screen.getByRole('button', { name: /Preencher com o DBCorp/ })).toBeInTheDocument()
     expect(addButton()).toBeNull()
   })
@@ -255,7 +255,7 @@ describe('lista de pedidos do DBCorp', () => {
     await user.click(screen.getByRole('button', { name: 'Fechar' }))
     expect(screen.queryByRole('dialog', { name: 'Adicionar pedidos' })).toBeNull()
     expect(poList()).toEqual(['ALFA SEA 901-26', 'ALFA SEA 901-26'])
-    expect(screen.getByRole('button', { name: 'Salvar alterações' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Salvar itens' })).toBeDisabled()
     expect(addButton()).toHaveFocus()
 
     await openList(user)
@@ -277,7 +277,7 @@ describe('lista de pedidos do DBCorp', () => {
     expect(screen.getByText(/Pedidos que já estão em outro controle consolidado não aparecem/)).toBeInTheDocument()
   })
 
-  it('sair da edição enquanto a lista ainda carrega: ela não abre sozinha na edição seguinte', async () => {
+  it('sair da aba Itens enquanto a lista ainda carrega: ela não abre sozinha ao voltar', async () => {
     const user = userEvent.setup()
     await seedPrevision()
     await renderLoaded()
@@ -286,15 +286,16 @@ describe('lista de pedidos do DBCorp', () => {
     listControlsOverride.current = () => new Promise((resolve) => { release = resolve })
     await user.click(addButton())
     expect(addButton()).toBeDisabled()
-    await user.click(screen.getByRole('button', { name: 'Sair da edição' }))
+    await user.click(screen.getByRole('tab', { name: 'Resumo' }))
     release([])
     listControlsOverride.current = null
+    await user.click(screen.getByRole('tab', { name: 'Itens e custos' }))
     await startEdit(user)
     expect(screen.queryByRole('dialog', { name: 'Adicionar pedidos' })).toBeNull()
     expect(addButton()).toBeEnabled()
   })
 
-  it('sair e voltar a editar ANTES de a primeira leitura terminar: a resposta antiga não abre a janela', async () => {
+  it('sair e voltar à aba Itens ANTES de a primeira leitura terminar: a resposta antiga não abre a janela', async () => {
     const user = userEvent.setup()
     await seedPrevision()
     await renderLoaded()
@@ -302,9 +303,10 @@ describe('lista de pedidos do DBCorp', () => {
     let release
     listControlsOverride.current = () => new Promise((resolve) => { release = resolve })
     await user.click(addButton())
-    await user.click(screen.getByRole('button', { name: 'Sair da edição' }))
+    await user.click(screen.getByRole('tab', { name: 'Resumo' }))
     listControlsOverride.current = null
-    await startEdit(user) // já está editando de novo quando a leitura antiga responde
+    await user.click(screen.getByRole('tab', { name: 'Itens e custos' }))
+    await startEdit(user) // já está na grade de novo quando a leitura antiga responde
     await act(async () => {
       release([])
     })
@@ -372,11 +374,11 @@ describe('acrescentar e salvar', () => {
 
     expect(screen.queryByRole('dialog', { name: 'Adicionar pedidos' })).toBeNull()
     expect(poList()).toEqual(['ALFA SEA 901-26', 'ALFA SEA 901-26', 'BETA SEA 902-26', 'TETA SEA 908-26'])
-    expect(screen.getByText('2 itens adicionados do DBCorp. Salve as alterações para gravar.')).toBeInTheDocument()
+    expect(screen.getByText('2 itens adicionados do DBCorp. Salve os itens para gravar.')).toBeInTheDocument()
     expect(screen.getByText('Alterações não salvas')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Salvar alterações' })).toBeEnabled()
-    // os itens do DBCorp chegam travados (vêm do DBCorp) e prontos para o preço e o NCM
-    expect(screen.getAllByTitle('Vem do DBCorp').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByRole('button', { name: 'Salvar itens' })).toBeEnabled()
+    // os itens do DBCorp chegam sem marca de digitado e prontos para o preço e o NCM
+    expect(document.querySelector('.ctl-cell--typed')).toBeNull()
     expect(screen.getByLabelText('Preço US$ de ACIDO PSI')).toBeInTheDocument()
     expect((await getControl(PREVISION_ID)).items).toHaveLength(2)
     expect(mockRead).toHaveBeenCalledTimes(1)
@@ -390,7 +392,7 @@ describe('acrescentar e salvar', () => {
     await openList(user)
     await user.click(box('TETA SEA 908-26'))
     await user.click(screen.getByRole('button', { name: 'Adicionar à previsão' }))
-    expect(screen.getByText('1 item adicionado do DBCorp. Salve as alterações para gravar.')).toBeInTheDocument()
+    expect(screen.getByText('1 item adicionado do DBCorp. Salve os itens para gravar.')).toBeInTheDocument()
     // o foco volta para o botão que abriu a janela
     expect(addButton()).toHaveFocus()
   })
@@ -401,8 +403,8 @@ describe('acrescentar e salvar', () => {
     await renderLoaded()
     await startEdit(user)
     await addBetaAndTeta(user)
-    await user.click(screen.getByRole('button', { name: 'Salvar alterações' }))
-    expect(await screen.findByText('Alterações salvas.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Salvar itens' }))
+    expect(await screen.findByText('Itens salvos.')).toBeInTheDocument()
 
     const saved = await getControl(PREVISION_ID)
     expect(saved.revision).toBe(2)
@@ -438,8 +440,8 @@ describe('acrescentar e salvar', () => {
     expect(screen.getByText('3 pedidos')).toBeInTheDocument()
     expect(screen.getByText('3 fornecedores')).toBeInTheDocument()
     expect(screen.getByText('4.300,5 kg')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Salvar alterações' }))
-    await screen.findByText('Alterações salvas.')
+    await user.click(screen.getByRole('button', { name: 'Salvar itens' }))
+    await screen.findByText('Itens salvos.')
     expect(screen.getByText('4.300,5 kg')).toBeInTheDocument()
   })
 
@@ -460,8 +462,8 @@ describe('acrescentar e salvar', () => {
     expect(screen.getByRole('button', { name: 'Sem valor comercial: AMOSTRA ACIDO PSI' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByText('1 pedido')).toBeInTheDocument()
     expect(screen.getByText('1.500,5 kg')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Salvar alterações' }))
-    await screen.findByText('Alterações salvas.')
+    await user.click(screen.getByRole('button', { name: 'Salvar itens' }))
+    await screen.findByText('Itens salvos.')
     expect((await getControl(PREVISION_ID)).items[2].excludedFromCost).toBe(true)
   })
 
@@ -487,33 +489,44 @@ describe('acrescentar e salvar', () => {
     expect(box('BETA SEA 902-26')).toBeInTheDocument()
   })
 
-  it('acrescentar e mudar o ETD previsto na mesma edição: 1 revisão, 1 registro, com as duas mudanças', async () => {
+  it('acrescentar na grade e depois mudar o ETD previsto na edição de valores: 2 revisões, cada uma com o seu registro', async () => {
     const user = userEvent.setup()
     await seedPrevision()
     await renderLoaded()
     await startEdit(user)
-    await waitFor(() => expect(screen.getByLabelText('ETD previsto')).toBeEnabled())
-    await user.clear(screen.getByLabelText('ETD previsto'))
-    await user.type(screen.getByLabelText('ETD previsto'), '2026-11-30')
     await openList(user)
     await user.click(box('TETA SEA 908-26'))
     await user.click(screen.getByRole('button', { name: 'Adicionar à previsão' }))
-    // com edição pendente o botão "Vincular" segue desligado
+    // com a grade por salvar o botão "Vincular" e o "Editar valores" (outras abas) seguem desligados
     expect(screen.getByRole('button', { name: 'Vincular a um processo' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Salvar itens' }))
+    await screen.findByText('Itens salvos.')
+
+    let saved = await getControl(PREVISION_ID)
+    expect(saved.items.map((item) => item.po)).toEqual(['ALFA SEA 901-26', 'ALFA SEA 901-26', 'TETA SEA 908-26'])
+    expect(saved.revision).toBe(2)
+    expect(saved.draft.etd).toBe('2026-12-10')
+
+    // o ETD vem da edição de valores (outra aba), numa gravação própria
+    await user.click(screen.getByRole('tab', { name: 'Custos operacionais' }))
+    await user.click(screen.getByRole('button', { name: /Editar valores/ }))
+    await waitFor(() => expect(screen.getByLabelText('ETD previsto')).toBeEnabled())
+    await user.clear(screen.getByLabelText('ETD previsto'))
+    await user.type(screen.getByLabelText('ETD previsto'), '2026-11-30')
     await user.click(screen.getByRole('button', { name: 'Salvar alterações' }))
     await screen.findByText('Alterações salvas.')
 
-    const saved = await getControl(PREVISION_ID)
+    saved = await getControl(PREVISION_ID)
     expect(saved.draft.etd).toBe('2026-11-30')
-    expect(saved.items.map((item) => item.po)).toEqual(['ALFA SEA 901-26', 'ALFA SEA 901-26', 'TETA SEA 908-26'])
-    expect(saved.revision).toBe(2)
+    expect(saved.items).toHaveLength(3)
+    expect(saved.revision).toBe(3)
     const entries = await listControlHistory(PREVISION_ID)
-    expect(entries.map((entry) => entry.revision)).toEqual([2, 1])
+    expect(entries.map((entry) => entry.revision)).toEqual([3, 2, 1])
+    expect(entries[1].summary).toContain('Itens: 1 novo')
     expect(entries[0].changes.some((change) => change.label === 'ETD')).toBe(true)
-    expect(entries[0].summary).toContain('Itens: 1 novo')
   })
 
-  it('adicionar em DUAS rodadas na mesma edição, com preço e ETD digitados: salva os 2 pedidos novos e as edições', async () => {
+  it('adicionar em DUAS rodadas na mesma grade, com preço digitado: salva os 2 pedidos novos e o preço em 1 revisão', async () => {
     const user = userEvent.setup()
     await seedPrevision()
     await renderLoaded()
@@ -522,21 +535,19 @@ describe('acrescentar e salvar', () => {
     await user.click(box('BETA SEA 902-26'))
     await user.click(screen.getByRole('button', { name: 'Adicionar à previsão' }))
     await user.type(screen.getByLabelText('Preço US$ de ACIDO PSI'), '12,5')
-    await openList(user) // 2ª rodada: parte da sessão (com o BETA), não do controle gravado
+    await openList(user) // 2ª rodada: parte da grade (com o BETA), não do controle gravado
     await user.click(box('TETA SEA 908-26'))
     await user.click(screen.getByRole('button', { name: 'Adicionar à previsão' }))
-    await waitFor(() => expect(screen.getByLabelText('ETD previsto')).toBeEnabled())
-    await user.clear(screen.getByLabelText('ETD previsto'))
-    await user.type(screen.getByLabelText('ETD previsto'), '2026-11-30')
     expect(poList()).toEqual(['ALFA SEA 901-26', 'ALFA SEA 901-26', 'BETA SEA 902-26', 'TETA SEA 908-26'])
-    await user.click(screen.getByRole('button', { name: 'Salvar alterações' }))
-    await screen.findByText('Alterações salvas.')
+    await user.click(screen.getByRole('button', { name: 'Salvar itens' }))
+    await screen.findByText('Itens salvos.')
 
     const saved = await getControl(PREVISION_ID)
     expect(saved.items.map((item) => item.id)).toEqual(['d-T-101', 'd-T-102', 'd-T-201', 'd-T-801'])
     expect(saved.items.map((item) => item.order)).toEqual([0, 1, 2, 3])
     expect(saved.items[2].priceUsd).toBe(12.5)
-    expect(saved.draft.etd).toBe('2026-11-30')
+    expect(saved.items[2]).not.toHaveProperty('manualFields') // o preço não é campo de origem
+    expect(saved.draft.etd).toBe('2026-12-10')
     expect(saved.revision).toBe(2)
     expect((await listControlHistory(PREVISION_ID)).map((entry) => entry.revision)).toEqual([2, 1])
   })
@@ -551,7 +562,7 @@ describe('acrescentar e salvar', () => {
     await user.click(screen.getByRole('button', { name: 'Adicionar à previsão' }))
     let release
     updateEditsOverride.current = () => new Promise((resolve) => { release = resolve })
-    await user.click(screen.getByRole('button', { name: 'Salvar alterações' }))
+    await user.click(screen.getByRole('button', { name: 'Salvar itens' }))
     expect(await screen.findByRole('button', { name: 'Salvando…' })).toBeDisabled()
     expect(addButton()).toBeDisabled()
     await act(async () => {
@@ -580,7 +591,7 @@ describe('acrescentar e salvar', () => {
     const stored = JSON.parse(window.localStorage.getItem(CONTROLS_KEY))
     stored[0].revision = 5
     window.localStorage.setItem(CONTROLS_KEY, JSON.stringify(stored))
-    await user.click(screen.getByRole('button', { name: 'Salvar alterações' }))
+    await user.click(screen.getByRole('button', { name: 'Salvar itens' }))
     expect(await screen.findByText(/O controle mudou em outra sessão/)).toBeInTheDocument()
     expect((await getControl(PREVISION_ID)).items).toHaveLength(2)
   })
@@ -609,6 +620,6 @@ describe('limite de itens por controle (aqui 4; ver o vi.mock de controlModel)',
     expect(addButton()).toBeDisabled()
     expect(addButton()).toHaveAttribute('title', 'Máximo de 4 itens por controle')
     // o botão que abriu a janela travou: o foco não se perde, vai para "Salvar alterações"
-    expect(screen.getByRole('button', { name: 'Salvar alterações' })).toHaveFocus()
+    expect(screen.getByRole('button', { name: 'Salvar itens' })).toHaveFocus()
   })
 })

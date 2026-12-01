@@ -279,7 +279,7 @@ describe('historico (somente leitura)', () => {
 describe('C3b: locked, onDirtyChange e mensagem de colagem', () => {
   it('locked deixa a grade somente leitura, sem botões, com a nota de exclusão mútua', () => {
     renderTab({}, { locked: true })
-    expect(screen.getByText('Salve ou descarte a edição de itens e custos antes de mexer no packing list.')).toBeInTheDocument()
+    expect(screen.getByText('Salve ou descarte a edição de valores antes de mexer no packing list.')).toBeInTheDocument()
     expect(cell('PO da linha 1')).toHaveAttribute('readonly')
     expect(screen.queryByRole('button', { name: 'Salvar packing list' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Desfazer' })).toBeNull()

@@ -507,3 +507,78 @@ describe('C3b: custo incompleto e patch vazio', () => {
     expect(screen.getByRole('region', { name: 'Diferenças entre Chegadas e o Controle' })).toBeInTheDocument()
   })
 })
+
+describe('com controle: valor digitado diferente de Chegadas (G2)', () => {
+  const typedControl = (count = 1) => {
+    const control = syncedControl()
+    const items = control.items.map((item, index) => (index < count ? { ...item, qtyKg: item.qtyKg + 500, manualFields: ['qtyKg'] } : item))
+    return { ...control, items }
+  }
+
+  it('só divergência digitada: segue a faixa verde, sem "Chegadas mudou.", com a linha e o botão "Revisar"', async () => {
+    mockGetControl.mockResolvedValue(typedControl())
+    renderTab(conProcess())
+    expect(await screen.findByText(/^Sincronizado com o processo:/)).toBeInTheDocument()
+    expect(screen.queryByText('Chegadas mudou.')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Atualizar' })).toBeNull()
+    expect(screen.getByText('1 item com valor digitado diferente de Chegadas.')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Diferenças entre Chegadas e o Controle' })).toBeNull()
+  })
+
+  it('plural: 2 itens', async () => {
+    mockGetControl.mockResolvedValue(typedControl(2))
+    renderTab(conProcess())
+    expect(await screen.findByText('2 itens com valor digitado diferente de Chegadas.')).toBeInTheDocument()
+  })
+
+  it('"Revisar" abre o painel com a caixa desmarcada e a nota; "Aceitar e recalcular" fica desabilitado até marcar', async () => {
+    const user = userEvent.setup()
+    mockGetControl.mockResolvedValue(typedControl())
+    renderTab(conProcess())
+    await user.click(await screen.findByRole('button', { name: 'Revisar' }))
+    const panel = screen.getByRole('region', { name: 'Diferenças entre Chegadas e o Controle' })
+    const box = within(panel).getByRole('checkbox', { name: /Item com valor digitado: Item A/ })
+    expect(box.checked).toBe(false)
+    expect(within(panel).getByText('Quantidade 1.500 kg → 1.000 kg')).toBeInTheDocument()
+    expect(within(panel).getByText('Digitado no Controle. Marque para trocar pelo valor de Chegadas.')).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: 'Aceitar e recalcular' })).toBeDisabled()
+  })
+
+  it('marcar e aceitar grava o kg de Chegadas e tira a marca; o histórico é o do vínculo', async () => {
+    const user = userEvent.setup()
+    mockGetControl.mockResolvedValue(typedControl())
+    renderTab(conProcess())
+    await user.click(await screen.findByRole('button', { name: 'Revisar' }))
+    const panel = screen.getByRole('region', { name: 'Diferenças entre Chegadas e o Controle' })
+    await user.click(within(panel).getByRole('checkbox', { name: /Item com valor digitado/ }))
+    await user.click(within(panel).getByRole('button', { name: 'Aceitar e recalcular' }))
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1))
+    const [id, patch, options] = mockUpdate.mock.calls[0]
+    expect(id).toBe('p-con')
+    expect(Object.keys(patch)).toEqual(['items'])
+    expect(patch.items[0]).toMatchObject({ id: 'c-i1', processItemId: 'i1', qtyKg: 1000 })
+    expect(patch.items[0]).not.toHaveProperty('manualFields')
+    expect(patch.items[1]).toEqual({ ...syncedControl().items[1], order: 1 })
+    expect(options).toEqual({ expectedRevision: 3, history: { kind: 'vinculo', auto: true } })
+  })
+
+  it('com divergência de Chegadas e valor digitado juntos: o aviso fala só da divergência e o painel traz as duas linhas', async () => {
+    const user = userEvent.setup()
+    mockGetControl.mockResolvedValue(typedControl())
+    renderTab(conProcess({ eta: '2030-04-22' }))
+    expect(await screen.findByText('Chegadas mudou.')).toBeInTheDocument()
+    expect(screen.getByText(/O ETA passou de 20\/04 para 22\/04\. O Controle recalcula/)).toBeInTheDocument()
+    expect(screen.getByText('1 item com valor digitado diferente de Chegadas.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Atualizar' }))
+    const boxes = within(screen.getByRole('region', { name: 'Diferenças entre Chegadas e o Controle' })).getAllByRole('checkbox')
+    expect(boxes.map((box) => box.checked)).toEqual([true, false])
+  })
+
+  it('controle sem manualFields não mostra a linha', async () => {
+    mockGetControl.mockResolvedValue(syncedControl())
+    renderTab(conProcess())
+    await screen.findByText(/^Sincronizado com o processo:/)
+    expect(screen.queryByText(/com valor digitado diferente de Chegadas/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Revisar' })).toBeNull()
+  })
+})

@@ -3,6 +3,10 @@
 // devolvem listas novas (a entrada nunca é alterada).
 import { CONTROL_MAX_PACKING_LIST } from './controlModel'
 import { parsePtBrNumber } from './controlTariffs'
+import { parseClipboardTable, pushSnapshot } from './spreadsheetGrid'
+
+// A leitura da colagem do Excel e a pilha do Desfazer moraram aqui; hoje são do núcleo comum das grades.
+export { parseClipboardTable }
 
 // Colunas da grade (rótulos do mock-up v6). `decimals` = casas ao exibir.
 export const PACKING_COLUMNS = [
@@ -24,63 +28,6 @@ export const DRAFT_CHECK_FIELDS = [
 
 export const PACKING_HISTORY_MAX = 20
 const MAX_PO_LENGTH = 200
-
-// Texto da área de transferência -> matriz de células. Aceita \r\n e \r, células entre aspas do Excel (com
-// "" escapado e quebras de linha dentro), descarta linhas vazias do fim e células vazias no fim de cada linha.
-export function parseClipboardTable(text) {
-  const source = String(text ?? '').replace(/\r\n?/g, '\n')
-  const rows = []
-  let row = []
-  let cell = ''
-  let quoted = false
-  let cellStart = true
-
-  const endCell = () => {
-    row.push(cell)
-    cell = ''
-    cellStart = true
-  }
-  const endRow = () => {
-    endCell()
-    rows.push(row)
-    row = []
-  }
-
-  for (let index = 0; index < source.length; index += 1) {
-    const char = source[index]
-    if (quoted) {
-      if (char === '"') {
-        if (source[index + 1] === '"') {
-          cell += '"'
-          index += 1
-        } else {
-          quoted = false
-        }
-      } else {
-        cell += char
-      }
-    } else if (char === '"' && cellStart) {
-      quoted = true
-      cellStart = false
-    } else if (char === '\t') {
-      endCell()
-    } else if (char === '\n') {
-      endRow()
-    } else {
-      cell += char
-      cellStart = false
-    }
-  }
-  if (cell !== '' || row.length > 0) endRow()
-
-  const trimmed = rows.map((cells) => {
-    const copy = [...cells]
-    while (copy.length > 1 && copy[copy.length - 1].trim() === '') copy.pop()
-    return copy
-  })
-  while (trimmed.length > 0 && trimmed[trimmed.length - 1].every((value) => value.trim() === '')) trimmed.pop()
-  return trimmed
-}
 
 // Regra do mock-up: a 1ª linha é cabeçalho quando tem mais de 1 célula e nenhuma das células que caem em colunas
 // NUMÉRICAS (a partir da coluna de índice 1) é número. Começando em PO, a 1ª célula não conta.
@@ -246,6 +193,5 @@ export function summarizeDraftCheck(totals, draft) {
 
 // Desfazer: empilha uma cópia do estado (até `max`, descartando o mais antigo).
 export function pushHistory(history, lines, max = PACKING_HISTORY_MAX) {
-  const next = [...history, lines.map((line) => ({ ...line }))]
-  return next.length > max ? next.slice(next.length - max) : next
+  return pushSnapshot(history, lines.map((line) => ({ ...line })), max)
 }

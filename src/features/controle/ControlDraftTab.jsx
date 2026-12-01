@@ -61,7 +61,7 @@ function signature(lines, texts) {
 
 // Aba "Draft" de /controle/:controlId (quadro 2 do mock-up v6): grade de packing list editável (colar do Excel) e
 // conferência com o draft do BL. Salva por botão, numa escrita só (packingList + draft), com trava de revisão.
-// `locked` (C3b): a edição de itens e custos está aberta na página; a grade fica somente leitura com uma nota.
+// `locked` (C3b): a edição de valores está aberta na página; a grade fica somente leitura com uma nota.
 // `onDirtyChange(dirty)`: avisa a página quando há packing list/draft não salvo (a página registra a guarda de saída).
 export default function ControlDraftTab({ control, readOnly = false, locked = false, profile = null, todayKey: todayKeyProp, onSaved, onDirtyChange }) {
   const idCounter = useRef(0)
@@ -255,7 +255,7 @@ export default function ControlDraftTab({ control, readOnly = false, locked = fa
         </h3>
         {locked && !readOnly ? (
           <p className="ctl-muted" role="status" style={{ margin: 0, padding: '10px 20px' }}>
-            Salve ou descarte a edição de itens e custos antes de mexer no packing list.
+            Salve ou descarte a edição de valores antes de mexer no packing list.
           </p>
         ) : null}
         {frozen ? null : (

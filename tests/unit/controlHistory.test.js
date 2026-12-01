@@ -34,6 +34,20 @@ describe('diffControls: valores', () => {
     expect(diff.truncated).toBe(false)
   })
 
+  it('PO trocada em item de Chegadas gera a linha "PO"; a marca manualFields não gera linha própria', () => {
+    const before = edit(base(), { items: [{ id: 'a', sqCode: 'SQ-A', po: 'PO-SYN-1', qtyKg: 1000, source: 'chegadas', processItemId: 'pi-1' }] })
+    const withMark = edit(before, { items: [{ ...before.items[0], po: 'PO-SYN-2', manualFields: ['po'] }] })
+    const diff = diffControls(before, withMark)
+    expect(diff.changes).toEqual([{ field: 'items.a.po', label: 'SQ-A · PO', before: 'PO-SYN-1', after: 'PO-SYN-2' }])
+    // só a marca mudou (mesmo valor): nada a registrar
+    const onlyMark = edit(before, { items: [{ ...before.items[0], manualFields: ['po'] }] })
+    expect(diffControls(before, onlyMark).changes).toEqual([])
+    // trocar pelo valor de Chegadas e tirar a marca: só o valor vira linha
+    const reverted = edit(withMark, { items: [{ ...before.items[0] }] })
+    expect(diffControls(withMark, reverted).changes).toEqual([{ field: 'items.a.po', label: 'SQ-A · PO', before: 'PO-SYN-2', after: 'PO-SYN-1' }])
+    expect(JSON.stringify(diff)).not.toContain('manualFields')
+  })
+
   it('PTAX com 4 casas e resumo "PTAX da previsão atualizada"', () => {
     const before = edit(base(), { ptax: { rate: 5, quotedAt: '2026-11-24', source: 'bcb', marginPct: 10 } })
     const after = edit(before, { ptax: { rate: 5.1234, quotedAt: '2026-11-25', source: 'bcb', marginPct: 10 } })

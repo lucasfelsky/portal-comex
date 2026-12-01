@@ -227,14 +227,37 @@ describe('aba "Prazos e lavagem" travada', () => {
 })
 
 describe('edição da Previsão', () => {
-  it('"Editar valores" disponível e, na aba Itens, "Preencher com o DBCorp"', async () => {
+  it('a aba Itens abre a grade editável com "Preencher com o DBCorp" e "Adicionar pedidos", sem "Editar valores"; as outras abas mantêm o botão', async () => {
     const user = userEvent.setup()
     await seedPrevision()
     await renderLoaded()
     await user.click(screen.getByRole('tab', { name: 'Itens e custos' }))
-    await user.click(screen.getByRole('button', { name: /Editar valores/ }))
+    expect(screen.queryByRole('button', { name: /Editar valores/ })).toBeNull()
     expect(screen.getByRole('button', { name: /Preencher com o DBCorp/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Sair da edição' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Adicionar pedidos' })).toBeEnabled()
+    expect(screen.getByRole('textbox', { name: 'Preço US$ de RESINA OMEGA' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Salvar itens' })).toBeDisabled()
+    await user.click(screen.getByRole('tab', { name: 'Custos operacionais' }))
+    expect(screen.getByRole('button', { name: /Editar valores/ })).toBeEnabled()
+  })
+
+  it('Previsão com a busca do vínculo pendente ou já vinculada: a aba Itens fica em leitura (sem inputs, sem botões de edição)', async () => {
+    await seedPrevision()
+    listControlsOverride.current = () => new Promise(() => {})
+    const { unmount } = await renderLoaded(`/controle/${PREVISION_ID}?aba=itens`)
+    expect(screen.queryAllByRole('textbox')).toHaveLength(0)
+    expect(screen.queryByRole('button', { name: 'Salvar itens' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Adicionar pedidos' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Preencher com o DBCorp/ })).toBeNull()
+    unmount()
+
+    const linkedControl = { ...makeControl('proc-linked', { processRef: NAME, sheetName: NAME }), createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-06-01T00:00:00.000Z' }
+    listControlsOverride.current = async () => [linkedControl]
+    await renderLoaded(`/controle/${PREVISION_ID}?aba=itens`)
+    expect(await screen.findByText(/já foi vinculada ao processo/)).toBeInTheDocument()
+    expect(screen.queryAllByRole('textbox')).toHaveLength(0)
+    expect(screen.queryByRole('button', { name: 'Salvar itens' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Adicionar pedidos' })).toBeNull()
   })
 
   it('a Previsão não tem prazos: nem aba, nem pontos', async () => {
@@ -406,8 +429,7 @@ describe('classificação da mudança de ETD no histórico (puro)', () => {
 })
 
 describe('aba Itens da Previsão', () => {
-  it('legenda "DBCorp", pedido e fornecedor como subnotas, e a dica da célula travada', async () => {
-    const user = userEvent.setup()
+  it('legenda "DBCorp", pedido e fornecedor como subnotas, e a grade editável (item de amostra com s/v ligado)', async () => {
     await seedPrevision()
     await renderLoaded(`/controle/${PREVISION_ID}?aba=itens`)
     const legend = screen.getByText('DBCorp', { selector: '.ctl-src--d' })
@@ -416,9 +438,9 @@ describe('aba Itens da Previsão', () => {
     expect(screen.getAllByText('ALFA CHEM').length).toBeGreaterThan(0)
     expect(screen.getAllByText('ALFA CHEM')[0]).toHaveClass('ctl-sub-note')
 
-    await user.click(screen.getByRole('button', { name: /Editar valores/ }))
-    expect(screen.getAllByTitle('Vem do DBCorp').length).toBeGreaterThan(0)
-    expect(screen.queryByTitle(/Vem de Chegadas/)).toBeNull()
+    // PO, SQ, descrição e kg do item do DBCorp também se digitam na grade
+    expect(screen.getByRole('textbox', { name: 'Quantidade kg de RESINA OMEGA' })).toBeEnabled()
+    expect(screen.queryByTitle(/Vem do DBCorp|Vem de Chegadas/)).toBeNull()
     // o item de amostra entra como "sem valor comercial"
     expect(screen.getByRole('button', { name: /Sem valor comercial: AMOSTRA ACIDO PSI/ })).toHaveAttribute('aria-pressed', 'true')
   })
@@ -445,8 +467,9 @@ describe('aba Itens da Previsão: layout, selo s/v e total', () => {
     expect(document.querySelector('.ctl-sub-note--supplier')).toBeNull()
   })
 
-  it('visualização: o item sem valor comercial (amostra) leva o selo "s/v" ao lado da PO; os demais não', async () => {
+  it('visualização (leitura): o item sem valor comercial (amostra) leva o selo "s/v" ao lado da PO; os demais não', async () => {
     await seedPrevision()
+    listControlsOverride.current = () => new Promise(() => {}) // busca do vínculo pendente: a aba fica em leitura
     await renderLoaded(`/controle/${PREVISION_ID}?aba=itens`)
     const badges = screen.getAllByText('s/v')
     expect(badges).toHaveLength(1)
@@ -473,14 +496,12 @@ describe('aba Itens da Previsão: layout, selo s/v e total', () => {
     expect(screen.getAllByRole('table')[0].querySelector('tfoot')).toHaveTextContent('2.000')
   })
 
-  it('modo de edição: a subnota do fornecedor aparece sob a PO e o selo de visualização some (fica o botão s/v)', async () => {
-    const user = userEvent.setup()
+  it('grade: a subnota do fornecedor aparece sob a PO e o selo de visualização some (fica o botão s/v)', async () => {
     await seedPrevision()
     await renderLoaded(`/controle/${PREVISION_ID}?aba=itens`)
-    await user.click(screen.getByRole('button', { name: /Editar valores/ }))
     const supplier = screen.getAllByText('ALFA CHEM')[0]
     expect(supplier).toHaveClass('ctl-sub-note', 'ctl-sub-note--supplier')
-    expect(supplier.closest('td').querySelector('.ctl-mono')).toHaveTextContent('ALFA SEA 901-26')
+    expect(supplier.closest('td').querySelector('input')).toHaveValue('ALFA SEA 901-26')
     expect(screen.getAllByText('BETA TRADING', { selector: '.ctl-sub-note' })).toHaveLength(2)
     expect(document.querySelector('.ctl-prev-sv')).toBeNull()
     expect(screen.getAllByRole('button', { name: /Sem valor comercial:/ }).length).toBeGreaterThan(0)

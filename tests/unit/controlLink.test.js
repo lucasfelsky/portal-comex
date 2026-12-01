@@ -11,6 +11,7 @@ import {
   supersededPrevisionIds,
 } from '../../src/features/controle/controlLink.js'
 import { validateControlDraft } from '../../src/features/controle/controlModel.js'
+import { diffControlWithProcess, processToControl } from '../../src/features/controle/processToControl.js'
 import { makeProcess } from './controlImportSynthetic.js'
 import { makeControl } from './controlSynthetic.js'
 import { PREVISION_TARIFF_DOCS } from './previsionSynthetic.js'
@@ -258,6 +259,45 @@ describe('buildLinkedFromPrevision', () => {
     expect(control.items).toHaveLength(4)
     expect(control.items.reduce((sum, item) => sum + item.qtyKg, 0)).toBe(4300.5)
     expect(control.items.map((item) => item.order)).toEqual([0, 1, 2, 3])
+  })
+
+  it('valor digitado na Previsão (manualFields) passa para o controle do processo: marca e valores preservados, kg não dobra', () => {
+    const source = prevision({
+      items: [
+        { id: 'd-1', order: 0, po: 'ALFA SEA 901-26', description: 'RESINA OMEGA', qtyKg: 1200, source: 'dbcorp', manualFields: ['qtyKg'] },
+        { id: 'd-3', order: 1, po: 'BETA SEA 902-26', description: 'Nome digitado', qtyKg: 1800, source: 'dbcorp', manualFields: ['description', 'qtyKg'] },
+        { id: 'd-4', order: 2, po: 'ALFA SEA 901-26', description: 'SEM MARCA', qtyKg: 300, source: 'dbcorp' },
+      ],
+    })
+    const process = conProcess({ items: conProcess().items.slice(0, 3) })
+    const { control } = link(source, process)
+    const byId = Object.fromEntries(control.items.map((item) => [item.id, item]))
+    // 1ª passada (PO + descrição): vira chegadas, mantém o kg digitado e a marca
+    expect(byId['d-1']).toMatchObject({ source: 'chegadas', processItemId: 'pi-1', qtyKg: 1200, manualFields: ['qtyKg'] })
+    // 2ª passada (só a PO): descrição e kg digitados ficam com a marca
+    expect(byId['d-3']).toMatchObject({ source: 'chegadas', processItemId: 'pi-2', description: 'Nome digitado', qtyKg: 1800, manualFields: ['description', 'qtyKg'] })
+    // sem marca continua sem a chave
+    expect(byId['d-4']).not.toHaveProperty('manualFields')
+    expect(control.items).toHaveLength(3)
+    expect(control.items.reduce((sum, item) => sum + item.qtyKg, 0)).toBe(3300)
+    expect(validateControlDraft(control).valid).toBe(true)
+
+    // e o "Atualizar" do controle do processo respeita a marca: divergência digitada, nenhum item novo, sincronizado
+    const diff = diffControlWithProcess(control, processToControl(process), { todayKey: '2026-11-25' })
+    expect(diff.changes.filter((change) => change.type === 'item-manual').map((change) => change.key)).toEqual(['item-manual:d-1', 'item-manual:d-3'])
+    expect(diff.changes.filter((change) => change.type === 'item-manual').every((change) => change.defaultSelected === false)).toBe(true)
+    expect(diff.changes.some((change) => change.type === 'item-added')).toBe(false)
+  })
+
+  it('PO digitada em item DBCorp que deixa de casar: o item segue DBCorp com a marca e o kg digitado (risco conhecido, nada some)', () => {
+    const source = prevision({
+      items: [{ id: 'd-1', order: 0, po: 'PO DIGITADA', description: 'RESINA OMEGA', qtyKg: 1000, source: 'dbcorp', manualFields: ['po'] }],
+    })
+    const { control, stats } = link(source)
+    expect(control.items).toHaveLength(1)
+    expect(control.items[0]).toMatchObject({ source: 'dbcorp', po: 'PO DIGITADA', manualFields: ['po'] })
+    expect(control.items[0]).not.toHaveProperty('processItemId')
+    expect(stats).toMatchObject({ paired: 0, unpaired: 1 })
   })
 
   it('a 2ª passada não casa PO com 2 itens da Previsão sem par, nem item sem PO', () => {

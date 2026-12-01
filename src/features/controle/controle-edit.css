@@ -1,15 +1,43 @@
 /* C3b do Controle: edição de valores (itens, frete, linhas de custo, seguro, IOF e tarifas).
    Só classes ctl-edit-* e variações de ctl-cell; tokens do app. Não cresce controle.css nem styles.css. */
 
-.ctl-cell--mono {
+/* Especificidade acima de `.ctl-cell` (controle-draft.css, que pode carregar DEPOIS deste arquivo): sem isso a fonte mono
+   e o vermelho do erro perdiam a disputa e PO/SQ/NCM saíam na fonte do texto. */
+.ctl-cell.ctl-cell--mono {
   font-family: var(--font-mono);
 }
 
 /* Célula com erro: borda e mensagem, sem pular a altura da linha (a mensagem fica abaixo, em fonte pequena). */
 .ctl-edit-invalid,
-.ctl-edit-invalid:hover:not(:disabled):not([readonly]) {
+.ctl-cell.ctl-edit-invalid,
+.ctl-cell.ctl-edit-invalid:focus,
+.ctl-cell.ctl-edit-invalid:hover:not(:disabled):not([readonly]) {
   border-color: var(--danger);
   background: var(--danger-50);
+}
+
+/* Campo de Chegadas ou do DBCorp digitado à mão no Controle (grade de itens): fundo amarelo claro, par fundo/texto do aviso
+   (--warning-50 / --warning-700) nos dois temas. O foco e o erro mandam na aparência da célula. */
+.ctl-cell--typed:not(:focus):not(.ctl-edit-invalid) {
+  background: var(--warning-50);
+  color: var(--warning-700);
+}
+
+/* Aviso da linha (PO ou descrição de item do DBCorp trocada na Previsão): texto pequeno sob a PO. */
+.ctl-edit-linkwarn {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  margin-top: 0;
+  font-size: 11.5px;
+  line-height: 1.25;
+  white-space: normal;
+  color: var(--warning-700);
+}
+
+.ctl-edit-linkwarn svg {
+  flex: none;
+  margin-top: 1px;
 }
 
 .ctl-edit-msg {
@@ -66,13 +94,6 @@
   border-radius: 14px;
   background: var(--surface);
   box-shadow: 0 -6px 18px rgba(0, 0, 0, 0.08);
-}
-
-/* PO da edição: PO (ou input) + botão "s/ valor" lado a lado. */
-.ctl-edit-po {
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 
 .ctl-edit-toggle {
@@ -280,10 +301,11 @@
   margin-top: 4px;
 }
 
-/* Itens em edição: colunas das células com largura fixa para a tabela caber nos 1440 px sem rolagem. */
+/* Itens em edição (grade): cabe nos 1102 px do card em 1440 px sem rolagem lateral. Colunas compactas (padding de 3 px, células
+   de largura fixa) e a Descrição elástica pega a sobra; abaixo disso a tabela rola dentro do wrapper. */
 .ctl-edit-items td,
 .ctl-edit-items th {
-  padding-inline: 4px;
+  padding-inline: 2px;
 }
 
 /* Altura da linha igual à da leitura (±4 px): a tabela não pula ao entrar em edição. */
@@ -293,34 +315,177 @@
 
 .ctl-edit-items .ctl-cell {
   min-width: 0;
-  padding: 3px 5px;
+  padding: 3px 4px;
   line-height: 1.3;
 }
 
+/* s/v e × lado a lado na última coluna, depois do selo Net/kg. */
+.ctl-edit-items .ctl-edit-rowtools {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: 2px;
+  vertical-align: middle;
+}
+
+.ctl-edit-items .ctl-edit-toggle {
+  padding-inline: 4px;
+}
+
+.ctl-edit-items .ctl-edit-rowtools .ctl-xbtn {
+  width: 22px;
+  height: 22px;
+  font-size: 16px;
+}
+
 .ctl-edit-items input[data-col='ncm'] {
-  width: 92px;
+  width: 76px;
 }
 
 .ctl-edit-items input[data-col='ipi'],
 .ctl-edit-items input[data-col='ii'] {
-  width: 60px;
+  width: 48px;
 }
 
 .ctl-edit-items input[data-col='price'] {
-  width: 72px;
+  width: 64px;
 }
 
 .ctl-edit-items input[data-col='qty'] {
-  width: 84px;
+  width: 72px;
 }
 
-.ctl-edit-items input[data-col='po'],
+/* PO tem 17-18 caracteres em mono (ex.: "ALFA OMEGA 901-26", "BETA SAMPLE 913-26"): a coluna mostra o número inteiro, sem
+   o botão s/v (ele mora na última coluna, ao lado do ×). A Descrição elástica fica com a sobra. */
+.ctl-edit-items input[data-col='po'] {
+  width: 164px;
+  padding-inline: 3px;
+}
+
 .ctl-edit-items input[data-col='sq'] {
-  width: 96px;
+  width: 70px;
+}
+
+/* Descrição elástica: o teto do `.ctl-desc` da leitura (190 px) e o piso do DBCorp (controle-previsao.css) não valem na grade. */
+.ctl-edit-items td.ctl-desc,
+.ctl-edit-items.ctl-items-dbcorp td.ctl-desc {
+  width: 100%;
+  min-width: 120px;
+  max-width: none;
+  overflow: visible;
 }
 
 .ctl-edit-items input[data-col='desc'] {
-  width: 170px;
+  width: 100%;
+}
+
+/* Mensagem de erro da célula (Preço, IPI, II...): não infla a linha. Fica fora do fluxo, sob a célula, e só aparece no foco ou no
+   hover; para o leitor de tela ela está sempre presente (aria-describedby; opacity 0 não tira do acessível). O realce vermelho
+   da célula e a contagem "· N campos com erro" da barra de gravação seguem visíveis o tempo todo. */
+.ctl-edit-items td {
+  position: relative;
+}
+
+.ctl-edit-items .ctl-edit-msg {
+  position: absolute;
+  top: 100%;
+  left: 3px;
+  z-index: 6;
+  width: max-content;
+  max-width: 220px;
+  margin: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--danger);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+  text-align: left;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* Última linha de ITEM (classe ctl-edit-lastrow; a última tr pode ser a do aviso de vínculo): o balão abre PARA CIMA (para baixo ele passaria da borda do wrapper rolável e aumentaria a rolagem). */
+.ctl-edit-items tbody tr.ctl-edit-lastrow .ctl-edit-msg {
+  top: auto;
+  bottom: 100%;
+}
+
+.ctl-edit-items td.r .ctl-edit-msg {
+  left: auto;
+  right: 8px;
+}
+
+.ctl-edit-items .ctl-cell:focus + .ctl-edit-msg,
+.ctl-edit-items .ctl-cell:hover + .ctl-edit-msg {
+  visibility: visible;
+}
+
+/* Relatório da colagem (mesma faixa do Draft: o .ctl-alert do controle.css). */
+.ctl-edit-pastereport {
+  margin: 12px 20px 0;
+}
+
+/* Ícones da barra e do relatório de colagem não encolhem em tela estreita (390 px). */
+.ctl-pastebar svg,
+.ctl-edit-pastereport svg {
+  flex: 0 0 auto;
+  min-width: 16px;
+  min-height: 16px;
+}
+
+/* Linha extra do aviso de vínculo (decisão 6): sob o item, ocupa a tabela inteira, sem quebrar a coluna da PO. */
+.ctl-edit-items .ctl-edit-linkwarn-row td,
+.ctl-edit-items .ctl-edit-linkwarn-row td:last-child {
+  position: static;
+  padding-block: 0 6px;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  box-shadow: none;
+  white-space: normal;
+}
+
+.ctl-edit-items tbody tr:has(+ .ctl-edit-linkwarn-row) td {
+  border-bottom: 0;
+}
+
+/* Legenda da tabela quando há campo digitado: em linha própria, sem empurrar o título. */
+.ctl-edit-legend {
+  display: block;
+  margin-top: 2px;
+}
+
+/* Aviso de erro/conflito ao salvar: acima da tabela, perto do botão Salvar. */
+.ctl-edit-alert {
+  margin: 0 20px 12px;
+}
+
+.ctl-edit-alert:focus {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Celular: a coluna Net/kg deixa de ser fixa (cobria a Descrição ao rolar) e o card ganha folga para a barra de navegação
+   flutuante não cobrir as últimas linhas e os botões de gravação. */
+@media (max-width: 720px) {
+  .ctl-items-wrap {
+    padding-bottom: 8px;
+  }
+
+  .ctl-edit-items thead th:last-child,
+  .ctl-edit-items tbody td:last-child,
+  .ctl-edit-items tfoot td:last-child {
+    position: static;
+    box-shadow: none;
+  }
+
+  .ctl-items-card {
+    margin-bottom: 88px;
+  }
+
+  .ctl-edit-items .ctl-cell,
+  .ctl-edit-items button {
+    scroll-margin-bottom: 96px;
+  }
 }
 
 /* A barra de gravação é sticky: o painel ganha folga embaixo e as células reservam espaço ao rolar até elas, para a
