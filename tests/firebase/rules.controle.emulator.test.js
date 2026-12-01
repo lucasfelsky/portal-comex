@@ -567,6 +567,175 @@ describeEmulator('firestore.rules: Controle (emulador)', () => {
     })
   })
   // ----------------------------------------------------------------
+  describe('controls: previsão sem processo (prev-<slug>, status previsao, so CONSOLIDADO, editavel)', () => {
+    const PREV_ID = 'prev-con-cn-901-26'
+    const prevDoc = (overrides = {}) =>
+      controlDoc({
+        processId: null,
+        processRef: 'CON CN 901-26',
+        sheetName: 'CON CN 901-26',
+        status: 'previsao',
+        kind: 'CONSOLIDADO',
+        incoterm: 'FOB',
+        items: [{ id: 'd-1', order: 0, po: 'ALFA SEA 901-26', orderNumber: '9001', description: 'RESINA OMEGA', qtyKg: 1000, supplier: 'ALFA', source: 'dbcorp' }],
+        ...overrides,
+      })
+    const seedPrev = (overrides = {}) => seedControl(PREV_ID, prevDoc(overrides))
+    const prevRef = (db, id = PREV_ID) => doc(db, `controls/${id}`)
+    const histRef = (db, id) => doc(db, `controlHistory/${id}`)
+    const currentPrev = async (db, id = PREV_ID) => (await assertSucceeds(getDoc(prevRef(db, id)))).data()
+    // Leitura do doc semeado sem passar pelas rules (o `seed` acima nao devolve valor).
+    const seededPrev = async () => {
+      let data
+      await testEnv.withSecurityRulesDisabled(async (context) => {
+        data = (await getDoc(prevRef(context.firestore()))).data()
+      })
+      return data
+    }
+    const nextOf = (current, overrides = {}) => ({ ...current, revision: current.revision + 1, updatedAt: serverTimestamp(), ...overrides })
+    const prevHistory = (overrides = {}) =>
+      historyDoc({ controlId: PREV_ID, revision: 1, kind: 'criacao', event: 'previsao', changes: [], summary: 'Previsão criada a partir dos pedidos do DBCorp', ...overrides })
+
+    it('admin cria, le e lista a previsão', async () => {
+      const db = admin()
+      await assertSucceeds(setDoc(prevRef(db), prevDoc()))
+      const saved = await currentPrev(db)
+      expect(saved).toMatchObject({ processId: null, status: 'previsao', kind: 'CONSOLIDADO', revision: 1 })
+      const listed = await assertSucceeds(getDocs(collection(db, 'controls')))
+      expect(listed.docs.map((item) => item.id)).toEqual([PREV_ID])
+    })
+
+    it('criacao com o registro r1 no mesmo lote passa', async () => {
+      const db = admin()
+      const batch = writeBatch(db)
+      batch.set(prevRef(db), prevDoc())
+      batch.set(histRef(db, `${PREV_ID}__r1`), prevHistory())
+      await assertSucceeds(batch.commit())
+    })
+
+    it('update com revision + 1 passa e com revisao errada e negado; o doc segue sem processo', async () => {
+      await seedPrev()
+      const db = admin()
+      const current = await currentPrev(db)
+      await assertFails(setDoc(prevRef(db), nextOf(current, { revision: 5, notes: 'editado' })))
+      await assertFails(setDoc(prevRef(db), nextOf(current, { revision: 1, notes: 'editado' })))
+      await assertSucceeds(setDoc(prevRef(db), nextOf(current, { notes: 'editado' })))
+      expect(await currentPrev(db)).toMatchObject({ revision: 2, processId: null, status: 'previsao', notes: 'editado' })
+    })
+
+    it('update nega processId string, troca de status, de source e de kind', async () => {
+      await seedPrev()
+      const db = admin()
+      const current = await currentPrev(db)
+      await assertFails(setDoc(prevRef(db), nextOf(current, { processId: PREV_ID, status: 'andamento' })))
+      await assertFails(setDoc(prevRef(db), nextOf(current, { processId: PREV_ID })))
+      await assertFails(setDoc(prevRef(db), nextOf(current, { status: 'andamento' })))
+      await assertFails(setDoc(prevRef(db), nextOf(current, { status: 'concluido' })))
+      await assertFails(setDoc(prevRef(db), nextOf(current, { status: 'historico' })))
+      await assertFails(setDoc(prevRef(db), nextOf(current, { source: 'planilha' })))
+      await assertFails(setDoc(prevRef(db), nextOf(current, { kind: 'FCL' })))
+      await assertFails(setDoc(prevRef(db), nextOf(current, { kind: 'LCL' })))
+      await assertFails(setDoc(prevRef(db), nextOf(current, { extra: 1 })))
+    })
+
+    it('criacao nega kind diferente de CONSOLIDADO, processId string, status historico e id fora do padrao prev-', async () => {
+      const db = admin()
+      await assertFails(setDoc(prevRef(db), prevDoc({ kind: 'FCL' })))
+      await assertFails(setDoc(prevRef(db), prevDoc({ kind: 'AEREO' })))
+      await assertFails(setDoc(prevRef(db), prevDoc({ processId: PREV_ID })))
+      await assertFails(setDoc(prevRef(db), prevDoc({ status: 'historico' })))
+      await assertFails(setDoc(prevRef(db, 'hist-con-cn-901-26'), prevDoc()))
+      await assertFails(setDoc(prevRef(db, 'prev-ABC'), prevDoc()))
+      await assertFails(setDoc(prevRef(db, 'prev-'), prevDoc()))
+      await assertFails(setDoc(prevRef(db, 'con-cn-901-26'), prevDoc()))
+      await assertFails(setDoc(prevRef(db, 'proc-1'), prevDoc()))
+    })
+
+    it('sem processo, id prev- so aceita status previsao (andamento e concluido sem processo sao negados)', async () => {
+      const db = admin()
+      await assertFails(setDoc(prevRef(db), prevDoc({ processId: null, status: 'andamento' })))
+      await assertFails(setDoc(prevRef(db), prevDoc({ processId: null, status: 'concluido' })))
+    })
+
+    it('hist- com status previsao e negado', async () => {
+      const db = admin()
+      await assertFails(setDoc(prevRef(db, 'hist-con-cn-901-26'), prevDoc({ source: 'planilha' })))
+    })
+
+    it('delete negado, ate para admin', async () => {
+      await seedPrev()
+      await assertFails(deleteDoc(prevRef(admin())))
+    })
+
+    it('historico continua sem update', async () => {
+      await seedControl('hist-antigo', { processId: null, status: 'historico', source: 'planilha' })
+      const db = admin()
+      const current = (await assertSucceeds(getDoc(doc(db, 'controls/hist-antigo')))).data()
+      await assertFails(setDoc(doc(db, 'controls/hist-antigo'), nextOf(current, { notes: 'x' })))
+    })
+
+    it('lote previsao r2 + controlHistory r2 passa; o registro sem o controle gravado junto e negado', async () => {
+      await seedPrev()
+      const db = admin()
+      const current = await currentPrev(db)
+      await assertFails(setDoc(histRef(db, `${PREV_ID}__r2`), historyDoc({ controlId: PREV_ID, revision: 2 })))
+      const batch = writeBatch(db)
+      batch.set(prevRef(db), nextOf(current, { notes: 'editado' }))
+      batch.set(histRef(db, `${PREV_ID}__r2`), historyDoc({ controlId: PREV_ID, revision: 2 }))
+      await assertSucceeds(batch.commit())
+    })
+
+    it('transacao do vinculo: cria controls/<processId> r1 + regrava a previsão r+1 + 2 registros', async () => {
+      await seedPrev()
+      const db = admin()
+      await assertSucceeds(
+        runTransaction(db, async (transaction) => {
+          const snapshot = await transaction.get(prevRef(db))
+          const previsao = snapshot.data()
+          transaction.set(prevRef(db, 'proc-9'), controlDoc({ processId: 'proc-9', processRef: 'CON CN 901-26', kind: 'CONSOLIDADO', items: previsao.items }))
+          transaction.set(histRef(db, 'proc-9__r1'), historyDoc({ controlId: 'proc-9', revision: 1, kind: 'criacao', event: 'vinculoPrevisao', changes: [], summary: 'Controle criado a partir da previsão (pedidos do DBCorp)' }))
+          transaction.set(prevRef(db), nextOf(previsao))
+          transaction.set(histRef(db, `${PREV_ID}__r2`), historyDoc({ controlId: PREV_ID, revision: 2, kind: 'vinculo', event: 'previsaoVinculada', changes: [], summary: 'Previsão vinculada ao processo de Chegadas' }))
+        })
+      )
+      expect((await currentPrev(db, 'proc-9')).revision).toBe(1)
+      expect((await currentPrev(db)).revision).toBe(2)
+    })
+
+    describe('perfis sem acesso: get, list, create e update negados', () => {
+      const profiles = [
+        ['user', { email: 'user@sqquimica.com', role: 'user', status: 'Ativo' }],
+        ['logistica', { email: 'log@sqquimica.com', role: 'logistica', status: 'Ativo' }],
+        ['compras', { email: 'compras@sqquimica.com', role: 'compras', status: 'Ativo' }],
+        ['viewer', { email: 'viewer@sqquimica.com', role: 'viewer', status: 'Ativo' }],
+        ['admin Pendente', { email: 'admin@sqquimica.com', role: 'admin', status: 'Pendente' }],
+        ['sem claims de role/status', { email: 'sem@sqquimica.com' }],
+      ]
+      for (const [label, claims] of profiles) {
+        it(`${label}`, async () => {
+          await seedPrev()
+          const db = ctx('intruso-1', claims)
+          await assertFails(getDoc(prevRef(db)))
+          await assertFails(getDocs(collection(db, 'controls')))
+          await assertFails(setDoc(prevRef(db, 'prev-outra'), prevDoc({ createdById: 'intruso-1', updatedById: 'intruso-1' })))
+          const seeded = await seededPrev()
+          await assertFails(setDoc(prevRef(db), { ...seeded, revision: 2, updatedAt: serverTimestamp(), updatedById: 'intruso-1' }))
+        })
+      }
+
+      it('anonimo nao le nem grava', async () => {
+        await seedPrev()
+        const db = testEnv.unauthenticatedContext().firestore()
+        await assertFails(getDoc(prevRef(db)))
+        await assertFails(getDocs(collection(db, 'controls')))
+        await assertFails(setDoc(prevRef(db, 'prev-outra'), prevDoc()))
+        const seeded = await seededPrev()
+        await assertFails(setDoc(prevRef(db), { ...seeded, revision: 2, updatedAt: serverTimestamp() }))
+      })
+    })
+  })
+
+  // ----------------------------------------------------------------
   describe('controlFupPrices (C4: precos do FUP por pedido, excecao D-2)', () => {
     const seedFup = (id = 'ped-9001', overrides = {}) =>
       seed((db) =>

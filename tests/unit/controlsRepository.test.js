@@ -861,3 +861,166 @@ describe('C9: listControlHistory', () => {
     expect(JSON.parse(window.localStorage.getItem('sq-comex-control-history'))).toHaveLength(3)
   })
 })
+
+// ---- Previsão (controle Consolidado sem processo): criar, editar e recusar nos caminhos de processo ----
+import { createPrevisionControl } from '../../src/services/controlsRepository'
+
+const newPrevision = (overrides = {}) => ({
+  schemaVersion: 1,
+  processId: null,
+  processRef: 'CON CN 901-26',
+  sheetName: 'CON CN 901-26',
+  status: 'previsao',
+  kind: 'CONSOLIDADO',
+  incoterm: 'FOB',
+  pod: '',
+  items: [{ id: 'd-1', order: 0, po: 'ALFA SEA 901-26', orderNumber: '9001', description: 'RESINA OMEGA', qtyKg: 1000, supplier: 'ALFA', source: 'dbcorp' }],
+  draft: { etd: '2030-03-11' },
+  packingList: [{ id: 'p1', po: 'ALFA SEA 901-26', netKg: null }],
+  operationalCosts: [],
+  insurance: { mode: 'auto' },
+  tariffs: {},
+  source: 'portal',
+  ...overrides,
+})
+
+describe('createPrevisionControl (Firestore)', () => {
+  it('grava controls/prev-<slug> rev 1 + controlHistory r1 (criacao, event previsao) na mesma transacao, sem chaves vazias', async () => {
+    const transaction = fakeTransaction(undefined)
+
+    const result = await createPrevisionControl(newPrevision(), ADMIN)
+
+    expect(result).toEqual({ id: 'prev-con-cn-901-26', revision: 1 })
+    expect(mockDoc).toHaveBeenCalledWith({}, 'controls', 'prev-con-cn-901-26')
+    expect(transaction.set).toHaveBeenCalledTimes(2)
+    const [controlCall, historyCall] = transaction.set.mock.calls
+    expect(controlCall[0]).toEqual({ path: 'controls/prev-con-cn-901-26' })
+    expect(controlCall[1]).toMatchObject({
+      processId: null,
+      status: 'previsao',
+      kind: 'CONSOLIDADO',
+      revision: 1,
+      createdAt: 'SERVER_TIMESTAMP',
+      updatedAt: 'SERVER_TIMESTAMP',
+      createdById: 'uid-1',
+      updatedById: 'uid-1',
+      createdByName: 'Admin Teste',
+    })
+    // `processId` vai como null (as rules exigem a chave), mas as demais opcionais vazias saem.
+    expect('pod' in controlCall[1]).toBe(false)
+    expect(Object.entries(controlCall[1]).filter(([, value]) => value === null).map(([key]) => key)).toEqual(['processId'])
+    expect(historyCall[0]).toEqual({ path: 'controlHistory/prev-con-cn-901-26__r1' })
+    expect(historyCall[1]).toMatchObject({ controlId: 'prev-con-cn-901-26', revision: 1, kind: 'criacao', event: 'previsao', summary: 'Previsão criada a partir dos pedidos do DBCorp', at: 'SERVER_TIMESTAMP' })
+  })
+
+  it('auditoria "Previsão de controle criada" sem nome, kg nem preço no texto', async () => {
+    fakeTransaction(undefined)
+    await createPrevisionControl(newPrevision(), ADMIN)
+    expect(mockCreateAuditEvent).toHaveBeenCalledTimes(1)
+    const event = mockCreateAuditEvent.mock.calls[0][0]
+    expect(event.action).toBe('Previsão de controle criada')
+    expect(event.target).not.toMatch(/1000|RESINA|ALFA/)
+  })
+
+  it('doc existente -> control/already-exists, sem gravar', async () => {
+    const transaction = fakeTransaction(controlData({ processId: null, status: 'previsao', kind: 'CONSOLIDADO' }))
+    await expect(createPrevisionControl(newPrevision(), ADMIN)).rejects.toMatchObject({ code: CONTROL_ALREADY_EXISTS_CODE })
+    expect(transaction.set).not.toHaveBeenCalled()
+    expect(mockCreateAuditEvent).not.toHaveBeenCalled()
+  })
+
+  it('recusa, antes do Firestore, o que não é previsão válida', async () => {
+    await expect(createPrevisionControl(newPrevision({ processId: 'proc-9' }), ADMIN)).rejects.toMatchObject({ code: CONTROL_INVALID_PATCH_CODE })
+    await expect(createPrevisionControl(newPrevision({ kind: 'FCL' }), ADMIN)).rejects.toMatchObject({ code: CONTROL_INVALID_PATCH_CODE })
+    await expect(createPrevisionControl(newPrevision({ status: 'historico' }), ADMIN)).rejects.toMatchObject({ code: CONTROL_INVALID_PATCH_CODE })
+    await expect(createPrevisionControl(newPrevision({ status: 'andamento' }), ADMIN)).rejects.toMatchObject({ code: CONTROL_INVALID_PATCH_CODE })
+    await expect(createPrevisionControl(newPrevision({ sheetName: '###', processRef: '###' }), ADMIN)).rejects.toMatchObject({ code: CONTROL_INVALID_PROCESS_ID_CODE })
+    await expect(createPrevisionControl(newPrevision({ items: 'lixo' }), ADMIN)).rejects.toMatchObject({ code: CONTROL_INVALID_PATCH_CODE })
+    expect(mockRunTransaction).not.toHaveBeenCalled()
+  })
+
+  it('sem usuário autenticado não grava', async () => {
+    mockAuth.currentUser = null
+    await expect(createPrevisionControl(newPrevision(), ADMIN)).rejects.toThrow(/autenticado/)
+    expect(mockRunTransaction).not.toHaveBeenCalled()
+  })
+})
+
+describe('Previsão: edição (Firestore)', () => {
+  const previsionData = (overrides = {}) =>
+    controlData({ processId: null, processRef: 'CON CN 901-26', sheetName: 'CON CN 901-26', status: 'previsao', kind: 'CONSOLIDADO', ...overrides })
+
+  it('updateControlEdits grava a previsão com revision + 1 e registro r4 (o doc segue sem processo)', async () => {
+    const transaction = fakeTransaction(previsionData())
+    const items = [{ id: 'd-1', order: 0, po: 'ALFA SEA 901-26', qtyKg: 900, source: 'dbcorp' }]
+
+    await expect(updateControlEdits('prev-con-cn-901-26', { items }, { expectedRevision: 3 }, ADMIN)).resolves.toEqual({ revision: 4 })
+
+    const [controlCall, historyCall] = transaction.set.mock.calls
+    expect(controlCall[1]).toMatchObject({ processId: null, status: 'previsao', revision: 4, items })
+    expect(historyCall[0]).toEqual({ path: 'controlHistory/prev-con-cn-901-26__r4' })
+  })
+
+  it('updateControl (draft.etd) funciona e revisão defasada vira conflito', async () => {
+    fakeTransaction(previsionData())
+    await expect(updateControl('prev-con-cn-901-26', { draft: { etd: '2030-04-01' } }, { expectedRevision: 3 }, ADMIN)).resolves.toEqual({ revision: 4 })
+    const transaction = fakeTransaction(previsionData({ revision: 5 }))
+    await expect(updateControl('prev-con-cn-901-26', { draft: { etd: '2030-04-01' } }, { expectedRevision: 3 }, ADMIN)).rejects.toMatchObject({ code: CONTROL_REVISION_CONFLICT_CODE })
+    expect(transaction.set).not.toHaveBeenCalled()
+  })
+
+  it('updateControlPtax também aceita a previsão', async () => {
+    fakeTransaction(previsionData())
+    await expect(updateControlPtax('prev-con-cn-901-26', { rate: 6, quotedAt: null, source: 'manual', marginPct: 5 }, { expectedRevision: 3 }, ADMIN)).resolves.toEqual({ revision: 4 })
+  })
+
+  it('histórico (processId nulo e status historico) continua recusado', async () => {
+    fakeTransaction(controlData({ processId: null, status: 'historico' }))
+    await expect(updateControl('outro', { draft: {} }, { expectedRevision: 3 }, ADMIN)).rejects.toMatchObject({ code: CONTROL_HISTORIC_READONLY_CODE })
+  })
+
+  it('o histórico da previsão é lido (prev- não é filtrado como hist-)', async () => {
+    mockGetDocs.mockResolvedValue({ docs: [] })
+    await listControlHistory('prev-con-cn-901-26')
+    expect(mockGetDocs).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('Previsão: id prev- recusado nos caminhos de processo', () => {
+  it('createControlFromProcess recusa processId prev-* antes do Firestore', async () => {
+    await expect(createControlFromProcess(newControl({ processId: 'prev-con-cn-901-26' }), ADMIN)).rejects.toMatchObject({ code: CONTROL_INVALID_PROCESS_ID_CODE })
+    expect(mockRunTransaction).not.toHaveBeenCalled()
+  })
+
+  it('createImportedControls recusa vinculado prev-* e previsão sem processo', async () => {
+    const row = (overrides) => ({ schemaVersion: 1, processId: null, processRef: 'TESTE SEA 001-26', sheetName: 'TS001-26', status: 'historico', kind: 'FCL', items: [], source: 'planilha', ...overrides })
+    await expect(createImportedControls([row({ processId: 'prev-abc', status: 'andamento' })], ADMIN)).rejects.toMatchObject({ code: CONTROL_INVALID_PROCESS_ID_CODE })
+    await expect(createImportedControls([row({ status: 'previsao', kind: 'CONSOLIDADO' })], ADMIN)).rejects.toMatchObject({ code: CONTROL_INVALID_PROCESS_ID_CODE })
+    expect(mockRunTransaction).not.toHaveBeenCalled()
+  })
+})
+
+describe('Previsão: fallback localStorage', () => {
+  beforeEach(() => {
+    state.configured = false
+  })
+
+  it('cria, recusa duplicado, atualiza com a trava de revisão e registra os eventos', async () => {
+    await expect(createPrevisionControl(newPrevision(), ADMIN)).resolves.toEqual({ id: 'prev-con-cn-901-26', revision: 1 })
+    await expect(createPrevisionControl(newPrevision(), ADMIN)).rejects.toMatchObject({ code: CONTROL_ALREADY_EXISTS_CODE })
+    expect(await getControl('prev-con-cn-901-26')).toMatchObject({ id: 'prev-con-cn-901-26', processId: null, status: 'previsao', revision: 1, createdById: 'local' })
+
+    await expect(updateControl('prev-con-cn-901-26', { draft: { etd: '2030-04-01' } }, { expectedRevision: 5 }, ADMIN)).rejects.toMatchObject({ code: CONTROL_REVISION_CONFLICT_CODE })
+    await expect(updateControl('prev-con-cn-901-26', { draft: { etd: '2030-04-01' } }, { expectedRevision: 1 }, ADMIN)).resolves.toEqual({ revision: 2 })
+    expect((await getControl('prev-con-cn-901-26')).draft.etd).toBe('2030-04-01')
+
+    const list = await listControlHistory('prev-con-cn-901-26')
+    expect(list.map((entry) => [entry.revision, entry.kind])).toEqual([[2, 'draft'], [1, 'criacao']])
+    expect(list[1].summary).toBe('Previsão criada a partir dos pedidos do DBCorp')
+  })
+
+  it('doc sem processo e status historico no fallback continua somente leitura', async () => {
+    window.localStorage.setItem('sq-comex-controls', JSON.stringify([{ id: 'x', processId: null, status: 'historico', revision: 1 }]))
+    await expect(updateControl('x', { draft: {} }, { expectedRevision: 1 }, ADMIN)).rejects.toMatchObject({ code: CONTROL_HISTORIC_READONLY_CODE })
+  })
+})

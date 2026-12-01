@@ -9,7 +9,8 @@ export const CONTROL_SCHEMA_VERSION = 1
 
 // Mesmos valores de `processCategoryOptions` (decisão 9). `dangerousGoods` é o selo DG, não é tipo.
 export const CONTROL_KINDS = [...processCategoryOptions]
-export const CONTROL_STATUSES = ['andamento', 'concluido', 'historico']
+// `previsao` = controle Consolidado sem processo (criado dos pedidos do DBCorp), editável e vinculável a um processo CON.
+export const CONTROL_STATUSES = ['andamento', 'concluido', 'historico', 'previsao']
 export const CONTROL_SOURCES = ['portal', 'planilha']
 export const CONTROL_PTAX_SOURCES = ['bcb', 'manual', 'planilha']
 // `auto` = "Estimado (0,02%)"; `manual` = "Negociado" (valor digitado, marca ✎).
@@ -19,7 +20,8 @@ export const CONTROL_CURRENCIES = ['USD', 'BRL']
 export const CONTROL_COST_BASES = ['container', 'shipment', 'cbm']
 // Origem de cada item: planilha (histórico) ou Chegadas (controle criado a partir do processo).
 // `manual` = item digitado no Controle (C3b); o "Atualizar" nunca o remove nem o sobrescreve.
-export const CONTROL_ITEM_SOURCES = ['planilha', 'chegadas', 'manual']
+// `dbcorp` = item da Previsão, vindo dos pedidos do DBCorp (PO, pedido, descrição e kg).
+export const CONTROL_ITEM_SOURCES = ['planilha', 'chegadas', 'manual', 'dbcorp']
 // Origem do PREÇO do item (C4): planilha importada, FUP do DBCorp ou digitado. Opcional, dentro do elemento do item
 // (as rules não inspecionam os elementos; validado só aqui).
 export const CONTROL_PRICE_SOURCES = ['planilha', 'fup', 'manual']
@@ -95,6 +97,7 @@ export const CONTROL_AUTHORING_FIELDS = [
 ]
 
 const HISTORIC_ID_PATTERN = /^hist-[a-z0-9-]{1,120}$/
+const PREVISION_ID_PATTERN = /^prev-[a-z0-9-]{1,120}$/
 const INCOTERM_PATTERN = /^[A-Z]{3}$/
 const DEADLINE_KEYS = ['blApproval', 'invPck', 'insuranceDocs', 'cargoReport']
 // Prazos (C5.4b): cada prazo guarda só o que foi REGISTRADO (`doneAt` = data de confirmação, `notApplicable`); ETD, ETA e
@@ -161,9 +164,9 @@ export function buildControlId(processId) {
   return typeof processId === 'string' && processId.trim() !== '' ? processId.trim() : null
 }
 
-// Histórico sem processo: `hist-<slug da aba>` (ex.: "SYN-001-26" -> "hist-syn-001-26"). -> id ou null.
-export function buildHistoricControlId(sheetName) {
-  const slug = String(sheetName ?? '')
+// Slug comum aos ids sem processo (`hist-` e `prev-`): sem acento, minúsculo, só [a-z0-9-], até 120.
+function slugifyControlName(name) {
+  return String(name ?? '')
     .normalize('NFD')
     .replace(/[̀-ͯ]/g, '')
     .toLowerCase()
@@ -171,12 +174,33 @@ export function buildHistoricControlId(sheetName) {
     .replace(/^-+|-+$/g, '')
     .slice(0, 120)
     .replace(/-+$/g, '')
+}
+
+// Histórico sem processo: `hist-<slug da aba>` (ex.: "SYN-001-26" -> "hist-syn-001-26"). -> id ou null.
+export function buildHistoricControlId(sheetName) {
+  const slug = slugifyControlName(sheetName)
   const id = `hist-${slug}`
   return slug !== '' && HISTORIC_ID_PATTERN.test(id) ? id : null
 }
 
 export function isHistoricControlId(controlId) {
   return typeof controlId === 'string' && HISTORIC_ID_PATTERN.test(controlId)
+}
+
+// Previsão sem processo: `prev-<slug do nome>` (ex.: "CON CN 901-26" -> "prev-con-cn-901-26"). -> id ou null.
+export function buildPrevisionControlId(name) {
+  const slug = slugifyControlName(name)
+  const id = `prev-${slug}`
+  return slug !== '' && PREVISION_ID_PATTERN.test(id) ? id : null
+}
+
+export function isPrevisionControlId(controlId) {
+  return typeof controlId === 'string' && PREVISION_ID_PATTERN.test(controlId)
+}
+
+// Previsão = controle sem processo em status `previsao` (o par `processId == null` + status vale também nas rules).
+export function isPrevisionControl(control) {
+  return Boolean(control) && control.status === 'previsao' && control.processId == null
 }
 
 function isPlainObject(value) {
@@ -209,6 +233,7 @@ function validateItem(item, index, errors) {
   if (!isOptionalText(item.description, 300)) errors.push(`${label}: descrição inválida.`)
   if (!isOptionalText(item.ncm, 20)) errors.push(`${label}: NCM inválido.`)
   if (!isOptionalText(item.orderNumber, 20)) errors.push(`${label}: número do pedido inválido.`)
+  if (!isOptionalText(item.supplier, 80)) errors.push(`${label}: fornecedor inválido.`)
   if (!isOptionalText(item.processItemId, 128)) errors.push(`${label}: processItemId inválido.`)
   if (item.source != null && !CONTROL_ITEM_SOURCES.includes(item.source)) errors.push(`${label}: origem inválida.`)
   if (item.priceSource != null && !CONTROL_PRICE_SOURCES.includes(item.priceSource)) errors.push(`${label}: origem do preço inválida.`)
@@ -315,7 +340,8 @@ export function validateControlDraft(control) {
       errors.push('Controle vinculado a processo deve estar "andamento" ou "concluido".')
     }
   } else if (processId === null) {
-    if (status !== 'historico') errors.push('Controle sem processo deve ser "historico".')
+    if (status !== 'historico' && status !== 'previsao') errors.push('Controle sem processo deve ser "historico" ou "previsao".')
+    if (status === 'previsao' && control.kind !== 'CONSOLIDADO') errors.push('Previsão só existe para o tipo Consolidado.')
   } else {
     errors.push('processId deve ser texto ou null.')
   }

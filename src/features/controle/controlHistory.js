@@ -54,6 +54,12 @@ const CREATION_SUMMARY = {
   criacao: 'Controle criado a partir do processo em Chegadas',
   importacao: 'Criado pela importação da planilha',
 }
+// Resumo por evento (campo `event` do registro): a Previsão não nasce de um processo e o vínculo regrava a Previsão sem alteração visível.
+const EVENT_SUMMARY = {
+  previsao: 'Previsão criada a partir dos pedidos do DBCorp',
+  vinculoPrevisao: 'Controle criado a partir da previsão (pedidos do DBCorp)',
+  previsaoVinculada: 'Previsão vinculada ao processo de Chegadas',
+}
 
 export function historyIdFor(controlId, revision) {
   return `${controlId}__r${revision}`
@@ -346,7 +352,7 @@ export function diffControls(before, after) {
 // Registro (sem `at`: o repositório põe o carimbo do servidor). `before` nulo = criação/importação (só o resumo, sem linhas).
 export function buildHistoryEntry({ controlId, revision, kind, auto = false, event, before = null, after = null, actor = {} } = {}) {
   const creation = kind === 'criacao' || kind === 'importacao'
-  const diff = creation ? { summary: CREATION_SUMMARY[kind], changes: [], truncated: false } : diffControls(before, after)
+  const diff = creation ? { summary: EVENT_SUMMARY[event] ?? CREATION_SUMMARY[kind], changes: [], truncated: false } : diffControls(before, after)
   const finalKind = kind ?? inferHistoryKind(before, after)
   const entry = {
     schemaVersion: HISTORY_SCHEMA_VERSION,
@@ -354,7 +360,7 @@ export function buildHistoryEntry({ controlId, revision, kind, auto = false, eve
     revision,
     kind: finalKind,
     auto: auto === true,
-    summary: diff.summary || FALLBACK_SUMMARY[finalKind] || 'Controle gravado',
+    summary: diff.summary || EVENT_SUMMARY[event] || FALLBACK_SUMMARY[finalKind] || 'Controle gravado',
     changes: diff.changes,
     truncated: diff.truncated,
     actorId: actor?.uid,
