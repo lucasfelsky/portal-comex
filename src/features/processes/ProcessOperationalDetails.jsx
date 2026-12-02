@@ -26,7 +26,7 @@ import {
   isLegacyDuimpRegisteredWithoutDate,
   isLegacyParameterizedWithoutDate,
 } from './arrivalCustoms'
-import { isMaritimeCategory, isAirCategory } from './processCategories'
+import { isMaritimeCategory, isAirCategory, isLclDtaTransit } from './processCategories'
 import { hasReceiptDivergence } from './receiptDivergence'
 import VesselTrackingButton from './VesselTrackingButton'
 import { getVesselTrackingTarget } from './vesselTracking'
@@ -176,7 +176,8 @@ export function hasArrivalDetails(process) {
 
   const hasArrival = hasArrivalSignal(process)
   const hasDtaContent =
-    isAir && (process?.dtaStatus || process?.dtaLoadingScheduledAt || process?.dtaArrivalAtItajai)
+    (isAir || isLclDtaTransit(process)) &&
+    (process?.dtaStatus || process?.dtaLoadingScheduledAt || process?.dtaArrivalAtItajai)
 
   return Boolean(hasArrival || process?.ceMercante || process?.ceHouse || process?.terminalName || hasDtaContent)
 }
@@ -662,6 +663,7 @@ export function ProcessTransitDetails({ process, showEmptyPlaceholder = false, e
 export function ProcessArrivalDetails({ process, step, placeholderStep, showEmptyPlaceholder = false }) {
   const isMaritime = isMaritimeCategory(process?.category)
   const isAir = isAirCategory(process?.category)
+  const showDta = isAir || isLclDtaTransit(process)
 
   if (!hasArrivalDetails(process)) {
     return showEmptyPlaceholder && (isMaritime || isAir) ? (
@@ -693,11 +695,12 @@ export function ProcessArrivalDetails({ process, step, placeholderStep, showEmpt
         {process?.ceMercante ? <DetailRow label="CE Mercante">{process.ceMercante}</DetailRow> : null}
         {process?.ceHouse ? <DetailRow label="CE house">{process.ceHouse}</DetailRow> : null}
         {process?.terminalName ? <DetailRow label="Terminal / armazém">{process.terminalName}</DetailRow> : null}
-        {isAir && process?.dtaStatus ? <DetailRow label="DTA">{process.dtaStatus}</DetailRow> : null}
-        {isAir && process?.dtaLoadingScheduledAt ? (
+        {process?.berthPort ? <DetailRow label="Porto de atracação">{process.berthPort}</DetailRow> : null}
+        {showDta && process?.dtaStatus ? <DetailRow label="DTA">{process.dtaStatus}</DetailRow> : null}
+        {showDta && process?.dtaLoadingScheduledAt ? (
           <DetailRow label="Carregamento DTA">{formatDateTime(process.dtaLoadingScheduledAt)}</DetailRow>
         ) : null}
-        {isAir && process?.dtaArrivalAtItajai ? (
+        {showDta && process?.dtaArrivalAtItajai ? (
           <DetailRow label="Chegada prevista em Itajaí">{formatDateTime(process.dtaArrivalAtItajai)}</DetailRow>
         ) : null}
         {hasArrival ? (

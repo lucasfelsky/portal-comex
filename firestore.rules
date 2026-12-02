@@ -263,6 +263,8 @@ service cloud.firestore {
         'berthedAt', 'arrivedAt', 'ceMercante', 'ceHouse', 'terminalName',
         'freeTimeDays', 'demurrageDailyRateUsd', 'cargoPresenceInformedAt',
         'migratedApproxFields',
+        // LCL com DTA: porto de atracacao (so LCL) quando difere do destino.
+        'berthPort',
         // F17.3b: DUIMP completa, conferencia, exigencia.
         'duimpNumber', 'duimpRegisteredAt', 'parameterizedAt',
         'customsInspectionScheduledAt', 'customsRequirement',

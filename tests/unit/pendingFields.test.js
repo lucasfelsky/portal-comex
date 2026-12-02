@@ -505,6 +505,12 @@ describe('getPendingFields - chegada/CE/free time/presenca (F17.3a)', () => {
     expect(getPendingFields(fcl).map((f) => f.id)).not.toContain('ceHouse')
   })
 
+  it('LCL sem berthPort (campo opcional) nao tem pendencia berthPort', () => {
+    const lcl = arrivedMaritimeProcess({ category: 'LCL', masterBl: '', houseBl: 'HBL-1', berthPort: '' })
+    expect(getPendingFields(lcl).map((f) => f.id)).not.toContain('berthPort')
+    expect(PENDING_FIELD_RULES.map((rule) => rule.id)).not.toContain('berthPort')
+  })
+
   it('maritimo sem terminalName -> pendencia', () => {
     const process = arrivedMaritimeProcess({ terminalName: '' })
     expect(getPendingFields(process).map((f) => f.id)).toContain('terminalName')

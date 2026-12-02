@@ -53,6 +53,7 @@ import {
 import {
   isMaritimeCategory,
   isAirCategory,
+  isLclDtaTransit,
 } from '../features/processes/processCategories'
 import { isCollectionReleased } from '../features/processes/deriveProcessStatus'
 import { projectProcessesForViewer } from '../features/processes/customsVisibility'
@@ -205,6 +206,7 @@ const emptyDraft = () => ({
   // F17.2a (D-1): identificacao, carga por modal, embarque e transito.
   supplierName: '',
   originLocation: '',
+  berthPort: '',
   incoterm: '',
   forwarderName: '',
   unNumber: '',
@@ -470,17 +472,26 @@ function sanitizeDraft(currentDraft, overrides = {}) {
     : null
 
   if (isMaritimeCategory(draft.category)) {
+    // LCL que atraca em porto diferente do destino segue por DTA: o fluxo de
+    // DTA so' e' mantido com atracacao (mesmo gating do aereo, sem travar a
+    // presenca de carga).
+    const keepsDta = isLclDtaTransit(draft)
     const next = {
       ...draft,
       arrived: false,
       arrivedAt: '',
-      dtaStatus: '',
-      dtaLoadingScheduledAt: '',
-      dtaArrivalAtItajai: '',
+    }
+    if (!keepsDta) {
+      next.dtaStatus = ''
+      next.dtaLoadingScheduledAt = ''
+      next.dtaArrivalAtItajai = ''
     }
     if (!hasArrivalSignal(next)) {
       return {
         ...next,
+        dtaStatus: '',
+        dtaLoadingScheduledAt: '',
+        dtaArrivalAtItajai: '',
         cargoPresenceInformed: false,
         cargoPresenceInformedAt: '',
         ...sanitizeCustomsWithoutArrival(next),
@@ -488,6 +499,10 @@ function sanitizeDraft(currentDraft, overrides = {}) {
         collectionWindows: [],
         collectionScheduledAt: '',
       }
+    }
+    if (keepsDta && !isDtaLoadingScheduled(next.dtaStatus)) {
+      next.dtaLoadingScheduledAt = ''
+      next.dtaArrivalAtItajai = ''
     }
     return sanitizeCustoms(next, incomingWindows)
   }
@@ -832,7 +847,7 @@ export default function ProcessesPage() {
             (!item.collectionStatus || !keepsCollectionSchedule(item.collectionStatus))) ||
           (operationFilter === 'Coleta agendada' && keepsCollectionSchedule(item.collectionStatus)) ||
           (operationFilter === 'DTA em andamento' &&
-            isAirCategory(item.category) &&
+            (isAirCategory(item.category) || isLclDtaTransit(item)) &&
             hasArrivalSignal(item) &&
             item.dtaStatus &&
             !isDtaTransitCompleted(item.dtaStatus)) ||
@@ -1176,6 +1191,7 @@ export default function ProcessesPage() {
           'dtaStatus',
           'dtaLoadingScheduledAt',
           'dtaArrivalAtItajai',
+          'berthPort',
         ].includes(field)
       ) {
         return sanitizeDraft(current, { [field]: value })

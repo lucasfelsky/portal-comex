@@ -147,6 +147,8 @@ vi.mock('../../src/features/processes/processCategories', () => ({
   // Espelha src/features/processes/processCategories.js (L37): so AEREO e' aereo.
   isMaritimeCategory: (c) => c === 'FCL' || c === 'LCL' || c === 'CONSOLIDADO',
   isAirCategory: (c) => c === 'AEREO',
+  // LCL com DTA (berthPort != destination): estes testes nao usam berthPort.
+  isLclDtaTransit: () => false,
   shouldShowContainerQuantity: () => false,
 }))
 vi.mock('../../src/utils/collectionWindows', () => ({

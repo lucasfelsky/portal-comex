@@ -416,6 +416,71 @@ describe('F4d - formulario como modal (ProcessForm direto)', () => {
     }
   })
 
+  describe('LCL com DTA - Porto de atracação e bloco DTA', () => {
+    // Portos ficticios; o bloco DTA so' aparece com porto != destino e atracacao.
+    async function openArrivalStep(draft) {
+      const user = userEvent.setup()
+      const view = renderForm({ draft })
+      await user.click(within(stepper()).getByRole('button', { name: /Chegada e liberação/ }))
+      return { ...view, user, el: dialog() }
+    }
+    const lclDraft = (overrides = {}) =>
+      makeDraft({
+        category: 'LCL',
+        containers: [],
+        destination: 'Porto Beta',
+        berthPort: 'Porto Alfa',
+        berthed: true,
+        berthedAt: '2026-10-20T08:00',
+        ...overrides,
+      })
+
+    it('o campo "Porto de atracação" aparece so em LCL e dispara onDraftChange', async () => {
+      const { el, user, onDraftChange } = await openArrivalStep(lclDraft({ berthPort: '' }))
+      const input = within(el).getByLabelText(/Porto de atracação/)
+      expect(within(el).getByText(/segue por DTA até o destino/)).toBeInTheDocument()
+      await user.type(input, 'P')
+      expect(onDraftChange).toHaveBeenCalledWith('berthPort', 'P')
+    })
+
+    it.each(['FCL', 'CONSOLIDADO'])('%s nao mostra o campo "Porto de atracação"', async (category) => {
+      const { el } = await openArrivalStep(lclDraft({ category, berthPort: 'Porto Alfa' }))
+      expect(within(el).queryByLabelText(/Porto de atracação/)).toBeNull()
+      expect(within(el).queryByText('DTA')).toBeNull()
+    })
+
+    it('LCL com porto diferente do destino e atracacao mostra o select DTA', async () => {
+      const { el } = await openArrivalStep(lclDraft())
+      expect(within(el).getByText('DTA')).toBeInTheDocument()
+    })
+
+    it('LCL com DTA "Carregamento Programado" mostra as duas previsoes', async () => {
+      const { el } = await openArrivalStep(lclDraft({ dtaStatus: 'Carregamento Programado' }))
+      expect(within(el).getByLabelText(/Previsão do carregamento da DTA/)).toBeInTheDocument()
+      expect(within(el).getByLabelText(/Previsão de chegada em Itajaí/)).toBeInTheDocument()
+    })
+
+    it('LCL sem porto, com porto igual ao destino ou sem atracacao nao mostra o select DTA', async () => {
+      for (const overrides of [
+        { berthPort: '' },
+        { berthPort: 'porto beta' },
+        { berthed: false, berthedAt: '' },
+      ]) {
+        const { el, unmount } = await openArrivalStep(lclDraft(overrides))
+        expect(within(el).queryByText('DTA')).toBeNull()
+        unmount()
+      }
+    })
+
+    it('AEREO continua mostrando o select DTA depois da chegada', async () => {
+      const { el } = await openArrivalStep(
+        makeDraft({ category: 'AEREO', containers: [], arrived: true, arrivedAt: '2026-10-20T08:00' })
+      )
+      expect(within(el).getByText('DTA')).toBeInTheDocument()
+      expect(within(el).queryByLabelText(/Porto de atracação/)).toBeNull()
+    })
+  })
+
   it('CONSOLIDADO: POs no passo Identificacao e PO por item no passo Itens', async () => {
     const user = userEvent.setup()
     renderForm({

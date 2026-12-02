@@ -166,6 +166,7 @@
       "archivedBy",
       "arrived",
       "arrivedAt",
+      "berthPort",
       "berthed",
       "berthedAt",
       "cargoPresenceInformed",
