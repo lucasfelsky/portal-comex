@@ -8,7 +8,7 @@ import {
   isLegacyCargoPresenceWithoutDate,
 } from './arrivalCustoms'
 import { isDtaLoadingScheduledStatus, isDtaTransitCompletedStatus } from './processStatus'
-import { isMaritimeCategory, isAirCategory } from './processCategories'
+import { isMaritimeCategory, isAirCategory, isLclDtaTransit } from './processCategories'
 import { getFieldA11yProps, getFieldErrorId } from '../../utils/fieldErrors'
 import PendingFieldHint from './PendingFieldHint'
 import { usePendingAttrs } from './processFormContext'
@@ -17,7 +17,8 @@ import { usePendingAttrs } from './processFormContext'
 // com DATA, CE/terminal/free time e presenca de carga com data. Substitui os
 // checkboxes "Atracou?"/"Chegou?" do antigo passo "Fluxo operacional"
 // (D-10). Imports permitidos (D-11): `react` (implicito via JSX), SelectField,
-// `./arrivalCustoms`, `./processStatus` (so' os 2 helpers de DTA), `./processCategories`.
+// `./arrivalCustoms`, `./processStatus` (so' os 2 helpers de DTA), `./processCategories`
+// (incl. `isLclDtaTransit`, LCL que atraca em outro porto e segue por DTA).
 // UX-6b-1: grupo "Chegada" (Atracação/Chegada|Terminal, CE Mercante|CE
 // house, DTA, Presença|`extraField`) em `.form-group`/`.form-grid`. O grupo
 // "Free time" (hint corrigido, D3) foi extraido para `ProcessFreeTimeFields`
@@ -128,10 +129,24 @@ export default function ProcessArrivalFields({ draft, onDraftChange, dtaStatusOp
               <PendingFieldHint field="ceHouse" />
             </label>
           ) : null}
+          {draft.category === 'LCL' ? (
+            <label className="field">
+              <span>Porto de atracação (opcional)</span>
+              <input
+                className="text-input"
+                type="text"
+                value={draft.berthPort ?? ''}
+                onChange={(event) => onDraftChange('berthPort', event.target.value)}
+              />
+              <small className="field-hint">
+                Preencha se a carga atraca em outro porto e segue por DTA até o destino
+              </small>
+            </label>
+          ) : null}
         </div>
       ) : null}
 
-      {isAir && hasArrival ? (
+      {(isAir || isLclDtaTransit(draft)) && hasArrival ? (
         <>
           <label className="field">
             <span>DTA</span>

@@ -278,7 +278,7 @@ describe('buildProcessDraftFromErpShipment', () => {
     const text = JSON.stringify(candidates)
     for (const sentinel of FINANCIAL_SENTINEL_STRINGS) expect(text).not.toContain(sentinel)
     const allowlist = expectedCounts.firestoreAllowlists.isAdminProcessFields
-    expect(allowlist).toHaveLength(81)
+    expect(allowlist).toHaveLength(82)
     for (const candidate of candidates) {
       expect(Object.keys(candidate.process).sort(), candidate.key).toEqual([...ERP_DRAFT_PROCESS_KEYS].sort())
       for (const key of Object.keys(candidate.process)) expect(allowlist, key).toContain(key)

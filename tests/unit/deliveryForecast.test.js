@@ -14,8 +14,10 @@ import {
   getEstimatedDeliveryDate,
   getAutomaticEstimatedDeliveryDate,
   countBusinessDaysBetween,
+  DTA_TRANSIT_BUSINESS_DAYS,
 } from '../../src/utils/deliveryForecast'
 import { DEFAULT_FORECAST_SETTINGS } from '../../src/utils/deliveryForecast'
+import { isLclDtaTransit } from '../../src/features/processes/processCategories'
 
 describe('getScheduledCollectionDeliveryDate (PR #12)', () => {
   it('usa collectionScheduledAt legado quando presente', () => {
@@ -310,6 +312,121 @@ describe('getAutomaticEstimatedDeliveryDate - previsao rolante usa o sinal de at
       settings
     )
     expect(date < '2021-01-01').toBe(true)
+  })
+})
+
+// LCL que atraca em porto diferente do destino e segue por DTA: previsao =
+// atracacao (ou ETA) + 15 dias uteis. Portos ficticios; "Navegantes" so' por
+// ser chave de regra default (coleta agendada / corte 14h).
+describe('getAutomaticEstimatedDeliveryDate - LCL com DTA (15 dias uteis)', () => {
+  // 2026-08-03 e' segunda-feira; +15 uteis (sem feriado em agosto) = 2026-08-24.
+  const BERTHED_MONDAY = '2026-08-03T10:30'
+  const LCL_DTA = {
+    category: 'LCL',
+    destination: 'Navegantes',
+    berthPort: 'Porto Alfa',
+    eta: '2026-07-30',
+    berthedAt: BERTHED_MONDAY,
+  }
+  const auto = (process, settings = DEFAULT_FORECAST_SETTINGS) =>
+    getAutomaticEstimatedDeliveryDate(process, process.category, settings)
+
+  it('a) porto diferente do destino + atracacao => atracacao + 15 uteis', () => {
+    expect(isLclDtaTransit(LCL_DTA)).toBe(true)
+    expect(auto(LCL_DTA)).toBe('2026-08-24')
+  })
+
+  it('b) sem atracacao a base e a ETA', () => {
+    expect(auto({ ...LCL_DTA, berthedAt: '', eta: '2026-08-03' })).toBe('2026-08-24')
+  })
+
+  it('b2) sem atracacao e sem ETA nao calcula', () => {
+    expect(auto({ ...LCL_DTA, berthedAt: '', eta: '' })).toBe('')
+  })
+
+  it('c) porto igual ao destino (acento/caixa diferentes) segue a regra atual (ETA + 7)', () => {
+    const process = { ...LCL_DTA, destination: 'Itapoá', berthPort: 'ITAPOA' }
+    expect(isLclDtaTransit(process)).toBe(false)
+    expect(auto(process)).toBe('2026-08-10')
+    expect(isLclDtaTransit({ ...LCL_DTA, destination: 'Porto Beta', berthPort: '  porto beta ' })).toBe(false)
+  })
+
+  it('c2) destino vazio com porto preenchido dispara a regra', () => {
+    expect(isLclDtaTransit({ ...LCL_DTA, destination: '' })).toBe(true)
+  })
+
+  it('d) porto vazio segue a regra atual (ETA + 7)', () => {
+    expect(auto({ ...LCL_DTA, berthPort: '' })).toBe('2026-08-10')
+    expect(auto({ ...LCL_DTA, berthPort: '   ' })).toBe('2026-08-10')
+    const { berthPort: _omitted, ...withoutBerthPort } = LCL_DTA
+    expect(auto(withoutBerthPort)).toBe('2026-08-10')
+  })
+
+  it('e) feriado nacional dentro da janela nao conta (20/11)', () => {
+    // segunda 2026-11-09 + 15 uteis: sem o feriado seria 2026-11-30.
+    expect(auto({ ...LCL_DTA, berthedAt: '2026-11-09T08:00', eta: '2026-11-05' })).toBe('2026-12-01')
+    // segunda 2026-12-07 + 15 uteis: 25/12 nao conta.
+    expect(auto({ ...LCL_DTA, berthedAt: '2026-12-07T08:00', eta: '2026-12-03' })).toBe('2026-12-29')
+  })
+
+  it.each(['FCL', 'AEREO', 'CONSOLIDADO'])('f) %s com berthPort preenchido ignora o helper', (category) => {
+    const process = { ...LCL_DTA, category }
+    const { berthPort: _omitted, ...withoutBerthPort } = process
+    expect(isLclDtaTransit(process)).toBe(false)
+    expect(auto(process)).toBe(auto(withoutBerthPort))
+  })
+
+  it.each([
+    ['collectionScheduledAt (legado)', { collectionScheduledAt: '2026-08-26T08:00:00-03:00' }, '2026-08-26'],
+    ['collectionWindows[0] (novo)', { collectionWindows: [{ scheduledAt: '2026-08-26T08:00:00-03:00' }] }, '2026-08-26'],
+    ['legado depois do corte das 14h', { collectionScheduledAt: '2026-08-26T15:00:00-03:00' }, '2026-08-27'],
+    ['janela nova depois do corte das 14h', { collectionWindows: [{ scheduledAt: '2026-08-26T15:00:00-03:00' }] }, '2026-08-27'],
+  ])('g) coleta agendada prevalece sobre os 15 dias - %s', (_label, schedule, expected) => {
+    expect(auto({ ...LCL_DTA, collectionStatus: 'Coleta Agendada', ...schedule })).toBe(expected)
+  })
+
+  it('h) override manual vence antes da coleta agendada e e ignorado dali em diante', () => {
+    const process = {
+      ...LCL_DTA,
+      warehouseDeliveryDateOverride: '2026-09-30',
+      collectionScheduledAt: '2026-08-26T08:00:00-03:00',
+    }
+    const estimate = (collectionStatus) =>
+      getEstimatedDeliveryDate({ ...process, collectionStatus }, 'LCL', DEFAULT_FORECAST_SETTINGS)
+
+    expect(estimate('Coleta Pendente')).toBe('2026-09-30')
+    expect(estimate('')).toBe('2026-09-30')
+    expect(estimate('Coleta Agendada')).toBe('2026-08-26')
+  })
+
+  it('i) dtaArrivalAtItajai nao entra no calculo', () => {
+    const withDta = {
+      ...LCL_DTA,
+      dtaStatus: 'Carregamento Programado',
+      dtaLoadingScheduledAt: '2026-08-10T08:00',
+      dtaArrivalAtItajai: '2026-09-15T08:00',
+    }
+    expect(auto(withDta)).toBe(auto(LCL_DTA))
+    expect(auto(withDta)).toBe('2026-08-24')
+  })
+
+  it('j) DTA_TRANSIT_BUSINESS_DAYS e 15', () => {
+    expect(DTA_TRANSIT_BUSINESS_DAYS).toBe(15)
+  })
+
+  it('k) os 15 dias vencem a previsao rolante quando o admin aplica o rolling ao LCL', () => {
+    const settings = {
+      ...DEFAULT_FORECAST_SETTINGS,
+      rollingCustoms: {
+        ...DEFAULT_FORECAST_SETTINGS.rollingCustoms,
+        appliesTo: ['FCL', 'CONSOLIDADO', 'LCL'],
+      },
+    }
+    expect(auto(LCL_DTA, settings)).toBe('2026-08-24')
+  })
+
+  it('a previsao nunca fica antes da ETA', () => {
+    expect(auto({ ...LCL_DTA, eta: '2026-12-31' })).toBe('2026-12-31')
   })
 })
 

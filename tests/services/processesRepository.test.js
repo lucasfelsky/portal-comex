@@ -1168,6 +1168,130 @@ describe('F17.2d-2 - searchProcesses mascarado (AD-1)', () => {
 })
 
 // F17.3a (D-14): chegada com data, CE/terminal/free time, presenca de carga.
+// LCL com DTA: porto de atracacao (so LCL) diferente do destino mantem o fluxo
+// de DTA depois da atracacao. Portos ficticios.
+describe('LCL com DTA - berthPort e fluxo de DTA', () => {
+  const lclDta = (overrides = {}) =>
+    baseMaritimeProcess({
+      category: 'LCL',
+      destination: 'Navegantes',
+      berthPort: 'Porto Alfa',
+      berthed: false,
+      berthedAt: '2026-01-10T10:00',
+      ...overrides,
+    })
+
+  it('LCL grava berthPort com trim', async () => {
+    await saveProcess(lclDta({ berthPort: '  Porto Alfa  ' }))
+    expect(mockSetDoc.mock.calls[0][1].berthPort).toBe('Porto Alfa')
+  })
+
+  it.each(['FCL', 'CONSOLIDADO', 'AEREO'])('%s zera berthPort', async (category) => {
+    await saveProcess(lclDta({ category, arrived: true }))
+    expect(mockSetDoc.mock.calls[0][1].berthPort).toBe('')
+  })
+
+  it('processo sem berthPort grava string vazia', async () => {
+    await saveProcess(baseMaritimeProcess({ category: 'LCL' }))
+    expect(mockSetDoc.mock.calls[0][1].berthPort).toBe('')
+  })
+
+  it('LCL com gatilho + atracacao mantem dtaStatus canonicalizado', async () => {
+    const saved = await saveProcess(
+      lclDta({ dtaStatus: 'Concedida, aguardando programacao de carregamento' })
+    )
+    const payload = mockSetDoc.mock.calls[0][1]
+    expect(payload.dtaStatus).toBe('Concedida, aguardando programação de carregamento')
+    expect(saved.dtaStatus).toBe('Concedida, aguardando programação de carregamento')
+  })
+
+  it('LCL com gatilho mantem as datas da DTA so com "Carregamento Programado"', async () => {
+    await saveProcess(
+      lclDta({
+        dtaStatus: 'Carregamento Programado',
+        dtaLoadingScheduledAt: '2026-01-12T08:00',
+        dtaArrivalAtItajai: '2026-01-14T08:00',
+      })
+    )
+    const scheduled = mockSetDoc.mock.calls[0][1]
+    expect(scheduled.dtaStatus).toBe('Carregamento Programado')
+    expect(scheduled.dtaLoadingScheduledAt).toBe('2026-01-12T08:00')
+    expect(scheduled.dtaArrivalAtItajai).toBe('2026-01-14T08:00')
+
+    await saveProcess(
+      lclDta({
+        dtaStatus: 'Chegada confirmada',
+        dtaLoadingScheduledAt: '2026-01-12T08:00',
+        dtaArrivalAtItajai: '2026-01-14T08:00',
+      })
+    )
+    const confirmed = mockSetDoc.mock.calls[1][1]
+    expect(confirmed.dtaStatus).toBe('Chegada confirmada')
+    expect(confirmed.dtaLoadingScheduledAt).toBe('')
+    expect(confirmed.dtaArrivalAtItajai).toBe('')
+  })
+
+  it('LCL sem gatilho (porto vazio ou igual ao destino) zera a DTA', async () => {
+    const dta = {
+      dtaStatus: 'Carregamento Programado',
+      dtaLoadingScheduledAt: '2026-01-12T08:00',
+      dtaArrivalAtItajai: '2026-01-14T08:00',
+    }
+    await saveProcess(lclDta({ ...dta, berthPort: '' }))
+    await saveProcess(lclDta({ ...dta, berthPort: 'NAVEGANTES' }))
+
+    for (const [, payload] of mockSetDoc.mock.calls) {
+      expect(payload.dtaStatus).toBe('')
+      expect(payload.dtaLoadingScheduledAt).toBe('')
+      expect(payload.dtaArrivalAtItajai).toBe('')
+    }
+  })
+
+  it('LCL com gatilho mas sem atracacao zera a DTA', async () => {
+    await saveProcess(
+      lclDta({
+        berthedAt: '',
+        berthed: false,
+        dtaStatus: 'Carregamento Programado',
+        dtaLoadingScheduledAt: '2026-01-12T08:00',
+        dtaArrivalAtItajai: '2026-01-14T08:00',
+      })
+    )
+    const payload = mockSetDoc.mock.calls[0][1]
+    expect(payload.dtaStatus).toBe('')
+    expect(payload.dtaLoadingScheduledAt).toBe('')
+    expect(payload.dtaArrivalAtItajai).toBe('')
+  })
+
+  it('FCL com berthPort e DTA continua zerando a DTA (regressao)', async () => {
+    await saveProcess(
+      lclDta({ category: 'FCL', dtaStatus: 'Chegada confirmada' })
+    )
+    expect(mockSetDoc.mock.calls[0][1].dtaStatus).toBe('')
+  })
+
+  it('o fluxo de DTA nao trava a presenca de carga do LCL', async () => {
+    await saveProcess(
+      lclDta({
+        dtaStatus: 'Aguardando registro',
+        cargoPresenceInformed: true,
+        cargoPresenceInformedAt: '2026-01-11T08:00',
+      })
+    )
+    const payload = mockSetDoc.mock.calls[0][1]
+    expect(payload.cargoPresenceInformed).toBe(true)
+    expect(payload.cargoPresenceInformedAt).toBe('2026-01-11T08:00')
+  })
+
+  it('listProcesses normaliza docs legados sem berthPort para vazio', async () => {
+    mockGetDocs.mockResolvedValue({
+      docs: [{ id: 'legado', data: () => ({ id: 'legado', name: 'x', category: 'LCL' }) }],
+    })
+    const [item] = await listProcesses()
+    expect(item.berthPort).toBe('')
+  })
+})
+
 describe('F17.3a - chegada com data / CE / free time / presenca', () => {
   it('(a) FCL salva berthedAt -> payload/retorno com berthed: true', async () => {
     const saved = await saveProcess(

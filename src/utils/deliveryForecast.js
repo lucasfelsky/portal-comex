@@ -1,4 +1,4 @@
-import { isMaritimeCategory } from '../features/processes/processCategories'
+import { isLclDtaTransit, isMaritimeCategory } from '../features/processes/processCategories'
 import { hasArrivalSignal } from '../features/processes/arrivalCustoms'
 
 function pad(value) {
@@ -13,6 +13,10 @@ const DEFAULT_CATEGORY_BUSINESS_DAYS = {
   AEREO: 10,
   CONSOLIDADO: 5,
 }
+
+// LCL que atraca em porto diferente do destino e segue por DTA: previsao de
+// entrega = atracacao (ou ETA, sem atracacao) + 15 dias uteis.
+export const DTA_TRANSIT_BUSINESS_DAYS = 15
 
 const DEFAULT_ROLLING_CUSTOMS = Object.freeze({
   enabled: true,
@@ -347,6 +351,16 @@ export function getAutomaticEstimatedDeliveryDate(processOrEta, category, settin
     const scheduledCollectionDate = getScheduledCollectionDeliveryDate(processOrEta, settings)
     if (scheduledCollectionDate) {
       return ensureDeliveryNotBeforeEta(scheduledCollectionDate, processOrEta.eta)
+    }
+
+    if (isLclDtaTransit(processOrEta)) {
+      const berthedDate = parseDate(String(processOrEta.berthedAt ?? '').slice(0, 10))
+      const dtaBaseDate = berthedDate ?? parseDate(processOrEta.eta)
+      if (!dtaBaseDate) return ''
+      return ensureDeliveryNotBeforeEta(
+        toDateKey(addBusinessDays(dtaBaseDate, DTA_TRANSIT_BUSINESS_DAYS)),
+        processOrEta.eta
+      )
     }
 
     if (shouldUseRollingCustomsForecast(processOrEta, settings)) {

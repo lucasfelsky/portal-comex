@@ -56,7 +56,7 @@ import {
   getPurchaseOrderSearchTerms,
   normalizeItemPoNumber,
 } from '../features/processes/purchaseOrders'
-import { isRestrictedCategory } from '../features/processes/processCategories'
+import { isLclDtaTransit, isRestrictedCategory } from '../features/processes/processCategories'
 import { normalizeDocumentIndex } from '../features/processes/processDocuments'
 import {
   INCOTERM_OPTIONS,
@@ -184,6 +184,7 @@ const processSeed = [
     dtaStatus: '',
     dtaLoadingScheduledAt: '',
     dtaArrivalAtItajai: '',
+    berthPort: '',
     updatedAt: new Date().toISOString(),
     processStatus: 'Aguardando Embarque',
     containerQuantity: 1,
@@ -219,6 +220,7 @@ const processSeed = [
     dtaStatus: '',
     dtaLoadingScheduledAt: '',
     dtaArrivalAtItajai: '',
+    berthPort: '',
     updatedAt: new Date().toISOString(),
     processStatus: 'Embarcou',
     containerQuantity: 0,
@@ -251,6 +253,7 @@ const processSeed = [
     dtaStatus: '',
     dtaLoadingScheduledAt: '',
     dtaArrivalAtItajai: '',
+    berthPort: '',
     updatedAt: new Date().toISOString(),
     processStatus: 'Aguardando atracação',
     containerQuantity: 2,
@@ -399,6 +402,9 @@ function sanitizeCargoAndTransitFields(process) {
     // o fornecedor passa a ser informado POR PO (`purchaseOrders[].supplierName`).
     supplierName: category === 'CONSOLIDADO' ? '' : String(process.supplierName ?? '').trim(),
     originLocation: String(process.originLocation ?? '').trim(),
+    // Porto de atracacao (so LCL): quando difere do destino, o processo segue
+    // por DTA ate o destino final. Vazio nas demais categorias.
+    berthPort: category === 'LCL' ? String(process.berthPort ?? '').trim() : '',
     incoterm: normalizeIncoterm(process.incoterm),
     forwarderName: String(process.forwarderName ?? '').trim(),
     shippedAt: normalizeIsoDate(process.shippedAt),
@@ -448,6 +454,19 @@ function sanitizeCustomsWithoutArrival(process) {
   })
 }
 
+// Mesma canonicalizacao/gating do ramo aereo: data de carregamento e chegada
+// em Itajai so' sobrevivem com status "Carregamento programado".
+function sanitizeDtaFields(rawStatus, rawLoadingScheduledAt, rawArrivalAtItajai) {
+  const dtaStatus = canonicalizeDtaStatus(rawStatus ?? '')
+  const isLoadingScheduled = normalizeDtaStatus(dtaStatus) === 'carregamento programado'
+
+  return {
+    dtaStatus,
+    dtaLoadingScheduledAt: isLoadingScheduled ? rawLoadingScheduledAt ?? '' : '',
+    dtaArrivalAtItajai: isLoadingScheduled ? rawArrivalAtItajai ?? '' : '',
+  }
+}
+
 function sanitizeOperationalFields(process) {
   if (isMaritimeCategory(process.category)) {
     // F17.3a (D-14): sinal compat (`berthedAt` OU `berthed` legado) em vez
@@ -473,12 +492,16 @@ function sanitizeOperationalFields(process) {
       }
     }
 
+    // LCL que atraca em porto diferente do destino segue por DTA: mantem o
+    // fluxo de DTA (mesma canonicalizacao e gating do aereo).
+    const dtaFields = isLclDtaTransit(process)
+      ? sanitizeDtaFields(process.dtaStatus, process.dtaLoadingScheduledAt, process.dtaArrivalAtItajai)
+      : { dtaStatus: '', dtaLoadingScheduledAt: '', dtaArrivalAtItajai: '' }
+
     return {
       berthed: true,
       arrived: false,
-      dtaStatus: '',
-      dtaLoadingScheduledAt: '',
-      dtaArrivalAtItajai: '',
+      ...dtaFields,
       ...sanitizeCustomsFlow(process),
     }
   }
@@ -562,6 +585,9 @@ function normalizeProcess(rawProcess, fallbackId) {
   const licenses = normalizeLicenses(getEffectiveLicenses(rawProcess))
   const operationalFields = sanitizeOperationalFields({
     category,
+    // Gatilho LCL+DTA (`isLclDtaTransit`): porto de atracacao x destino.
+    berthPort: rawProcess.berthPort,
+    destination: rawProcess.destination,
     berthed: rawProcess.berthed,
     arrived: rawProcess.arrived,
     berthedAt: rawProcess.berthedAt,
@@ -626,6 +652,7 @@ function normalizeProcess(rawProcess, fallbackId) {
     transshipmentEtd: rawProcess.transshipmentEtd,
     supplierName: rawProcess.supplierName,
     originLocation: rawProcess.originLocation,
+    berthPort: rawProcess.berthPort,
     incoterm: rawProcess.incoterm,
     forwarderName: rawProcess.forwarderName,
     shippedAt: rawProcess.shippedAt,
@@ -783,6 +810,7 @@ function toFirestorePayload(process) {
     transshipmentEtd: process.transshipmentEtd,
     supplierName: process.supplierName,
     originLocation: process.originLocation,
+    berthPort: process.berthPort,
     incoterm: process.incoterm,
     forwarderName: process.forwarderName,
     shippedAt: process.shippedAt,
