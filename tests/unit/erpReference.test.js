@@ -37,7 +37,7 @@ import {
 const SNAPSHOT_ID = 'AAAAAAAAAAAAAAAAAAAA'
 const STAMP_MS = new Date(2026, 9, 2, 14, 30).getTime()
 const SNAPSHOT = { snapshotId: SNAPSHOT_ID, updatedAtMs: STAMP_MS }
-const STAMP_TEXT = 'planilha de 02/10/2026'
+const STAMP_TEXT = 'referência de 02/10/2026'
 const SOURCE = { id: 'teste', label: 'Fonte de teste' }
 
 function run({ rows, processes, today = SCENARIO_TODAY } = {}) {

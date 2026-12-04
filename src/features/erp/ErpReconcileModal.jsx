@@ -72,7 +72,7 @@ function formatMatched(summary) {
   return `${summary.matched} (${archived} ${archived === 1 ? 'arquivado' : 'arquivados'})`
 }
 
-function SummaryTab({ result }) {
+function SummaryTab({ result, scopeNoun }) {
   const { summary, sourceInfo } = result
   return (
     <div className="erp-reconcile__section">
@@ -90,7 +90,7 @@ function SummaryTab({ result }) {
         <SummaryItem label="Casados com divergências" value={summary.matchedWithDiffs} />
         <SummaryItem label="Campos sem dado no ERP" value={summary.erpMissingFields} />
         <SummaryItem label="Só no ERP" value={summary.erpOnly} />
-        <SummaryItem label="Só no Portal (não encontrado nesta planilha)" value={summary.portalOnly} />
+        <SummaryItem label={`Só no Portal (não encontrado ${scopeNoun})`} value={summary.portalOnly} />
         <SummaryItem label="Avisos" value={summary.warnings} />
       </dl>
       <h4 className="erp-reconcile__subtitle">Só no ERP, por categoria</h4>
@@ -213,17 +213,17 @@ function ErpOnlyTab({ result }) {
   )
 }
 
-function PortalOnlyTab({ result }) {
+function PortalOnlyTab({ result, scopeNoun }) {
   if (result.portalOnly.length === 0) {
     return (
       <div className="empty-state" role="status">
-        <strong>Todos os processos do Portal foram encontrados nesta planilha.</strong>
+        <strong>Todos os processos do Portal foram encontrados {scopeNoun}.</strong>
       </div>
     )
   }
   return (
     <div className="erp-reconcile__section">
-      <p className="erp-reconcile__muted">Não encontrado nesta planilha (o recorte do export é desconhecido).</p>
+      <p className="erp-reconcile__muted">Não encontrado {scopeNoun} (o recorte do export é desconhecido).</p>
       <ul className="erp-reconcile__list">
         {result.portalOnly.map((item) => (
           <li key={item.processId || item.processName} className="erp-reconcile__card">
@@ -299,6 +299,8 @@ export function ErpReconcileResults({ result, showMinor = false, createTab = nul
   if (result.blocked) {
     return <div className="error-banner">{result.blockedMessage || PORTAL_EMPTY_MESSAGE}</div>
   }
+  // Quem sabe a origem e' o proprio resultado (`sourceInfo.source`); sem ele o texto continua o da planilha.
+  const scopeNoun = isHubResult(result) ? 'nesta carga do Hub' : 'nesta planilha'
 
   const concludedCount = result.warnings.filter((warning) => warning.concludedShipment).length
   const visibleWarnings = result.warnings.filter(
@@ -325,11 +327,11 @@ export function ErpReconcileResults({ result, showMinor = false, createTab = nul
           </TabButton>
         ))}
       </div>
-      {tab === 'summary' ? <SummaryTab result={result} /> : null}
+      {tab === 'summary' ? <SummaryTab result={result} scopeNoun={scopeNoun} /> : null}
       {tab === 'diffs' ? <DiffsTab result={result} showMinor={showMinor} /> : null}
       {tab === 'erpOnly' ? <ErpOnlyTab result={result} /> : null}
       {tab === 'create' && createTab ? createTab.content : null}
-      {tab === 'portalOnly' ? <PortalOnlyTab result={result} /> : null}
+      {tab === 'portalOnly' ? <PortalOnlyTab result={result} scopeNoun={scopeNoun} /> : null}
       {tab === 'warnings' ? (
         <WarningsTab
           totalCount={result.warnings.length}
@@ -343,6 +345,15 @@ export function ErpReconcileResults({ result, showMinor = false, createTab = nul
   )
 }
 
+// Mesmo valor de `FUP_HUB_SOURCE_ID` (fupHubSource.js). Copia local: o modal nao importa a fonte (guarda
+// somente-leitura); um teste confere que as duas constantes continuam iguais.
+const HUB_SOURCE_ID = 'dbcorp-hub'
+
+// O resultado veio da fonte ADMB Hub? (`runErpReconciliation` grava o id da fonte em `sourceInfo.source`.)
+function isHubResult(result) {
+  return result?.sourceInfo?.source === HUB_SOURCE_ID
+}
+
 function pluralProcesses(count) {
   return `${count} ${count === 1 ? 'processo' : 'processos'}`
 }
@@ -354,17 +365,32 @@ function formatSavedReference(counts) {
   return skipped > 0 ? `${base} ${skipped} sem aviso (embarque grande demais).` : base
 }
 
-// "Referência atual: planilha de DD/MM/AAAA HH:mm" — SO' a partir da prop (a
-// pagina e' a dona do estado da referencia; nao ha segunda fonte aqui).
-function formatCurrentReference(referenceInfo) {
+// "Referência atual: planilha de DD/MM/AAAA HH:mm" (ou "carga do DBCorp de ..." com a fonte ADMB Hub
+// selecionada) — SO' a partir da prop (a pagina e' a dona do estado da referencia).
+function formatCurrentReference(referenceInfo, isHub = false) {
   if (!referenceInfo) return 'Nenhuma referência do ERP salva ainda.'
   // Importacoes ao mesmo tempo (varios lotes) deixaram hints faltando: nenhum aviso
   // vale ate uma nova importacao completa.
   if (referenceInfo.incomplete) {
-    return 'A referência do ERP salva está incompleta (outra importação gravou ao mesmo tempo). Importe a planilha de novo.'
+    return `A referência do ERP salva está incompleta (outra importação gravou ao mesmo tempo). ${isHub ? 'Importe a carga do Hub de novo.' : 'Importe a planilha de novo.'}`
   }
   const stamp = formatErpReferenceStamp(referenceInfo.updatedAtMs, { withTime: true })
+  if (isHub) {
+    return stamp ? `Referência atual: carga do DBCorp de ${stamp}` : 'Referência atual: carga do DBCorp salva (sem data).'
+  }
   return stamp ? `Referência atual: planilha de ${stamp}` : 'Referência atual: planilha salva (sem data).'
+}
+
+// Selo/avisos da carga que a fonte entrega em `loaded.meta.hub` ({ stamp, notices }); so' texto pronto. Qualquer
+// campo ausente ou de tipo errado e' ignorado (nada de "undefined" na tela). Sem nada a mostrar -> null.
+function readHubNotice(loaded) {
+  const hub = loaded?.meta?.hub
+  if (!hub || typeof hub !== 'object') return null
+  const stamp = typeof hub.stamp === 'string' ? hub.stamp : ''
+  const notices = Array.isArray(hub.notices)
+    ? hub.notices.filter((notice) => typeof notice === 'string' && notice !== '')
+    : []
+  return stamp !== '' || notices.length > 0 ? { stamp, notices } : null
 }
 
 export default function ErpReconcileModal({
@@ -390,6 +416,14 @@ export default function ErpReconcileModal({
   const [showMinor, setShowMinor] = useState(false)
   const [isExporting, setIsExporting] = useState(false)
   const [selectedFileName, setSelectedFileName] = useState('')
+  // Fonte com `refresh()` (ADMB Hub): "Atualizar agora". `hubNotice` = selo/avisos da carga que o `load()` entregou
+  // ({ stamp, notices }); `dropConfirm` = texto da queda de itens que espera a confirmacao explicita do admin.
+  const [isRefreshing, setIsRefreshing] = useState(false)
+  const [refreshNotice, setRefreshNotice] = useState('')
+  const [refreshError, setRefreshError] = useState('')
+  const [dropConfirm, setDropConfirm] = useState('')
+  const [hubNotice, setHubNotice] = useState(null)
+  const refreshingRef = useRef(false)
   // F3: criacao de processos (so' com `onCreateProcesses`).
   const [isCreatingLocal, setIsCreatingLocal] = useState(false)
   const [createProgress, setCreateProgress] = useState(null)
@@ -416,6 +450,8 @@ export default function ErpReconcileModal({
   }, [])
 
   const source = sourceList.find((item) => item.id === sourceId) ?? sourceList[0] ?? null
+  const isHubSource = source?.id === HUB_SOURCE_ID
+  const referenceSubject = isHubSource ? 'A carga do Hub' : 'A planilha'
   const isPortalEmpty = processList.length === 0
   const isLoading = phase === 'loading'
   // A trava vem da PAGINA (`isSavingReference`): o modal continua montado ao
@@ -425,6 +461,7 @@ export default function ErpReconcileModal({
   // modal com o lote ainda em voo, o estado local ja zerou.
   const isCreating = isCreatingLocal || isCreatingProcesses
   const isFileDisabled = isLoading || isPortalEmpty || isSaving || isCreating
+  const isRequestDisabled = isLoading || isPortalEmpty || isSaving || isCreating || isRefreshing
   const canCreateProcesses = typeof onCreateProcesses === 'function' && Boolean(result) && !result.blocked
   const creationCandidates = useMemo(
     () =>
@@ -436,12 +473,14 @@ export default function ErpReconcileModal({
 
   // Grava a planilha como referencia do ERP. A conciliacao ja esta na tela: uma
   // falha aqui nunca apaga o resultado.
-  async function saveReference(next, runId) {
+  // `context` ({ loaded, source }): so' na importacao feita aqui (nao na regravacao depois de criar processos). Quem
+  // recebe decide o que fazer com as linhas lidas (a pagina guarda o STATUS da planilha); o modal nao conhece o servico.
+  async function saveReference(next, runId, context) {
     setSavePhase('saving')
     setSaveError('')
     setSaveCounts(null)
     try {
-      const saved = await onSaveReference(next)
+      const saved = await onSaveReference(next, context)
       if (!isMountedRef.current || runId !== runIdRef.current) return
       setSaveCounts(saved?.counts ?? null)
       setSavePhase('saved')
@@ -464,6 +503,7 @@ export default function ErpReconcileModal({
     setSaveCounts(null)
     setError('')
     setResult(null)
+    setHubNotice(null)
     setCreateProgress(null)
     setCreateSummary(null)
     setCreateError('')
@@ -479,15 +519,61 @@ export default function ErpReconcileModal({
       })
       if (!isMountedRef.current || runId !== runIdRef.current) return
       lastRunRef.current = { loaded, source, today }
+      setHubNotice(readHubNotice(loaded))
       setResult(next)
       setPhase('done')
       const canSave = !next.blocked && next.summary.erpRows > 0 && processList.length > 0
-      if (canSave && typeof onSaveReference === 'function') await saveReference(next, runId)
+      if (canSave && typeof onSaveReference === 'function') await saveReference(next, runId, { loaded, source })
     } catch (loadError) {
       if (!isMountedRef.current || runId !== runIdRef.current) return
       setError(buildActionErrorMessage('Não foi possível conciliar com o ERP.', loadError))
       setPhase('idle')
     }
+  }
+
+  // "Atualizar agora" (fonte com `refresh()`): pede ao servidor a leitura do Hub e, se deu certo, concilia de novo
+  // com a carga nova. `source.refresh()` devolve { status, message }:
+  //   updated | unchanged | hub_failed -> segue para o `load()`;
+  //   needs_confirmation (queda de itens) -> NAO grava nada: mostra o motivo e espera a confirmacao do admin;
+  //   aborted | busy -> mostra o motivo e nao carrega.
+  // `forceDrop` so' sai daqui quando `confirmDrop` e' true, ou seja, no clique do botao de confirmar.
+  async function handleRefresh({ confirmDrop = false } = {}) {
+    if (!source || typeof source.refresh !== 'function' || refreshingRef.current || isPortalEmpty) return
+    refreshingRef.current = true
+    const runId = runIdRef.current
+    setIsRefreshing(true)
+    setRefreshNotice('')
+    setRefreshError('')
+    setDropConfirm('')
+    try {
+      const outcome = await source.refresh(confirmDrop ? { forceDrop: true } : {})
+      if (!isMountedRef.current || runId !== runIdRef.current) return
+      if (outcome?.status === 'needs_confirmation') {
+        setDropConfirm(outcome.message)
+        return
+      }
+      if (outcome?.status !== 'updated' && outcome?.status !== 'unchanged' && outcome?.status !== 'hub_failed') {
+        setRefreshError(outcome?.message || 'A atualização do Hub não foi concluída.')
+        return
+      }
+      setRefreshNotice(outcome.message ?? '')
+    } catch (refreshFailure) {
+      if (isMountedRef.current && runId === runIdRef.current) {
+        setRefreshError(buildActionErrorMessage('Não foi possível atualizar o ADMB Hub.', refreshFailure))
+      }
+      return
+    } finally {
+      refreshingRef.current = false
+      if (isMountedRef.current) setIsRefreshing(false)
+    }
+    await runSource(undefined)
+  }
+
+  function handleSourceChange(event) {
+    setSourceId(event.target.value)
+    setRefreshNotice('')
+    setRefreshError('')
+    setDropConfirm('')
   }
 
   async function handleFileChange(event) {
@@ -593,6 +679,10 @@ export default function ErpReconcileModal({
     setShowMinor(false)
     setIsExporting(false)
     setSelectedFileName('')
+    setHubNotice(null)
+    setRefreshNotice('')
+    setRefreshError('')
+    setDropConfirm('')
     // Sem lote em voo (acima): zera o resultado da criacao que o modal mostrava.
     setCreateProgress(null)
     setCreateSummary(null)
@@ -606,10 +696,10 @@ export default function ErpReconcileModal({
       <div className="erp-reconcile">
         <p className="erp-reconcile__hint">
           {typeof onCreateProcesses === 'function'
-            ? 'A planilha vira a referência do ERP para os avisos. Processos existentes não são alterados; novos processos só são criados na aba Criar processos, depois da sua confirmação.'
-            : 'A planilha vira a referência do ERP para os avisos nos processos. Nenhum dado dos processos é alterado.'}
+            ? `${referenceSubject} vira a referência do ERP para os avisos. Processos existentes não são alterados; novos processos só são criados na aba Criar processos, depois da sua confirmação.`
+            : `${referenceSubject} vira a referência do ERP para os avisos nos processos. Nenhum dado dos processos é alterado.`}
         </p>
-        <p className="erp-reconcile__hint">{formatCurrentReference(referenceInfo)}</p>
+        <p className="erp-reconcile__hint">{formatCurrentReference(referenceInfo, isHubSource)}</p>
 
         {isPortalEmpty ? <div className="error-banner">{PORTAL_EMPTY_MESSAGE}</div> : null}
 
@@ -617,7 +707,7 @@ export default function ErpReconcileModal({
           {sourceList.length > 1 ? (
             <label className="erp-reconcile__field">
               <span>Fonte</span>
-              <select value={source?.id ?? ''} onChange={(event) => setSourceId(event.target.value)} disabled={isLoading}>
+              <select value={source?.id ?? ''} onChange={handleSourceChange} disabled={isLoading || isRefreshing}>
                 {sourceList.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.label}
@@ -658,12 +748,55 @@ export default function ErpReconcileModal({
               type="button"
               className="primary-button"
               onClick={() => runSource(undefined)}
-              disabled={isLoading || isPortalEmpty || isSaving || isCreating}
+              disabled={isRequestDisabled}
             >
               Carregar de {source.label}
             </button>
           ) : null}
+
+          {source && source.inputKind === 'request' && typeof source.refresh === 'function' ? (
+            <button
+              type="button"
+              className="ghost-button ghost-button--secondary"
+              onClick={() => handleRefresh()}
+              disabled={isRequestDisabled}
+            >
+              {isRefreshing ? 'Atualizando…' : 'Atualizar agora'}
+            </button>
+          ) : null}
         </div>
+
+        {refreshNotice ? (
+          <p className="erp-reconcile__muted" role="status">
+            {refreshNotice}
+          </p>
+        ) : null}
+
+        {refreshError ? <div className="error-banner">{refreshError}</div> : null}
+
+        {dropConfirm ? (
+          <div className="empty-state" role="alert">
+            <strong>Confirmar a atualização mesmo assim?</strong>
+            <p>{dropConfirm}</p>
+            <p>
+              Se a queda é esperada (por exemplo, muitos pedidos encerrados), confirme para gravar esta carga no
+              Portal. Se não, cancele e peça ao responsável pelo Hub para conferir a carga.
+            </p>
+            <div className="erp-reconcile__source">
+              <button type="button" className="ghost-button" onClick={() => setDropConfirm('')} disabled={isRefreshing}>
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className="primary-button"
+                onClick={() => handleRefresh({ confirmDrop: true })}
+                disabled={isRequestDisabled}
+              >
+                Confirmar e atualizar mesmo assim
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         {isLoading ? (
           <div className="empty-state" role="status">
@@ -694,6 +827,21 @@ export default function ErpReconcileModal({
 
         {savePhase === 'failed' ? <div className="error-banner">{saveError}</div> : null}
 
+        {phase === 'done' && result && hubNotice ? (
+          <div className="erp-reconcile__section">
+            {hubNotice.stamp ? (
+              <p className="erp-reconcile__meta">
+                Dados do DBCorp de <strong>{hubNotice.stamp}</strong>
+              </p>
+            ) : null}
+            {hubNotice.notices.map((notice) => (
+              <p key={notice} className="erp-reconcile__muted" role="status">
+                {notice}
+              </p>
+            ))}
+          </div>
+        ) : null}
+
         {phase === 'done' && result ? (
           <>
             {result.blocked ? null : (
@@ -722,6 +870,7 @@ export default function ErpReconcileModal({
                           summary={createSummary}
                           error={createError}
                           portalOnlyCount={result.portalOnly.length}
+                          isHubSource={isHubResult(result)}
                           onConfirm={handleCreateProcesses}
                         />
                       ),

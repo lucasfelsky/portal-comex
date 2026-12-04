@@ -14,7 +14,9 @@ vi.mock('../../src/features/erp/erpReconciliationExport', async (importOriginal)
 }))
 
 import ErpReconcileModal, { ErpReconcileResults } from '../../src/features/erp/ErpReconcileModal.jsx'
+import ErpCreateProcessesPanel from '../../src/features/erp/ErpCreateProcessesPanel.jsx'
 import { exportErpReconciliationToXlsx } from '../../src/features/erp/erpReconciliationExport'
+import { FUP_HUB_SOURCE_ID } from '../../src/features/erp/fupHubSource'
 import {
   CREATION_SCENARIO_KEYS,
   buildCreationScenarioLooseRows,
@@ -84,7 +86,8 @@ async function summaryMetrics() {
     matched: metric('Processos casados'),
     withDiffs: metric('Casados com divergências'),
     erpOnly: metric('Só no ERP'),
-    portalOnly: metric('Só no Portal (não encontrado nesta planilha)'),
+    // Planilha: "nesta planilha"; fonte ADMB Hub: "nesta carga do Hub" (os testes de texto conferem cada um).
+    portalOnly: metric(/^Só no Portal \(não encontrado nesta (planilha|carga do Hub)\)$/),
   }
 }
 
@@ -1162,5 +1165,581 @@ describe('ErpReconcileModal - criar processos (F3)', () => {
     expect(screen.queryByText('Criando processos… aguarde terminar')).not.toBeInTheDocument()
     await user.click(closeButton)
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+})
+
+// Fonte "ADMB Hub": selo da carga, aviso de rodada com falha e "Atualizar agora" (refresh + confirmacao da queda de
+// itens). A fonte entra como objeto injetado (`load`/`refresh` falsos), sem servico nem rede.
+describe('ErpReconcileModal - fonte ADMB Hub (selo, aviso e Atualizar agora)', () => {
+  const STAMP = '15/01/2099 08:57'
+  const DROP_MESSAGE =
+    'A atualização foi interrompida: queda de mais de 20% nos itens ativos em relação à última carga gravada.'
+  const UPDATED = {
+    status: 'updated',
+    message: `ADMB Hub atualizado: carga de ${STAMP}.`,
+    asOf: '2099-01-15 08:57:03',
+    counts: null,
+  }
+
+  // `NO_HUB` = meta sem o campo `hub` (fonte comum).
+  const NO_HUB = Symbol('sem-hub')
+  function hubLoaded(hub = { stamp: STAMP, notices: [] }) {
+    return {
+      rows: buildScenarioApiRows(),
+      warnings: [],
+      meta: {
+        fetchedAt: '2099-01-15 08:57:03',
+        fileName: `ADMB Hub - carga ${STAMP}`,
+        rowCount: 10,
+        ...(hub === NO_HUB ? {} : { hub }),
+      },
+    }
+  }
+
+  function makeHubSource({ load, refresh } = {}) {
+    return {
+      id: 'dbcorp-hub',
+      label: 'ADMB Hub (DBCorp D-1)',
+      inputKind: 'request',
+      load: load ?? vi.fn().mockResolvedValue(hubLoaded()),
+      refresh: refresh ?? vi.fn().mockResolvedValue(UPDATED),
+    }
+  }
+
+  function deferred() {
+    let resolve
+    const promise = new Promise((res) => {
+      resolve = res
+    })
+    return { promise, resolve }
+  }
+
+  const refreshButton = () => screen.getByRole('button', { name: /Atualizar agora|Atualizando/ })
+  const loadButton = () => screen.getByRole('button', { name: 'Carregar de ADMB Hub (DBCorp D-1)' })
+  const confirmButton = () => screen.getByRole('button', { name: 'Confirmar e atualizar mesmo assim' })
+  const dialogText = () => screen.getByRole('dialog').textContent
+
+  it('selo "Dados do DBCorp de <data/hora>" aparece depois de carregar, com a data da carga', async () => {
+    const user = userEvent.setup()
+    renderModal({ sources: [makeHubSource()] })
+    expect(screen.queryByText(/Dados do DBCorp de/)).not.toBeInTheDocument()
+    await user.click(loadButton())
+    await summaryMetrics()
+    const seal = screen.getByText(/Dados do DBCorp de/)
+    expect(seal).toHaveTextContent(`Dados do DBCorp de ${STAMP}`)
+    expect(within(seal).getByText(STAMP).tagName).toBe('STRONG')
+  })
+
+  it('rodada do Hub com falha: aviso discreto com a carga mantida; sem aviso quando esta tudo ok', async () => {
+    const user = userEvent.setup()
+    const notice = `Última rodada do Hub falhou (tempo esgotado): mantendo a carga de ${STAMP}.`
+    const { unmount } = renderModal({
+      sources: [makeHubSource({ load: vi.fn().mockResolvedValue(hubLoaded({ stamp: STAMP, notices: [notice] })) })],
+    })
+    await user.click(loadButton())
+    await summaryMetrics()
+    expect(screen.getByText(notice)).toBeInTheDocument()
+    expect(screen.getByText(/Dados do DBCorp de/)).toBeInTheDocument()
+    unmount()
+
+    renderModal({ sources: [makeHubSource()] })
+    await user.click(loadButton())
+    await summaryMetrics()
+    expect(screen.queryByText(/Última rodada do Hub falhou/)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['sem hub na meta (fonte comum)', NO_HUB],
+    ['hub vazio', {}],
+    ['hub nulo', null],
+    ['hub com tipos errados', { stamp: 42, notices: 'texto solto' }],
+    ['hub com avisos invalidos', { stamp: undefined, notices: [null, 7, '', undefined] }],
+  ])('meta tolerante (%s): nao quebra e nao mostra "undefined" nem "Invalid Date"', async (_label, hub) => {
+    const user = userEvent.setup()
+    renderModal({ sources: [makeHubSource({ load: vi.fn().mockResolvedValue(hubLoaded(hub)) })] })
+    await user.click(loadButton())
+    await summaryMetrics()
+    expect(screen.queryByText(/Dados do DBCorp de/)).not.toBeInTheDocument()
+    expect(dialogText()).not.toMatch(/undefined|Invalid Date|\[object Object\]/)
+    expect(screen.getByRole('button', { name: 'Exportar resultado' })).toBeEnabled()
+  })
+
+  it('so mostra "Atualizar agora" para fonte com refresh(): nao aparece em arquivo nem em fonte request sem refresh', () => {
+    const { unmount } = renderModal({ sources: [makeFileSource()] })
+    expect(screen.queryByRole('button', { name: 'Atualizar agora' })).not.toBeInTheDocument()
+    unmount()
+    const { unmount: unmountApi } = renderModal({ sources: [makeRequestSource()] })
+    expect(screen.queryByRole('button', { name: 'Atualizar agora' })).not.toBeInTheDocument()
+    unmountApi()
+    renderModal({ sources: [makeHubSource()] })
+    expect(refreshButton()).toBeEnabled()
+    expect(loadButton()).toBeEnabled()
+  })
+
+  it('"Atualizar agora" chama refresh 1x SEM forceDrop e depois carrega e concilia', async () => {
+    const user = userEvent.setup()
+    const source = makeHubSource()
+    renderModal({ sources: [source] })
+    await user.click(refreshButton())
+
+    expect((await summaryMetrics()).matched).toBe('3')
+    expect(source.refresh).toHaveBeenCalledTimes(1)
+    expect(source.refresh).toHaveBeenCalledWith({})
+    expect(source.load).toHaveBeenCalledTimes(1)
+    expect(screen.getByText(UPDATED.message)).toBeInTheDocument()
+    expect(screen.getByText(/Dados do DBCorp de/)).toBeInTheDocument()
+  })
+
+  it('desabilita os botoes durante a atualizacao (e ignora clique repetido) e libera ao terminar', async () => {
+    const user = userEvent.setup()
+    const pending = deferred()
+    const source = makeHubSource({ refresh: vi.fn().mockReturnValue(pending.promise) })
+    renderModal({ sources: [source] })
+    await user.click(refreshButton())
+
+    await waitFor(() => expect(refreshButton()).toHaveTextContent('Atualizando…'))
+    expect(refreshButton()).toBeDisabled()
+    expect(loadButton()).toBeDisabled()
+    await user.click(refreshButton())
+    expect(source.refresh).toHaveBeenCalledTimes(1)
+    expect(source.load).not.toHaveBeenCalled()
+
+    await act(async () => {
+      pending.resolve(UPDATED)
+    })
+    await summaryMetrics()
+    expect(source.load).toHaveBeenCalledTimes(1)
+    expect(refreshButton()).toHaveTextContent('Atualizar agora')
+    expect(refreshButton()).toBeEnabled()
+  })
+
+  it('status unchanged e hub_failed tambem seguem para o load (e mostram a mensagem)', async () => {
+    const user = userEvent.setup()
+    for (const outcome of [
+      { status: 'unchanged', message: `O Hub não tem carga nova (última: ${STAMP}).` },
+      { status: 'hub_failed', message: 'A última rodada do Hub falhou: mantendo a última carga gravada no Portal.' },
+    ]) {
+      const source = makeHubSource({ refresh: vi.fn().mockResolvedValue(outcome) })
+      const { unmount } = renderModal({ sources: [source] })
+      await user.click(refreshButton())
+      await summaryMetrics()
+      expect(source.load).toHaveBeenCalledTimes(1)
+      expect(screen.getByText(outcome.message)).toBeInTheDocument()
+      unmount()
+    }
+  })
+
+  describe('queda de itens (forceDrop so depois da confirmacao explicita)', () => {
+    function dropSource(secondOutcome = UPDATED) {
+      const refresh = vi
+        .fn()
+        .mockResolvedValueOnce({ status: 'needs_confirmation', message: DROP_MESSAGE, asOf: '', counts: null })
+        .mockResolvedValue(secondOutcome)
+      return makeHubSource({ refresh })
+    }
+
+    it('mostra o motivo e o botao de confirmar, NAO carrega e NAO envia forceDrop', async () => {
+      const user = userEvent.setup()
+      const source = dropSource()
+      renderModal({ sources: [source] })
+      await user.click(refreshButton())
+
+      expect(await screen.findByText(DROP_MESSAGE)).toBeInTheDocument()
+      expect(screen.getByText('Confirmar a atualização mesmo assim?')).toBeInTheDocument()
+      expect(screen.getByText(/Se a queda é esperada/)).toBeInTheDocument()
+      expect(confirmButton()).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Cancelar' })).toBeEnabled()
+      expect(source.refresh).toHaveBeenCalledTimes(1)
+      expect(source.refresh).toHaveBeenCalledWith({})
+      expect(source.load).not.toHaveBeenCalled()
+      expect(screen.queryByText('Processos casados')).not.toBeInTheDocument()
+    })
+
+    it('confirmar reenvia com forceDrop:true (1x) e depois carrega', async () => {
+      const user = userEvent.setup()
+      const source = dropSource()
+      renderModal({ sources: [source] })
+      await user.click(refreshButton())
+      await screen.findByText(DROP_MESSAGE)
+      await user.click(confirmButton())
+
+      expect((await summaryMetrics()).matched).toBe('3')
+      expect(source.refresh).toHaveBeenCalledTimes(2)
+      expect(source.refresh).toHaveBeenNthCalledWith(1, {})
+      expect(source.refresh).toHaveBeenNthCalledWith(2, { forceDrop: true })
+      expect(source.load).toHaveBeenCalledTimes(1)
+      expect(screen.queryByText('Confirmar a atualização mesmo assim?')).not.toBeInTheDocument()
+    })
+
+    it('cancelar fecha o aviso sem reenviar e sem carregar; forceDrop nunca foi enviado', async () => {
+      const user = userEvent.setup()
+      const source = dropSource()
+      renderModal({ sources: [source] })
+      await user.click(refreshButton())
+      await screen.findByText(DROP_MESSAGE)
+      await user.click(screen.getByRole('button', { name: 'Cancelar' }))
+
+      expect(screen.queryByText('Confirmar a atualização mesmo assim?')).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Confirmar e atualizar mesmo assim' })).not.toBeInTheDocument()
+      expect(source.refresh).toHaveBeenCalledTimes(1)
+      expect(source.refresh.mock.calls.every(([options]) => options?.forceDrop !== true)).toBe(true)
+      expect(source.load).not.toHaveBeenCalled()
+    })
+
+    it('um novo "Atualizar agora" depois de cancelar volta a pedir SEM forceDrop', async () => {
+      const user = userEvent.setup()
+      const source = dropSource()
+      renderModal({ sources: [source] })
+      await user.click(refreshButton())
+      await screen.findByText(DROP_MESSAGE)
+      await user.click(screen.getByRole('button', { name: 'Cancelar' }))
+      await user.click(refreshButton())
+
+      await summaryMetrics()
+      expect(source.refresh).toHaveBeenCalledTimes(2)
+      expect(source.refresh).toHaveBeenNthCalledWith(2, {})
+      expect(source.refresh.mock.calls.every(([options]) => options?.forceDrop !== true)).toBe(true)
+    })
+
+    it('a confirmacao em andamento nao aceita clique duplo', async () => {
+      const user = userEvent.setup()
+      const pending = deferred()
+      const refresh = vi
+        .fn()
+        .mockResolvedValueOnce({ status: 'needs_confirmation', message: DROP_MESSAGE, asOf: '', counts: null })
+        .mockReturnValueOnce(pending.promise)
+      const source = makeHubSource({ refresh })
+      renderModal({ sources: [source] })
+      await user.click(refreshButton())
+      await screen.findByText(DROP_MESSAGE)
+      await user.click(confirmButton())
+
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Confirmar e atualizar mesmo assim' })).not.toBeInTheDocument())
+      expect(refreshButton()).toBeDisabled()
+      expect(source.refresh).toHaveBeenCalledTimes(2)
+      await act(async () => {
+        pending.resolve(UPDATED)
+      })
+      await summaryMetrics()
+      expect(source.refresh).toHaveBeenCalledTimes(2)
+    })
+
+    it('se a confirmacao tambem abortar por outro motivo, mostra o motivo e nao carrega', async () => {
+      const user = userEvent.setup()
+      const source = dropSource({
+        status: 'aborted',
+        message: 'A atualização do Hub foi interrompida: o Hub devolveu uma lista vazia.',
+        asOf: '',
+        counts: null,
+      })
+      renderModal({ sources: [source] })
+      await user.click(refreshButton())
+      await screen.findByText(DROP_MESSAGE)
+      await user.click(confirmButton())
+
+      expect(await screen.findByText(/o Hub devolveu uma lista vazia/)).toBeInTheDocument()
+      expect(source.load).not.toHaveBeenCalled()
+      expect(screen.queryByText('Confirmar a atualização mesmo assim?')).not.toBeInTheDocument()
+    })
+  })
+
+  it.each([
+    ['aborted', 'A atualização do Hub foi interrompida: o Hub devolveu uma lista vazia.'],
+    ['busy', 'Outra atualização do Hub está em andamento. Aguarde alguns segundos e tente de novo.'],
+  ])('status %s mostra o motivo, nao carrega e nao pede confirmacao', async (status, message) => {
+    const user = userEvent.setup()
+    const source = makeHubSource({ refresh: vi.fn().mockResolvedValue({ status, message, asOf: '', counts: null }) })
+    renderModal({ sources: [source] })
+    await user.click(refreshButton())
+
+    expect(await screen.findByText(message)).toBeInTheDocument()
+    expect(document.querySelector('.error-banner')).toHaveTextContent(message)
+    expect(source.load).not.toHaveBeenCalled()
+    expect(screen.queryByText('Confirmar a atualização mesmo assim?')).not.toBeInTheDocument()
+    expect(refreshButton()).toBeEnabled()
+  })
+
+  it('resultado sem status reconhecido nao carrega e mostra uma mensagem generica (sem "undefined")', async () => {
+    const user = userEvent.setup()
+    const source = makeHubSource({ refresh: vi.fn().mockResolvedValue(undefined) })
+    renderModal({ sources: [source] })
+    await user.click(refreshButton())
+
+    expect(await screen.findByText('A atualização do Hub não foi concluída.')).toBeInTheDocument()
+    expect(source.load).not.toHaveBeenCalled()
+    expect(dialogText()).not.toMatch(/undefined/)
+  })
+
+  it('falha do refresh (rede/permissao) vira error-banner e o modal continua usavel', async () => {
+    const user = userEvent.setup()
+    const source = makeHubSource({
+      refresh: vi.fn().mockRejectedValue(Object.assign(new Error('x'), { code: 'functions/permission-denied' })),
+    })
+    renderModal({ sources: [source] })
+    await user.click(refreshButton())
+
+    await waitFor(() => expect(document.querySelector('.error-banner')).toBeInTheDocument())
+    expect(document.querySelector('.error-banner')).toHaveTextContent('Não foi possível atualizar o ADMB Hub.')
+    expect(source.load).not.toHaveBeenCalled()
+    expect(refreshButton()).toBeEnabled()
+    expect(loadButton()).toBeEnabled()
+  })
+
+  it('fechar o modal no meio da atualizacao descarta o resultado: nao carrega nem reabre avisos', async () => {
+    const user = userEvent.setup()
+    const pending = deferred()
+    const source = makeHubSource({ refresh: vi.fn().mockReturnValue(pending.promise) })
+    const { onClose } = renderModal({ sources: [source] })
+    await user.click(refreshButton())
+    await waitFor(() => expect(refreshButton()).toBeDisabled())
+    await user.click(document.querySelector('.erp-reconcile__actions .ghost-button'))
+    expect(onClose).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      pending.resolve(UPDATED)
+    })
+    expect(source.load).not.toHaveBeenCalled()
+    expect(screen.queryByText(UPDATED.message)).not.toBeInTheDocument()
+    expect(refreshButton()).toBeEnabled()
+  })
+
+  it('Portal sem processos: "Atualizar agora" fica desabilitado e nao chama o servidor', async () => {
+    const user = userEvent.setup()
+    const source = makeHubSource()
+    renderModal({ processes: [], sources: [source] })
+    expect(refreshButton()).toBeDisabled()
+    await user.click(refreshButton())
+    expect(source.refresh).not.toHaveBeenCalled()
+  })
+
+  it('Hub sem nenhuma gravacao ainda: o load lanca e o modal mostra a mensagem, sem "undefined"', async () => {
+    const user = userEvent.setup()
+    const load = vi.fn().mockRejectedValue(new Error('O ADMB Hub ainda não gravou nenhuma carga no Portal.'))
+    renderModal({ sources: [makeHubSource({ load })] })
+    await user.click(loadButton())
+
+    await waitFor(() => expect(document.querySelector('.error-banner')).toBeInTheDocument())
+    expect(document.querySelector('.error-banner')).toHaveTextContent('ainda não gravou nenhuma carga')
+    expect(dialogText()).not.toMatch(/undefined|Invalid Date/)
+    expect(screen.queryByText(/Dados do DBCorp de/)).not.toBeInTheDocument()
+  })
+
+  it('planilha e Hub no mesmo modal: trocar a fonte limpa os avisos do refresh e mostra o campo de arquivo', async () => {
+    const user = userEvent.setup()
+    const busy = 'Outra atualização do Hub está em andamento.'
+    const source = makeHubSource({
+      refresh: vi.fn().mockResolvedValue({ status: 'busy', message: busy, asOf: '', counts: null }),
+    })
+    renderModal({ sources: [makeFileSource(), source] })
+    await user.selectOptions(screen.getByRole('combobox'), 'dbcorp-hub')
+    await user.click(refreshButton())
+    expect(await screen.findByText(busy)).toBeInTheDocument()
+
+    await user.selectOptions(screen.getByRole('combobox'), 'fake-file')
+    expect(screen.queryByText(busy)).not.toBeInTheDocument()
+    expect(document.querySelector('input[type="file"]')).not.toBeNull()
+    expect(screen.queryByRole('button', { name: 'Atualizar agora' })).not.toBeInTheDocument()
+  })
+})
+
+describe('ErpReconcileModal - ADMB Hub como fonte padrao (ordem [hub, planilha])', () => {
+  const REFERENCE_AT = new Date(2026, 9, 2, 14, 30).getTime()
+  const HUB_LABEL = 'ADMB Hub (DBCorp D-1)'
+
+  function makeHub() {
+    return {
+      id: 'dbcorp-hub',
+      label: HUB_LABEL,
+      inputKind: 'request',
+      load: vi.fn().mockResolvedValue({
+        rows: buildScenarioApiRows(),
+        warnings: [],
+        meta: { fetchedAt: '2099-01-15 08:57:03', rowCount: 10 },
+      }),
+      refresh: vi.fn().mockResolvedValue({ status: 'unchanged', message: '', asOf: '', counts: null }),
+    }
+  }
+
+  it('o id que o modal reconhece como Hub e o mesmo da fonte real', () => {
+    expect(FUP_HUB_SOURCE_ID).toBe('dbcorp-hub')
+  })
+
+  it('abre no Hub: botao "Carregar de ...", sem campo de arquivo e sem ler, atualizar ou gravar nada ao abrir', () => {
+    const hub = makeHub()
+    const file = makeFileSource()
+    const onSaveReference = vi.fn()
+    renderModal({ sources: [hub, file], onSaveReference })
+
+    const select = screen.getByRole('combobox')
+    expect(select).toHaveValue('dbcorp-hub')
+    expect(within(select).getAllByRole('option').map((option) => option.value)).toEqual(['dbcorp-hub', 'fake-file'])
+    expect(screen.getByRole('button', { name: `Carregar de ${HUB_LABEL}` })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Atualizar agora' })).toBeEnabled()
+    expect(document.querySelector('input[type="file"]')).toBeNull()
+    expect(screen.queryByText('Arquivo (Planilha de teste)')).not.toBeInTheDocument()
+    expect(hub.load).not.toHaveBeenCalled()
+    expect(hub.refresh).not.toHaveBeenCalled()
+    expect(file.load).not.toHaveBeenCalled()
+    expect(onSaveReference).not.toHaveBeenCalled()
+  })
+
+  it('rotulos do Hub: "A carga do Hub vira a referencia..." e "Referência atual: carga do DBCorp de <data>"', () => {
+    const props = { open: true, onClose: vi.fn(), processes: buildScenarioPortalProcesses(), sources: [makeHub(), makeFileSource()] }
+    const { rerender } = render(<ErpReconcileModal {...props} />)
+    expect(
+      screen.getByText('A carga do Hub vira a referência do ERP para os avisos nos processos. Nenhum dado dos processos é alterado.')
+    ).toBeInTheDocument()
+    expect(screen.getByText('Nenhuma referência do ERP salva ainda.')).toBeInTheDocument()
+
+    rerender(<ErpReconcileModal {...props} referenceInfo={{ snapshotId: 'A', updatedAtMs: REFERENCE_AT }} />)
+    expect(screen.getByText('Referência atual: carga do DBCorp de 02/10/2026 14:30')).toBeInTheDocument()
+    expect(screen.queryByText(/planilha de/)).not.toBeInTheDocument()
+
+    rerender(<ErpReconcileModal {...props} referenceInfo={{ snapshotId: 'A', updatedAtMs: null }} />)
+    expect(screen.queryByText(/Referência atual: planilha/)).not.toBeInTheDocument()
+    expect(screen.getByText('Referência atual: carga do DBCorp salva (sem data).')).toBeInTheDocument()
+
+    rerender(<ErpReconcileModal {...props} referenceInfo={{ snapshotId: 'A', incomplete: true }} />)
+    expect(
+      screen.getByText(
+        'A referência do ERP salva está incompleta (outra importação gravou ao mesmo tempo). Importe a carga do Hub de novo.'
+      )
+    ).toBeInTheDocument()
+  })
+
+  it('com onCreateProcesses o texto do Hub e o da planilha mantem a frase das abas', async () => {
+    const user = userEvent.setup()
+    renderModal({ sources: [makeHub(), makeFileSource()], onCreateProcesses: vi.fn() })
+    const tail =
+      ' vira a referência do ERP para os avisos. Processos existentes não são alterados; novos processos só são criados na aba Criar processos, depois da sua confirmação.'
+    expect(screen.getByText(`A carga do Hub${tail}`)).toBeInTheDocument()
+    await user.selectOptions(screen.getByRole('combobox'), 'fake-file')
+    expect(screen.getByText(`A planilha${tail}`)).toBeInTheDocument()
+    expect(screen.queryByText(`A carga do Hub${tail}`)).not.toBeInTheDocument()
+  })
+
+  it('trocar para a planilha mostra o fluxo de arquivo de sempre (texto, referencia e upload) e voltar ao Hub restaura', async () => {
+    const user = userEvent.setup()
+    const hub = makeHub()
+    const file = makeFileSource()
+    renderModal({ sources: [hub, file], referenceInfo: { snapshotId: 'A', updatedAtMs: REFERENCE_AT } })
+
+    await user.selectOptions(screen.getByRole('combobox'), 'fake-file')
+    expect(screen.getByRole('combobox')).toHaveValue('fake-file')
+    expect(screen.getByText(FIXED_NOTE)).toBeInTheDocument()
+    expect(screen.getByText('Referência atual: planilha de 02/10/2026 14:30')).toBeInTheDocument()
+    expect(screen.queryByText(/carga do DBCorp de/)).not.toBeInTheDocument()
+    expect(document.querySelector('input[type="file"]')).toHaveAttribute('accept', '.xlsx')
+    expect(screen.queryByRole('button', { name: `Carregar de ${HUB_LABEL}` })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Atualizar agora' })).not.toBeInTheDocument()
+    expect(hub.load).not.toHaveBeenCalled()
+
+    await uploadFile(user)
+    expect(await screen.findByText('Resumo')).toBeInTheDocument()
+    expect(file.load).toHaveBeenCalledTimes(1)
+    expect(hub.load).not.toHaveBeenCalled()
+
+    await user.selectOptions(screen.getByRole('combobox'), 'dbcorp-hub')
+    expect(screen.getByText(/A carga do Hub vira a referência do ERP/)).toBeInTheDocument()
+    expect(screen.getByText('Referência atual: carga do DBCorp de 02/10/2026 14:30')).toBeInTheDocument()
+    expect(document.querySelector('input[type="file"]')).toBeNull()
+  })
+
+  it('so o clique em "Carregar de ..." chama o load do Hub (1x), sem refresh', async () => {
+    const user = userEvent.setup()
+    const hub = makeHub()
+    renderModal({ sources: [hub, makeFileSource()] })
+    await user.click(screen.getByRole('button', { name: `Carregar de ${HUB_LABEL}` }))
+    expect(await screen.findByText('Resumo')).toBeInTheDocument()
+    expect(hub.load).toHaveBeenCalledTimes(1)
+    expect(hub.refresh).not.toHaveBeenCalled()
+  })
+})
+
+describe('ErpReconcileModal - textos conforme a origem (Hub x planilha)', () => {
+  const HUB_NOUN = 'nesta carga do Hub'
+  const FILE_NOUN = 'nesta planilha'
+  const ONLY_PORTAL = (noun) => `Só no Portal (não encontrado ${noun})`
+
+  const resultOf = (source, portalOnly = []) => ({
+    blocked: null,
+    blockedMessage: '',
+    sourceInfo: { source, label: 'Fonte', fileName: '', fetchedAt: '', rowCount: 0, generatedOn: '2026-10-02' },
+    summary: {
+      erpRows: 0, shipments: 0, activeShipments: 0, matched: 0, matchedArchived: 0, matchedWithDiffs: 0,
+      erpMissingFields: 0, erpOnly: 0, erpOnlyByCategory: {}, portalOnly: portalOnly.length, portalOnlyArchived: 0,
+      warnings: 0, warningsByCode: {},
+    },
+    matched: [],
+    erpOnly: [],
+    portalOnly,
+    warnings: [],
+  })
+
+  const FILLER_ROW = { processId: 'p1', processName: 'OMEGA SEA 999-26', category: 'FCL', archived: false }
+
+  it('resultado do Hub: Resumo e aba "Só no Portal" falam em "carga do Hub", sem "planilha"', async () => {
+    const user = userEvent.setup()
+    render(<ErpReconcileResults result={resultOf('dbcorp-hub', [FILLER_ROW])} />)
+    expect(screen.getByText(ONLY_PORTAL(HUB_NOUN))).toBeInTheDocument()
+    expect(screen.queryByText(ONLY_PORTAL(FILE_NOUN))).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Só no Portal (1)' }))
+    expect(screen.getByText('Não encontrado nesta carga do Hub (o recorte do export é desconhecido).')).toBeInTheDocument()
+    expect(screen.queryByText(/planilha/)).not.toBeInTheDocument()
+  })
+
+  it('resultado do Hub sem processo "so no Portal": "Todos os processos do Portal foram encontrados nesta carga do Hub."', async () => {
+    const user = userEvent.setup()
+    render(<ErpReconcileResults result={resultOf('dbcorp-hub')} />)
+    await user.click(screen.getByRole('button', { name: 'Só no Portal (0)' }))
+    expect(screen.getByText('Todos os processos do Portal foram encontrados nesta carga do Hub.')).toBeInTheDocument()
+  })
+
+  it('resultado da planilha (e sem origem conhecida) mantem o texto de sempre', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<ErpReconcileResults result={resultOf('dbcorp-xlsx', [FILLER_ROW])} />)
+    expect(screen.getByText(ONLY_PORTAL(FILE_NOUN))).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Só no Portal (1)' }))
+    expect(screen.getByText('Não encontrado nesta planilha (o recorte do export é desconhecido).')).toBeInTheDocument()
+
+    rerender(<ErpReconcileResults result={resultOf('', [])} />)
+    expect(screen.getByText('Todos os processos do Portal foram encontrados nesta planilha.')).toBeInTheDocument()
+    const noSource = resultOf('x', [])
+    delete noSource.sourceInfo
+    rerender(<ErpReconcileResults result={noSource} />)
+    expect(screen.getByText('Todos os processos do Portal foram encontrados nesta planilha.')).toBeInTheDocument()
+  })
+
+  it('fluxo do modal com a fonte Hub: Resumo e aviso da aba "Criar processos" falam em "carga do Hub"', async () => {
+    const user = userEvent.setup()
+    const loose = buildCreationScenarioLooseRows().map((row, index) => ({ ...row, rowNumber: index + 2 }))
+    const hub = {
+      id: 'dbcorp-hub',
+      label: 'ADMB Hub (DBCorp D-1)',
+      inputKind: 'request',
+      load: vi.fn().mockResolvedValue({ rows: loose, warnings: [], meta: { fetchedAt: '2026-10-02 08:00:00', rowCount: loose.length } }),
+    }
+    const filler = makePortalProcess({ id: 'p-filler', name: 'OMEGA SEA 999-26', processNumber: '9999', category: 'FCL' })
+    renderModal({ processes: [filler], sources: [hub, makeFileSource()], onCreateProcesses: vi.fn() })
+    await user.click(screen.getByRole('button', { name: 'Carregar de ADMB Hub (DBCorp D-1)' }))
+    expect(await screen.findByText(ONLY_PORTAL(HUB_NOUN))).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^Criar processos/ }))
+    const notice = screen.getByRole('note')
+    expect(notice).toHaveTextContent('1 processo do Portal não casou com nenhum embarque desta carga do Hub (aba "Só no Portal")')
+    expect(notice).not.toHaveTextContent('planilha')
+  })
+
+  it('painel de criacao: planilha e o padrao, Hub troca "desta/nesta planilha" por "desta/nesta carga do Hub"', () => {
+    const blockedOnly = [
+      { key: 'FCL|X', kind: 'FCL', creatable: false, blockReason: 'ja_existe', shipmentKey: 'X', warnings: [], preview: { name: 'X', badge: 'FCL' } },
+    ]
+    const { rerender } = render(<ErpCreateProcessesPanel candidates={blockedOnly} portalOnlyCount={2} />)
+    expect(screen.getByText('Nenhum embarque criável nesta planilha.')).toBeInTheDocument()
+    expect(screen.getByRole('note')).toHaveTextContent('2 processos do Portal não casaram com nenhum embarque desta planilha (aba "Só no Portal")')
+
+    rerender(<ErpCreateProcessesPanel candidates={blockedOnly} portalOnlyCount={2} isHubSource />)
+    expect(screen.getByText('Nenhum embarque criável nesta carga do Hub.')).toBeInTheDocument()
+    expect(screen.getByRole('note')).toHaveTextContent('2 processos do Portal não casaram com nenhum embarque desta carga do Hub (aba "Só no Portal")')
+    expect(screen.queryByText(/planilha/)).not.toBeInTheDocument()
   })
 })

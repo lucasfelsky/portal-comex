@@ -144,7 +144,7 @@ describe('buildErpFormHints - campos simples e recalculo ao vivo', () => {
     const draft = portal({ eta: '2026-10-20' })
     const hints = formHints(draft, recorte)
     expect(hints.fields.eta.apply).toEqual([{ field: 'eta', value: '2026-11-14' }])
-    expect(hints.fields.eta.text).toBe('No ERP: 14/11/2026 · planilha de 02/10/2026')
+    expect(hints.fields.eta.text).toBe('No ERP: 14/11/2026 · referência de 02/10/2026')
     expect(formHints(applyOps(draft, hints.fields.eta.apply), recorte).fields.eta).toBeUndefined()
   })
 

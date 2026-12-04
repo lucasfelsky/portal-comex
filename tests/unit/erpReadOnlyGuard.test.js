@@ -161,6 +161,10 @@ const ALLOWED_STATIC_IMPORTS = {
   'erpReference.js': ['./erpText.js', './reconcileErp.js'],
   // F3: rascunho de processo a partir do embarque do ERP (puro, sem dado financeiro).
   'erpProcessDraft.js': ['./erpText.js', './reconcileErp.js'],
+  // Leitura da FUP pelo ADMB Hub: precedencia planilha x Hub (pura; so' colunas canonicas + avisos).
+  'fupSourcePrecedence.js': ['./dbcorpColumns.js', './erpText.js'],
+  // Fonte "ADMB Hub" (contrato ErpSource, pura: as leituras do servidor entram por injecao, nenhum servico aqui).
+  'fupHubSource.js': ['./erpText.js', './fupSourcePrecedence.js'],
 }
 
 const mockedByProcessesPage = [
@@ -172,7 +176,7 @@ const mockedByProcessesPage = [
 const stripExtension = (file) => file.replace(/\.(jsx?|mjs)$/, '')
 
 describe('erpReadOnlyGuard - escopo dos arquivos', () => {
-  it('src/features/erp tem exatamente os 13 arquivos do plano', () => {
+  it('src/features/erp tem exatamente os 15 arquivos do plano', () => {
     expect(Object.keys(sources).sort()).toEqual(
       [
         'ErpCreateProcessesPanel.jsx',
@@ -184,6 +188,8 @@ describe('erpReadOnlyGuard - escopo dos arquivos', () => {
         'erpReconciliationExport.js',
         'erpReference.js',
         'erpText.js',
+        'fupHubSource.js',
+        'fupSourcePrecedence.js',
         'groupErpShipments.js',
         'parseDbcorpRows.js',
         'readDbcorpWorkbook.js',
@@ -192,8 +198,8 @@ describe('erpReadOnlyGuard - escopo dos arquivos', () => {
     )
   })
 
-  it('o mock fechado do ProcessesPage tem 17 modulos (a lista que a guarda vigia)', () => {
-    expect(mockedByProcessesPage).toHaveLength(17)
+  it('o mock fechado do ProcessesPage tem 18 modulos (a lista que a guarda vigia)', () => {
+    expect(mockedByProcessesPage).toHaveLength(18)
   })
 })
 
@@ -263,7 +269,7 @@ describe('erpReadOnlyGuard - especificadores de import', () => {
     expect(readSpecifiers(sources['erpReconciliationExport.js']).statics).toEqual([])
   })
 
-  it('o modal importa so da allowlist e de nenhum dos 17 modulos mockados no ProcessesPage', () => {
+  it('o modal importa so da allowlist e de nenhum dos 18 modulos mockados no ProcessesPage', () => {
     const { statics, dynamics } = readSpecifiers(sources['ErpReconcileModal.jsx'])
     expect(dynamics).toEqual([])
     for (const specifier of statics) {

@@ -1604,7 +1604,8 @@ describe('F3 - consumidores de .ghost-button (secundario nao pode virar fantasma
   // F6a: a arvore desktop (au-*) acrescenta 3 fantasmas sem moldura no mock: Excluir usuario, Reprovar (contorno de perigo proprio) e Abrir detalhe.
   'features/admin/AdminUsersPanel.jsx': [8, 3, 0],
   'features/erp/ErpCreateProcessesPanel.jsx': [1, 0, 0],
-  'features/erp/ErpReconcileModal.jsx': [2, 1, 0],
+  // Fonte ADMB Hub: +1 secundario ("Atualizar agora", ao lado de "Carregar de...") e +1 fantasma ("Cancelar" da confirmacao da queda de itens).
+  'features/erp/ErpReconcileModal.jsx': [4, 2, 0],
   // S3: formulário FR.CMX.001 - fantasmas: "‹ Documentos" (voltar, como no mock), "Tentar novamente" e "Recarregar" (banners de erro).
   'features/processes/CargoReportForm.jsx': [3, 0, 0],
   'features/processes/CollectionStatusEditView.jsx': [1, 0, 0],

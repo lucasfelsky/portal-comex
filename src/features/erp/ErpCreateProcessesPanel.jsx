@@ -88,12 +88,12 @@ function CreateRow({ draft, selected, disabled, onToggle }) {
 
 // Aviso (nao bloqueia): processo do Portal sem embarque casado pode ser um destes
 // embarques gravado com outro tipo ou nome; criar de novo duplicaria.
-function PortalOnlyNotice({ count }) {
+function PortalOnlyNotice({ count, isHubSource = false }) {
   if (!count) return null
   return (
     <p className="erp-reconcile__note" role="note">
-      {count === 1 ? '1 processo do Portal não casou' : `${count} processos do Portal não casaram`} com nenhum embarque
-      desta planilha (aba &quot;Só no Portal&quot;). Se algum deles for um destes embarques gravado com outro tipo ou
+      {count === 1 ? '1 processo do Portal não casou' : `${count} processos do Portal não casaram`} com nenhum embarque{' '}
+      {isHubSource ? 'desta carga do Hub' : 'desta planilha'} (aba &quot;Só no Portal&quot;). Se algum deles for um destes embarques gravado com outro tipo ou
       nome, criar de novo duplica o processo: confira antes.
     </p>
   )
@@ -153,6 +153,7 @@ export default function ErpCreateProcessesPanel({
   summary = null,
   error = '',
   portalOnlyCount = 0,
+  isHubSource = false,
   onConfirm,
 }) {
   const filterId = useId()
@@ -258,7 +259,7 @@ export default function ErpCreateProcessesPanel({
             : `Serão criados ${selectedDrafts.length} processos no Portal.`}{' '}
           Processos existentes não são alterados.
         </p>
-        <PortalOnlyNotice count={portalOnlyCount} />
+        <PortalOnlyNotice count={portalOnlyCount} isHubSource={isHubSource} />
         <ul className="erp-create__result-list">
           {selectedDrafts.map((draft) => (
             <li key={draft.key}>{draft.preview.name}</li>
@@ -296,7 +297,7 @@ export default function ErpCreateProcessesPanel({
             Só embarques &quot;Aguardando embarque&quot; e &quot;Embarcado sem processo no Portal&quot; podem virar processo.
             Contêineres, pallets, peso e cubagem ficam como dados pendentes no processo criado.
           </p>
-          <PortalOnlyNotice count={portalOnlyCount} />
+          <PortalOnlyNotice count={portalOnlyCount} isHubSource={isHubSource} />
           <div className="erp-create__toolbar">
             <label className="erp-reconcile__field" htmlFor={filterId}>
               <span>Tipo</span>
@@ -333,7 +334,7 @@ export default function ErpCreateProcessesPanel({
 
           {groups.length === 0 ? (
             <div className="empty-state" role="status">
-              <strong>{creatable.length === 0 ? 'Nenhum embarque criável nesta planilha.' : 'Nenhum embarque deste tipo.'}</strong>
+              <strong>{creatable.length === 0 ? `Nenhum embarque criável ${isHubSource ? 'nesta carga do Hub' : 'nesta planilha'}.` : 'Nenhum embarque deste tipo.'}</strong>
             </div>
           ) : null}
 

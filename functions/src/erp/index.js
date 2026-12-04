@@ -2,15 +2,18 @@
 // Le as 3 views `comex.vw_fup*` com o papel somente leitura (segredo `FUP_HUB_PG_URL`, so' no Secret Manager) e
 // grava o resultado nas colecoes so'-admin `erpFupSync`, `erpFupItems` e `erpFupFinance` (ver `fupHubSync.js`).
 // A conciliacao com os processos continua manual, no modal "Importar do DBCorp" (cliente).
+// `storeFupPlanilhaRows` guarda a ultima planilha por item (`erpFupPlanilha`): traz o STATUS manual, que o Hub nao tem.
 
 import { HttpsError, onCall } from 'firebase-functions/v2/https'
 import { onSchedule } from 'firebase-functions/v2/scheduler'
 import { defineSecret } from 'firebase-functions/params'
 import { logger } from 'firebase-functions/logger'
+import { getFirestore } from 'firebase-admin/firestore'
 import { assertActiveAdmin, getUserDisplayName, recordAuditEvent } from '../core/shared.js'
 import { createFupHubReader } from './fupHubClient.js'
-import { runFupHubSync } from './fupHubSync.js'
-import { createFupHubStore } from './fupHubStore.js'
+import { runFupHubSync, FUP_HUB_ID_PATTERN } from './fupHubSync.js'
+import { createFupHubStore, FUP_HUB_BATCH_SIZE } from './fupHubStore.js'
+import { FUP_HUB_OPERATIONAL_COLUMNS } from './fupHubMapping.js'
 
 const FUP_HUB_PG_URL = defineSecret('FUP_HUB_PG_URL')
 
@@ -110,5 +113,134 @@ export const refreshFupFromHub = onCall(
     await audit(result.outcome)
 
     return { outcome: result.outcome, asOf: result.asOf, counts: result.counts }
+  }
+)
+
+// ---------------------------------------------------------------------------
+// S5: ultima planilha por item (`erpFupPlanilha`) - so' para trazer o STATUS manual e servir de 2a fonte.
+// O cliente envia as linhas LIDAS da planilha do DBCorp; aqui so' passam as chaves canonicas (as 28 do Hub +
+// `status`). Qualquer outra chave - em especial as colunas financeiras - e' descartada. Nada disto e' legivel por
+// nao-admin (rules: read isAdmin(), write false) e nada vai para `processes/{id}`.
+// ---------------------------------------------------------------------------
+
+const PLANILHA_COLLECTION = 'erpFupPlanilha'
+const PLANILHA_MAX_ROWS = 5000
+const PLANILHA_MAX_TEXT = 500
+const PLANILHA_IMPORT_ID = /^[A-Za-z0-9_-]{8,64}$/
+const PLANILHA_AS_OF = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/
+
+// Chaves canonicas que a planilha pode guardar: as do mapa do Hub (inclui `itemId`) + `status`.
+const PLANILHA_ALLOWED_KEYS = Object.freeze([
+  ...new Set([...Object.values(FUP_HUB_OPERATIONAL_COLUMNS).map(({ key }) => key), 'status']),
+])
+
+// 'YYYY-MM-DD HH:mm:ss' (horario de Brasilia, sem fuso) com mes/dia/hora/minuto/segundo plausiveis.
+function isValidPlanilhaAsOf(value) {
+  const match = typeof value === 'string' ? PLANILHA_AS_OF.exec(value) : null
+  if (!match) return false
+  const [, , month, day, hour, minute, second] = match.map(Number)
+  return month >= 1 && month <= 12 && day >= 1 && day <= 31 && hour <= 23 && minute <= 59 && second <= 59
+}
+
+// Valor de celula -> texto/numero/booleano simples. Objeto, lista, funcao e numero nao finito viram ''.
+function cleanPlanilhaValue(value) {
+  if (typeof value === 'string') return value.replace(/\s+/g, ' ').trim().slice(0, PLANILHA_MAX_TEXT)
+  if (typeof value === 'number') return Number.isFinite(value) ? value : ''
+  if (typeof value === 'boolean') return value
+  return ''
+}
+
+// Linha da planilha -> { id, row } so' com chaves canonicas, ou null (sem ItemPedCpId valido).
+function sanitizePlanilhaRow(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const rawId = raw.itemId
+  const id = typeof rawId === 'number' && Number.isFinite(rawId) ? String(rawId) : typeof rawId === 'string' ? rawId.trim() : ''
+  if (!FUP_HUB_ID_PATTERN.test(id)) return null
+  const row = {}
+  for (const key of PLANILHA_ALLOWED_KEYS) row[key] = key === 'itemId' ? id : cleanPlanilhaValue(raw[key])
+  return { id, row }
+}
+
+export const storeFupPlanilhaRows = onCall(
+  {
+    region: 'us-central1',
+    timeoutSeconds: 120,
+  },
+  async (request) => {
+    const actorProfile = await assertActiveAdmin(request.auth)
+
+    const { importId, asOf, rows } = request.data ?? {}
+    if (typeof importId !== 'string' || !PLANILHA_IMPORT_ID.test(importId)) {
+      throw new HttpsError('invalid-argument', 'Identificador da importação inválido.')
+    }
+    if (!isValidPlanilhaAsOf(asOf)) {
+      throw new HttpsError('invalid-argument', 'Data da importação inválida.')
+    }
+    if (!Array.isArray(rows) || rows.length === 0) {
+      throw new HttpsError('invalid-argument', 'Nenhuma linha da planilha foi enviada.')
+    }
+    if (rows.length > PLANILHA_MAX_ROWS) {
+      throw new HttpsError('invalid-argument', `A planilha passa de ${PLANILHA_MAX_ROWS} linhas.`)
+    }
+
+    // Repetido: vale a 1a linha (mesma regra da normalizacao do Portal). Sem ItemPedCpId valido: descartada.
+    const byId = new Map()
+    let discardedInvalid = 0
+    let duplicates = 0
+    for (const raw of rows) {
+      const sanitized = sanitizePlanilhaRow(raw)
+      if (!sanitized) {
+        discardedInvalid += 1
+        continue
+      }
+      if (byId.has(sanitized.id)) {
+        duplicates += 1
+        continue
+      }
+      byId.set(sanitized.id, sanitized.row)
+    }
+    // Nada valido: nao toca em nada (senao todos os itens ativos seriam inativados por uma planilha vazia).
+    if (byId.size === 0) {
+      throw new HttpsError('invalid-argument', 'Nenhuma linha da planilha tem ItemPedCpId válido.')
+    }
+
+    const firestore = getFirestore()
+    const collection = firestore.collection(PLANILHA_COLLECTION)
+    const savedById = request.auth.uid
+
+    // Ativos de antes que nao vieram nesta planilha ficam `active: false` (nunca apaga).
+    const previouslyActive = await collection.where('active', '==', true).select('active').get()
+    const missing = (previouslyActive.docs ?? []).map((entry) => entry.id).filter((id) => !byId.has(id))
+
+    const operations = [
+      ...[...byId.entries()].map(
+        ([id, row]) =>
+          (batch) =>
+            batch.set(collection.doc(id), { row, active: true, importId, asOf, savedById, missingSinceAsOf: null })
+      ),
+      ...missing.map(
+        (id) => (batch) => batch.set(collection.doc(id), { active: false, missingSinceAsOf: asOf }, { merge: true })
+      ),
+    ]
+    for (let start = 0; start < operations.length; start += FUP_HUB_BATCH_SIZE) {
+      const batch = firestore.batch()
+      for (const apply of operations.slice(start, start + FUP_HUB_BATCH_SIZE)) apply(batch)
+      await batch.commit()
+    }
+
+    const actor = getUserDisplayName(actorProfile, actorProfile.email)
+    await recordAuditEvent({
+      action: `Planilha da FUP guardada para o Hub (${byId.size} itens)`,
+      actor,
+      target: PLANILHA_COLLECTION,
+    })
+    logger.info('Planilha da FUP guardada.', {
+      stored: byId.size,
+      inactivated: missing.length,
+      discardedInvalid,
+      duplicates,
+    })
+
+    return { stored: byId.size, inactivated: missing.length, discardedInvalid, duplicates }
   }
 )
