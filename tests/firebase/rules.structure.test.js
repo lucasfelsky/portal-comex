@@ -435,6 +435,11 @@ describe('firestore.rules structure', () => {
       // PR 3 (Importar do DBCorp): referencia do ERP, so admin.
       'erpSnapshots',
       'erpProcessHints',
+      // Leitura da FUP pelo ADMB Hub: so admin, escrita so pelo Admin SDK.
+      'erpFupSync',
+      'erpFupItems',
+      'erpFupFinance',
+      'erpFupPlanilha',
       // C1 do Controle: tarifas por vigencia e controles, so admin.
       'controlTariffs',
       'controls',
@@ -989,6 +994,55 @@ describe('firestore.rules structure', () => {
           expect(condition === 'false' || condition.startsWith('isAdmin()'), `${collection}: ${condition}`).toBe(true)
         }
       }
+    })
+  })
+
+  describe('Leitura da FUP pelo Hub — erpFupSync / erpFupItems / erpFupFinance / erpFupPlanilha (só admin, escrita só Admin SDK)', () => {
+    const FUP_COLLECTIONS = ['erpFupSync', 'erpFupItems', 'erpFupFinance', 'erpFupPlanilha']
+    const readMatch = (collection) => {
+      const match = rules.match(new RegExp(`match\\s+/${collection}/\\{[a-zA-Z]+\\}\\s*\\{([\\s\\S]*?)\\n\\s{4}\\}`))
+      expect(match, `match /${collection} nao encontrado`).not.toBeNull()
+      return match[1]
+    }
+    const conditionsOf = (body) =>
+      [...body.matchAll(/allow\s+([a-z, ]+):\s*if\s+([^;]*);/g)].map((match) => ({
+        methods: match[1].replace(/\s+/g, ''),
+        condition: match[2].replace(/\s+/g, ' ').trim(),
+      }))
+
+    for (const collection of FUP_COLLECTIONS) {
+      it(`${collection}: read so isAdmin() e create/update/delete: if false`, () => {
+        const conditions = conditionsOf(readMatch(collection))
+        expect(conditions).toEqual([
+          { methods: 'read', condition: 'isAdmin()' },
+          { methods: 'create,update,delete', condition: 'false' },
+        ])
+      })
+
+      it(`${collection}: sem allow permissivo de escrita (nem "if true", nem get()/exists())`, () => {
+        const body = readMatch(collection).replace(/\/\/[^\n]*/g, '')
+        expect(body).not.toMatch(/allow\s+write\b/)
+        expect(body).not.toMatch(/\bif\s+true\b/)
+        expect(body).not.toMatch(/\bget\s*\(|\bexists\s*\(/)
+      })
+    }
+
+    it('as 4 colecoes nao usam limites numericos (o teste de paridade do ERP conta esses padroes)', () => {
+      for (const collection of FUP_COLLECTIONS) {
+        expect(readMatch(collection)).not.toMatch(/size\(\)\s*<=|<=\s*\d/)
+      }
+    })
+
+    it('o financeiro so aparece no comentario e no proprio match (nenhuma outra colecao o referencia)', () => {
+      expect((rules.match(/erpFupFinance/g) ?? []).length).toBe(2)
+    })
+
+    it('o bloco registra que so o Admin SDK grava e que o financeiro e so admin (L44)', () => {
+      const start = rules.indexOf('Leitura da FUP pelo ADMB Hub (Supabase)')
+      expect(start).toBeGreaterThan(-1)
+      const comment = rules.slice(start, rules.indexOf('match /erpFupSync/'))
+      expect(comment).toContain('Admin SDK')
+      expect(comment).toContain('L44')
     })
   })
 

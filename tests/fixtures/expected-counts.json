@@ -114,7 +114,7 @@
     ]
   },
   "firestore": {
-    "topLevelCollections": 19,
+    "topLevelCollections": 23,
     "subcollections": 4,
     "_topLevel_list": [
       "announcements",
@@ -125,6 +125,10 @@
       "controlTariffs",
       "controlWashes",
       "controls",
+      "erpFupFinance",
+      "erpFupItems",
+      "erpFupPlanilha",
+      "erpFupSync",
       "erpProcessHints",
       "erpSnapshots",
       "externalNews",
@@ -145,10 +149,10 @@
     ]
   },
   "tests": {
-    "totalFiles": 86,
+    "totalFiles": 87,
     "_breakdown": {
       "firebase": 6,
-      "functions": 16,
+      "functions": 17,
       "ui": 64
     }
   },

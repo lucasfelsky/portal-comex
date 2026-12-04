@@ -4817,6 +4817,90 @@ describeEmulator('firestore.rules (emulador)', () => {
     })
   })
 
+  // ----------------------------------------------------------------
+  // Leitura da FUP pelo ADMB Hub (S4): 4 colecoes gravadas SO' pelo Admin SDK
+  // (Cloud Functions). Regra: read so isAdmin(), nenhuma escrita pelo cliente
+  // (nem do admin). O financeiro (`erpFupFinance`, com payment_term) nunca e'
+  // legivel por nao-admin. Dados 100% sinteticos.
+  // ----------------------------------------------------------------
+  describe('erpFupSync / erpFupItems / erpFupFinance / erpFupPlanilha (FUP do Hub, so admin)', () => {
+    const FUP_DOCS = {
+      'erpFupSync/latest': { asOf: '2099-01-15 08:57:03', hubStatus: 'ok', outcome: 'gravado' },
+      'erpFupItems/990001': { row: { itemId: '990001', exporter: 'ALFA CHEM' }, active: true },
+      'erpFupFinance/990001': { item_ped_cp_id: '990001', payment_term: '30/60 DDL', preco_fob: 1.2345, active: true },
+      'erpFupPlanilha/990001': { row: { itemId: '990001', status: 'EMBARCOU' }, active: true },
+    }
+    const FUP_COLLECTIONS = ['erpFupSync', 'erpFupItems', 'erpFupFinance', 'erpFupPlanilha']
+
+    const seedFup = () =>
+      seed(async (db) => {
+        for (const [path, data] of Object.entries(FUP_DOCS)) await setDoc(doc(db, path), data)
+      })
+
+    // Quem NAO e' admin: roles aprovados, admin com status Pendente e anonimo.
+    const nonAdmins = () => [
+      ['user', approvedUser('user-1')],
+      ['logistica', logistics()],
+      ['compras', approvedUser('compras-1', { role: 'compras' })],
+      ['viewer', approvedUser('viewer-1', { role: 'viewer' })],
+      ['admin Pendente', admin('admin-pendente', { status: 'Pendente' })],
+      ['anonimo', anon()],
+    ]
+
+    it('fup-hub-rules: admin le os 4 documentos e lista as 4 colecoes', async () => {
+      await seedFup()
+      const db = admin()
+      for (const path of Object.keys(FUP_DOCS)) await assertSucceeds(getDoc(doc(db, path)))
+      for (const name of FUP_COLLECTIONS) await assertSucceeds(getDocs(collection(db, name)))
+      await assertSucceeds(getDocs(query(collection(db, 'erpFupItems'), where('active', '==', true))))
+    })
+
+    it('fup-hub-rules: nao-admin nao le nenhum documento nem lista nenhuma colecao', async () => {
+      await seedFup()
+      for (const [, db] of nonAdmins()) {
+        for (const path of Object.keys(FUP_DOCS)) await assertFails(getDoc(doc(db, path)))
+        for (const name of FUP_COLLECTIONS) await assertFails(getDocs(collection(db, name)))
+        await assertFails(getDocs(query(collection(db, 'erpFupItems'), where('active', '==', true))))
+      }
+    })
+
+    it('fup-hub-rules: nao-admin lendo erpFupFinance/<id> com payment_term e negado (e o admin le o mesmo doc)', async () => {
+      await seedFup()
+      for (const [, db] of nonAdmins()) {
+        await assertFails(getDoc(doc(db, 'erpFupFinance/990001')))
+        await assertFails(getDocs(query(collection(db, 'erpFupFinance'), where('payment_term', '==', '30/60 DDL'))))
+      }
+      const snapshot = await assertSucceeds(getDoc(doc(admin(), 'erpFupFinance/990001')))
+      if (snapshot.data().payment_term !== '30/60 DDL') throw new Error('o admin deveria ler payment_term')
+    })
+
+    it('fup-hub-rules: nenhuma escrita pelo cliente, inclusive do admin (create, set, update, delete)', async () => {
+      await seedFup()
+      const contexts = [['admin', admin()], ...nonAdmins()]
+      for (const [, db] of contexts) {
+        for (const path of Object.keys(FUP_DOCS)) {
+          await assertFails(setDoc(doc(db, path), { active: false }))
+          await assertFails(setDoc(doc(db, path), { active: false }, { merge: true }))
+          await assertFails(updateDoc(doc(db, path), { active: false }))
+          await assertFails(deleteDoc(doc(db, path)))
+        }
+        for (const name of FUP_COLLECTIONS) {
+          await assertFails(setDoc(doc(db, `${name}/990999`), { active: true }))
+        }
+      }
+    })
+
+    it('fup-hub-rules: os documentos seguem intactos depois das tentativas negadas', async () => {
+      await seedFup()
+      await assertFails(setDoc(doc(admin(), 'erpFupFinance/990001'), { payment_term: 'x' }))
+      await assertFails(deleteDoc(doc(admin(), 'erpFupItems/990001')))
+      const finance = await assertSucceeds(getDoc(doc(admin(), 'erpFupFinance/990001')))
+      if (finance.data().payment_term !== '30/60 DDL') throw new Error('erpFupFinance foi alterado')
+      const items = await assertSucceeds(getDoc(doc(admin(), 'erpFupItems/990001')))
+      if (!items.exists()) throw new Error('erpFupItems foi apagado')
+    })
+  })
+
   // D6 revista: SO' config/cargoReportRecipients esta aberto (tela /admin/relatorio-carga).
   // Validacao de shape feita por join(',') + regex por lista (rules nao iteram listas).
   describe('config/cargoReportRecipients (tela admin, D6 revista)', () => {

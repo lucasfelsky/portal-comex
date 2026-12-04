@@ -564,6 +564,33 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Leitura da FUP pelo ADMB Hub (Supabase): dados operacionais e financeiros
+    // gravados SO' pelas Cloud Functions (Admin SDK ignora as rules). Cliente
+    // nunca escreve: read so isAdmin(), create/update/delete: if false.
+    // `erpFupItems` = operacional por item (sem valores); `erpFupFinance` =
+    // financeiro (L44: so admin, nunca em doc legivel por nao-admin);
+    // `erpFupSync/latest` = meta da ultima carga; `erpFupPlanilha` = ultima
+    // planilha enviada por item (traz o STATUS manual e serve de 2a fonte).
+    match /erpFupSync/{docId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /erpFupItems/{itemId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /erpFupFinance/{itemId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /erpFupPlanilha/{itemId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
     match /announcements/{docId} {
       allow read: if isApprovedUser();
       allow create, update: if isAdmin() && isAdminAnnouncementUpdate();
