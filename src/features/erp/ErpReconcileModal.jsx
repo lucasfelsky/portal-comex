@@ -343,6 +343,10 @@ export function ErpReconcileResults({ result, showMinor = false, createTab = nul
   )
 }
 
+// Mesmo valor de `FUP_HUB_SOURCE_ID` (fupHubSource.js). Copia local: o modal nao importa a fonte (guarda
+// somente-leitura); um teste confere que as duas constantes continuam iguais.
+const HUB_SOURCE_ID = 'dbcorp-hub'
+
 function pluralProcesses(count) {
   return `${count} ${count === 1 ? 'processo' : 'processos'}`
 }
@@ -354,9 +358,9 @@ function formatSavedReference(counts) {
   return skipped > 0 ? `${base} ${skipped} sem aviso (embarque grande demais).` : base
 }
 
-// "Referência atual: planilha de DD/MM/AAAA HH:mm" — SO' a partir da prop (a
-// pagina e' a dona do estado da referencia; nao ha segunda fonte aqui).
-function formatCurrentReference(referenceInfo) {
+// "Referência atual: planilha de DD/MM/AAAA HH:mm" (ou "carga do DBCorp de ..." com a fonte ADMB Hub
+// selecionada) — SO' a partir da prop (a pagina e' a dona do estado da referencia).
+function formatCurrentReference(referenceInfo, isHub = false) {
   if (!referenceInfo) return 'Nenhuma referência do ERP salva ainda.'
   // Importacoes ao mesmo tempo (varios lotes) deixaram hints faltando: nenhum aviso
   // vale ate uma nova importacao completa.
@@ -364,6 +368,9 @@ function formatCurrentReference(referenceInfo) {
     return 'A referência do ERP salva está incompleta (outra importação gravou ao mesmo tempo). Importe a planilha de novo.'
   }
   const stamp = formatErpReferenceStamp(referenceInfo.updatedAtMs, { withTime: true })
+  if (isHub) {
+    return stamp ? `Referência atual: carga do DBCorp de ${stamp}` : 'Referência atual: carga do DBCorp salva (sem data).'
+  }
   return stamp ? `Referência atual: planilha de ${stamp}` : 'Referência atual: planilha salva (sem data).'
 }
 
@@ -436,6 +443,8 @@ export default function ErpReconcileModal({
   }, [])
 
   const source = sourceList.find((item) => item.id === sourceId) ?? sourceList[0] ?? null
+  const isHubSource = source?.id === HUB_SOURCE_ID
+  const referenceSubject = isHubSource ? 'A carga do Hub' : 'A planilha'
   const isPortalEmpty = processList.length === 0
   const isLoading = phase === 'loading'
   // A trava vem da PAGINA (`isSavingReference`): o modal continua montado ao
@@ -680,10 +689,10 @@ export default function ErpReconcileModal({
       <div className="erp-reconcile">
         <p className="erp-reconcile__hint">
           {typeof onCreateProcesses === 'function'
-            ? 'A planilha vira a referência do ERP para os avisos. Processos existentes não são alterados; novos processos só são criados na aba Criar processos, depois da sua confirmação.'
-            : 'A planilha vira a referência do ERP para os avisos nos processos. Nenhum dado dos processos é alterado.'}
+            ? `${referenceSubject} vira a referência do ERP para os avisos. Processos existentes não são alterados; novos processos só são criados na aba Criar processos, depois da sua confirmação.`
+            : `${referenceSubject} vira a referência do ERP para os avisos nos processos. Nenhum dado dos processos é alterado.`}
         </p>
-        <p className="erp-reconcile__hint">{formatCurrentReference(referenceInfo)}</p>
+        <p className="erp-reconcile__hint">{formatCurrentReference(referenceInfo, isHubSource)}</p>
 
         {isPortalEmpty ? <div className="error-banner">{PORTAL_EMPTY_MESSAGE}</div> : null}
 

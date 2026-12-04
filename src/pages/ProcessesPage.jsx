@@ -122,14 +122,14 @@ import { applyHouseBlInput } from '../features/processes/houseBl'
 // Conciliacao ERP (F1, somente leitura): fontes injetadas no modal. A API do
 // DBCorp (F5) entra aqui como mais um objeto `ErpSource`. A fonte "ADMB Hub" le as
 // colecoes que o servidor preenche (o modulo da fonte e' puro; as leituras entram aqui).
-// Padrao do modal = a 1a fonte (planilha); o Hub e' o 2o item da lista.
+// Padrao do modal = a 1a fonte (ADMB Hub); a planilha e' o 2o item da lista.
 const fupHubSource = createFupHubSource({
   loadMeta: loadFupHubMeta,
   loadHubRows: loadFupHubRows,
   loadPlanilha: loadFupPlanilhaRows,
   refresh: refreshFupHubNow,
 })
-const ERP_SOURCES = [dbcorpXlsxSource, fupHubSource]
+const ERP_SOURCES = [fupHubSource, dbcorpXlsxSource]
 
 // F3 (criar processos a partir do DBCorp): trava de MODULO (nao de instancia), para
 // sobreviver a sair e voltar da pagina com o lote ainda em voo. Nao cobre 2 abas

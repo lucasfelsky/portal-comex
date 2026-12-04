@@ -24,6 +24,7 @@ import React from 'react'
 import { ToastProvider } from '../../src/components/Toast'
 import { UnsavedChangesProvider } from '../../src/contexts/UnsavedChangesContext'
 import * as XLSX from 'xlsx'
+import * as fupHubRepository from '../../src/services/fupHubRepository'
 import {
   CREATION_SCENARIO_KEYS,
   FINANCIAL_SENTINEL_STRINGS,
@@ -1126,8 +1127,26 @@ describe('ProcessesPage — Importar do DBCorp (F1 + PR 3)', () => {
 
     await user.click(button)
     const dialog = await screen.findByRole('dialog', { name: 'Importar do DBCorp' })
-    expect(within(dialog).getByText(/A planilha vira a referência do ERP/)).toBeInTheDocument()
     expect(within(dialog).queryByText(EMPTY_PORTAL_MESSAGE)).not.toBeInTheDocument()
+
+    // Padrao = ADMB Hub (1a fonte): so' o botao "Carregar de ..."; nada e' lido nem chamado ao abrir.
+    const select = within(dialog).getByLabelText('Fonte')
+    expect(select).toHaveValue('dbcorp-hub')
+    expect(within(select).getAllByRole('option').map((option) => option.value)).toEqual(['dbcorp-hub', 'dbcorp-xlsx'])
+    expect(within(dialog).getByText(/A carga do Hub vira a referência do ERP/)).toBeInTheDocument()
+    expect(within(dialog).queryByText(/A planilha vira a referência do ERP/)).not.toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Carregar de ADMB Hub (DBCorp D-1)' })).toBeEnabled()
+    expect(dialog.querySelector('input[type="file"]')).toBeNull()
+    expect(fupHubRepository.loadFupHubMeta).not.toHaveBeenCalled()
+    expect(fupHubRepository.loadFupHubRows).not.toHaveBeenCalled()
+    expect(fupHubRepository.loadFupPlanilhaRows).not.toHaveBeenCalled()
+    expect(fupHubRepository.refreshFupHubNow).not.toHaveBeenCalled()
+    expect(mockStoreFupPlanilhaRows).not.toHaveBeenCalled()
+    expect(mockSaveErpReferenceSnapshot).not.toHaveBeenCalled()
+
+    // A planilha continua disponivel como 2a opcao, com o fluxo de arquivo de sempre.
+    await user.selectOptions(select, 'dbcorp-xlsx')
+    expect(within(dialog).getByText(/A planilha vira a referência do ERP/)).toBeInTheDocument()
     expect(dialog.querySelector('input[type="file"]')).toHaveAttribute('accept', '.xlsx')
     expect(mockSaveProcess).not.toHaveBeenCalled()
   })
@@ -1162,6 +1181,9 @@ describe('ProcessesPage — Importar do DBCorp (F1 + PR 3)', () => {
     await user.click(screen.getByRole('button', ERP_BUTTON))
     const dialog = await screen.findByRole('dialog', { name: 'Importar do DBCorp' })
     expect(within(dialog).getByText(EMPTY_PORTAL_MESSAGE)).toBeInTheDocument()
+    // Padrao = Hub: o botao "Carregar de ..." tambem fica travado sem processos do Portal.
+    expect(within(dialog).getByRole('button', { name: 'Carregar de ADMB Hub (DBCorp D-1)' })).toBeDisabled()
+    await user.selectOptions(within(dialog).getByLabelText('Fonte'), 'dbcorp-xlsx')
     expect(dialog.querySelector('input[type="file"]')).toBeDisabled()
     expect(mockSaveProcess).not.toHaveBeenCalled()
   })
@@ -1235,9 +1257,11 @@ describe('ProcessesPage — referencia do ERP (PR 3)', () => {
     await user.click(screen.getAllByText(/PO 12345/)[0])
   }
 
+  // O padrao do modal e' o ADMB Hub; estes testes exercitam o fluxo da planilha, entao escolhem a fonte "planilha".
   async function openImportModal(user) {
     await user.click(screen.getByRole('button', ERP_BUTTON))
     const dialog = await screen.findByRole('dialog', { name: 'Importar do DBCorp' })
+    await user.selectOptions(within(dialog).getByLabelText('Fonte'), 'dbcorp-xlsx')
     return dialog
   }
 

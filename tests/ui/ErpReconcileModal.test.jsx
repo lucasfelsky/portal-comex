@@ -15,6 +15,7 @@ vi.mock('../../src/features/erp/erpReconciliationExport', async (importOriginal)
 
 import ErpReconcileModal, { ErpReconcileResults } from '../../src/features/erp/ErpReconcileModal.jsx'
 import { exportErpReconciliationToXlsx } from '../../src/features/erp/erpReconciliationExport'
+import { FUP_HUB_SOURCE_ID } from '../../src/features/erp/fupHubSource'
 import {
   CREATION_SCENARIO_KEYS,
   buildCreationScenarioLooseRows,
@@ -1536,5 +1537,119 @@ describe('ErpReconcileModal - fonte ADMB Hub (selo, aviso e Atualizar agora)', (
     expect(screen.queryByText(busy)).not.toBeInTheDocument()
     expect(document.querySelector('input[type="file"]')).not.toBeNull()
     expect(screen.queryByRole('button', { name: 'Atualizar agora' })).not.toBeInTheDocument()
+  })
+})
+
+describe('ErpReconcileModal - ADMB Hub como fonte padrao (ordem [hub, planilha])', () => {
+  const REFERENCE_AT = new Date(2026, 9, 2, 14, 30).getTime()
+  const HUB_LABEL = 'ADMB Hub (DBCorp D-1)'
+
+  function makeHub() {
+    return {
+      id: 'dbcorp-hub',
+      label: HUB_LABEL,
+      inputKind: 'request',
+      load: vi.fn().mockResolvedValue({
+        rows: buildScenarioApiRows(),
+        warnings: [],
+        meta: { fetchedAt: '2099-01-15 08:57:03', rowCount: 10 },
+      }),
+      refresh: vi.fn().mockResolvedValue({ status: 'unchanged', message: '', asOf: '', counts: null }),
+    }
+  }
+
+  it('o id que o modal reconhece como Hub e o mesmo da fonte real', () => {
+    expect(FUP_HUB_SOURCE_ID).toBe('dbcorp-hub')
+  })
+
+  it('abre no Hub: botao "Carregar de ...", sem campo de arquivo e sem ler, atualizar ou gravar nada ao abrir', () => {
+    const hub = makeHub()
+    const file = makeFileSource()
+    const onSaveReference = vi.fn()
+    renderModal({ sources: [hub, file], onSaveReference })
+
+    const select = screen.getByRole('combobox')
+    expect(select).toHaveValue('dbcorp-hub')
+    expect(within(select).getAllByRole('option').map((option) => option.value)).toEqual(['dbcorp-hub', 'fake-file'])
+    expect(screen.getByRole('button', { name: `Carregar de ${HUB_LABEL}` })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Atualizar agora' })).toBeEnabled()
+    expect(document.querySelector('input[type="file"]')).toBeNull()
+    expect(screen.queryByText('Arquivo (Planilha de teste)')).not.toBeInTheDocument()
+    expect(hub.load).not.toHaveBeenCalled()
+    expect(hub.refresh).not.toHaveBeenCalled()
+    expect(file.load).not.toHaveBeenCalled()
+    expect(onSaveReference).not.toHaveBeenCalled()
+  })
+
+  it('rotulos do Hub: "A carga do Hub vira a referencia..." e "Referência atual: carga do DBCorp de <data>"', () => {
+    const props = { open: true, onClose: vi.fn(), processes: buildScenarioPortalProcesses(), sources: [makeHub(), makeFileSource()] }
+    const { rerender } = render(<ErpReconcileModal {...props} />)
+    expect(
+      screen.getByText('A carga do Hub vira a referência do ERP para os avisos nos processos. Nenhum dado dos processos é alterado.')
+    ).toBeInTheDocument()
+    expect(screen.getByText('Nenhuma referência do ERP salva ainda.')).toBeInTheDocument()
+
+    rerender(<ErpReconcileModal {...props} referenceInfo={{ snapshotId: 'A', updatedAtMs: REFERENCE_AT }} />)
+    expect(screen.getByText('Referência atual: carga do DBCorp de 02/10/2026 14:30')).toBeInTheDocument()
+    expect(screen.queryByText(/planilha de/)).not.toBeInTheDocument()
+
+    rerender(<ErpReconcileModal {...props} referenceInfo={{ snapshotId: 'A', updatedAtMs: null }} />)
+    expect(screen.queryByText(/Referência atual: planilha/)).not.toBeInTheDocument()
+    expect(screen.getByText('Referência atual: carga do DBCorp salva (sem data).')).toBeInTheDocument()
+
+    rerender(<ErpReconcileModal {...props} referenceInfo={{ snapshotId: 'A', incomplete: true }} />)
+    expect(
+      screen.getByText(
+        'A referência do ERP salva está incompleta (outra importação gravou ao mesmo tempo). Importe a planilha de novo.'
+      )
+    ).toBeInTheDocument()
+  })
+
+  it('com onCreateProcesses o texto do Hub e o da planilha mantem a frase das abas', async () => {
+    const user = userEvent.setup()
+    renderModal({ sources: [makeHub(), makeFileSource()], onCreateProcesses: vi.fn() })
+    const tail =
+      ' vira a referência do ERP para os avisos. Processos existentes não são alterados; novos processos só são criados na aba Criar processos, depois da sua confirmação.'
+    expect(screen.getByText(`A carga do Hub${tail}`)).toBeInTheDocument()
+    await user.selectOptions(screen.getByRole('combobox'), 'fake-file')
+    expect(screen.getByText(`A planilha${tail}`)).toBeInTheDocument()
+    expect(screen.queryByText(`A carga do Hub${tail}`)).not.toBeInTheDocument()
+  })
+
+  it('trocar para a planilha mostra o fluxo de arquivo de sempre (texto, referencia e upload) e voltar ao Hub restaura', async () => {
+    const user = userEvent.setup()
+    const hub = makeHub()
+    const file = makeFileSource()
+    renderModal({ sources: [hub, file], referenceInfo: { snapshotId: 'A', updatedAtMs: REFERENCE_AT } })
+
+    await user.selectOptions(screen.getByRole('combobox'), 'fake-file')
+    expect(screen.getByRole('combobox')).toHaveValue('fake-file')
+    expect(screen.getByText(FIXED_NOTE)).toBeInTheDocument()
+    expect(screen.getByText('Referência atual: planilha de 02/10/2026 14:30')).toBeInTheDocument()
+    expect(screen.queryByText(/carga do DBCorp de/)).not.toBeInTheDocument()
+    expect(document.querySelector('input[type="file"]')).toHaveAttribute('accept', '.xlsx')
+    expect(screen.queryByRole('button', { name: `Carregar de ${HUB_LABEL}` })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Atualizar agora' })).not.toBeInTheDocument()
+    expect(hub.load).not.toHaveBeenCalled()
+
+    await uploadFile(user)
+    expect(await screen.findByText('Resumo')).toBeInTheDocument()
+    expect(file.load).toHaveBeenCalledTimes(1)
+    expect(hub.load).not.toHaveBeenCalled()
+
+    await user.selectOptions(screen.getByRole('combobox'), 'dbcorp-hub')
+    expect(screen.getByText(/A carga do Hub vira a referência do ERP/)).toBeInTheDocument()
+    expect(screen.getByText('Referência atual: carga do DBCorp de 02/10/2026 14:30')).toBeInTheDocument()
+    expect(document.querySelector('input[type="file"]')).toBeNull()
+  })
+
+  it('so o clique em "Carregar de ..." chama o load do Hub (1x), sem refresh', async () => {
+    const user = userEvent.setup()
+    const hub = makeHub()
+    renderModal({ sources: [hub, makeFileSource()] })
+    await user.click(screen.getByRole('button', { name: `Carregar de ${HUB_LABEL}` }))
+    expect(await screen.findByText('Resumo')).toBeInTheDocument()
+    expect(hub.load).toHaveBeenCalledTimes(1)
+    expect(hub.refresh).not.toHaveBeenCalled()
   })
 })
