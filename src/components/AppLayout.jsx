@@ -19,6 +19,8 @@ import { getActiveProcess, subscribeActiveProcess } from '../utils/activeProcess
 import { useTheme } from '../hooks/useTheme'
 import { useFocusTrap } from '../hooks/useFocusTrap'
 import useSidebarCollapsed from '../hooks/useSidebarCollapsed'
+import useMediaQuery from '../hooks/useMediaQuery'
+import { CONFERENCE_TABLET_QUERY } from '../features/processes/conferenceDevice'
 import { useUnsavedChanges } from '../contexts/UnsavedChangesContext'
 import { getDailyPtaxRates } from '../services/exchangeRatesRepository'
 import sqQuimicaLogo from '../../assets/sqquimica.png'
@@ -73,6 +75,16 @@ const ROLE_LABELS = {
   compras: 'Compras',
   viewer: 'Viewer',
   user: 'User',
+}
+
+// Item extra do menu lateral, só no tablet de toque e só para logística/admin (ver `isConferenceTablet`). Fica fora do
+// array `navigation` de propósito: ele é o menu estático de todos os papéis (refinoVisual.test.js trava a lista).
+const CONFERENCE_TABLET_NAV_ITEM = {
+  to: '/conferencia',
+  label: 'Conferência',
+  description: 'Relatório de Carga no tablet',
+  icon: 'clipboard-check',
+  legacyIcon: 'clipboard-check',
 }
 
 // Categorias da gaveta de notificacoes (desktop). D18: o mock mostra 5
@@ -314,6 +326,8 @@ export default function AppLayout() {
   const conferenceCount = useCargoConferenceCount({
     enabled: isMobileLayout && ['logistica', 'admin'].includes(profile?.role),
   })
+  // Tablet de toque (721-1366 px): não há barra de baixo nem tela /menu, então a Conferência entra no menu lateral.
+  const isConferenceTablet = useMediaQuery(CONFERENCE_TABLET_QUERY)
   const isLogisticsTabBar = profile?.role === 'logistica'
   const menuConferenceCount = profile?.role === 'admin' ? conferenceCount : null
 
@@ -486,6 +500,10 @@ export default function AppLayout() {
   const visibleNavigation = navigation.filter(
     (item) => !item.roles || item.roles.includes(profile?.role)
   )
+  if (isConferenceTablet && !isMobileLayout && ['logistica', 'admin'].includes(profile?.role)) {
+    const arrivalsIndex = visibleNavigation.findIndex((item) => item.to === '/processos')
+    visibleNavigation.splice(arrivalsIndex + 1, 0, CONFERENCE_TABLET_NAV_ITEM)
+  }
 
   useEffect(() => {
     setIsMobileMenuOpen(false)

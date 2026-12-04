@@ -1,0 +1,226 @@
+/* ==========================================================================
+   Conferencia no tablet de toque (Galaxy Tab: retrato 800x1280 e paisagem 1280x800)
+   --------------------------------------------------------------------------
+   Importado POR ULTIMO em main.jsx (depois de styles.css, mobile-redesign.css e notebook.css): com a mesma
+   especificidade este arquivo vence por ordem. Nao tem query de largura de proposito: a pagina decide pelo JS
+   (src/features/processes/useConferenceDevice.js) e liga as classes abaixo, no mesmo espirito do bloco S9-F do styles.css.
+     .ccf-page--tablet        a pagina /conferencia no tablet (dois filhos fixos: .ccf-split__list e .ccf-split__detail)
+     .ccf-page--wide          paisagem larga (>= 1041 px, sidebar fixa): lista | conferencia lado a lado
+     .ccf-page--has-detail    ha processo aberto (no retrato a lista fica escondida; segue montada)
+     body.ccf-tablet          tablet de toque na aba Conferencia (barra de acoes, folha e visualizador, que vivem em portal)
+     body.ccf-tablet-wide     paisagem larga (a sidebar fixa nao pode cobrir a barra de acoes)
+     body.ccf-kbd-open        teclado virtual aberto (useConferenceKeyboardFocus)
+   Todo seletor comeca por uma dessas classes: nada vaza para o celular nem para o computador. So tokens do tema, sem
+   cor literal, sem important e sem posicionamento fixo novo (a barra de acoes ja e fixa, por portal no body).
+   ========================================================================== */
+
+/* ---------- Retrato: uma coluna centralizada ---------- */
+.ccf-page--tablet {
+  --ccf-sticky-top: 64px;
+  --ccf-split-top: 64px;
+  width: 100%;
+  max-width: 720px;
+  margin-inline: auto;
+}
+
+/* Com processo aberto a lista fica escondida; sem processo o detalhe (estado vazio) fica escondido. Os dois seguem montados. */
+.ccf-page--tablet.ccf-page--has-detail:not(.ccf-page--wide) .ccf-split__list,
+.ccf-page--tablet:not(.ccf-page--has-detail):not(.ccf-page--wide) .ccf-split__detail {
+  display: none;
+}
+
+.ccf-page--tablet .ccf-split__list,
+.ccf-page--tablet .ccf-split__detail {
+  min-width: 0;
+}
+
+/* Espaco da barra de acoes (portal no body) sob o detalhe. */
+.ccf-page--tablet.ccf-page--has-detail {
+  padding-bottom: calc(var(--ccf-actionbar-height) + var(--ccf-actionbar-gap) + env(safe-area-inset-bottom, 0px));
+}
+
+.ccf-page--tablet .ccf-screen {
+  --ccf-sticky-top: 64px;
+  --ccf-gutter: 24px;
+}
+
+/* ---------- Paisagem larga: master-detail ---------- */
+.ccf-page--tablet.ccf-page--wide {
+  --ccf-sticky-top: 61px;
+  --ccf-split-top: 61px;
+  grid-template-columns: minmax(300px, 360px) minmax(0, 1fr);
+  align-items: start;
+  gap: 20px;
+  max-width: none;
+}
+
+.ccf-page--tablet.ccf-page--wide .ccf-screen {
+  --ccf-sticky-top: 61px;
+  --ccf-gutter: 20px;
+}
+
+/* A lista rola sozinha, colada logo abaixo da barra superior. */
+.ccf-page--tablet.ccf-page--wide .ccf-split__list {
+  position: sticky;
+  top: var(--ccf-split-top);
+  max-height: calc(100dvh - var(--ccf-split-top) - 16px);
+  overflow-y: auto;
+}
+
+.ccf-page--tablet.ccf-page--wide .ccf-split__detail {
+  max-width: 760px;
+}
+
+.ccf-page--tablet .ccf-entry--selected {
+  border-color: var(--primary);
+  background: var(--primary-50);
+  box-shadow: 0 0 0 1px var(--primary);
+}
+
+/* ---------- Alvos de toque (>= 48 px) e tipografia um degrau acima ---------- */
+.ccf-page--tablet .secondary-button,
+.ccf-page--tablet .primary-button,
+body.ccf-tablet .ccf-actionbar > button {
+  min-height: 52px;
+  font-size: var(--fs-headline);
+}
+
+.ccf-page--tablet .ccf-search,
+.ccf-page--tablet .ccf-sbar input,
+.ccf-page--tablet .ccf-field input,
+.ccf-page--tablet .ccf-field textarea {
+  min-height: 52px;
+}
+
+.ccf-page--tablet .ccf-chip {
+  min-height: 48px;
+  font-size: var(--fs-headline);
+}
+
+.ccf-page--tablet .ccf-tab {
+  min-height: 52px;
+  font-size: var(--fs-headline);
+}
+
+.ccf-page--tablet .ccf-irow {
+  min-height: 80px;
+}
+
+.ccf-page--tablet .ccf-irow__title {
+  font-size: var(--fs-headline);
+}
+
+.ccf-page--tablet .ccf-entry__title {
+  font-size: var(--fs-headline);
+}
+
+.ccf-page--tablet .ccf-sub {
+  font-size: var(--fs-subhead);
+}
+
+.ccf-page--tablet .ccf-label {
+  font-size: var(--fs-footnote);
+}
+
+.ccf-page--tablet .ccf-more summary {
+  min-height: 52px;
+}
+
+/* Voltar (icone) e caixas de marcar ("Só pendentes", etc.): alvo de 52 px. */
+.ccf-page--tablet .ccf-iconbtn {
+  width: 52px;
+  height: 52px;
+}
+
+.ccf-page--tablet .ccf-check {
+  min-height: 52px;
+  font-size: var(--fs-headline);
+}
+
+.ccf-page--tablet .ccf-check input {
+  width: 24px;
+  height: 24px;
+}
+
+/* "+" da lista de NF (aba Recebimento): quadrado de 52 px, igual a altura do campo. */
+.ccf-page--tablet .crf-nfs__add {
+  width: 52px;
+  min-width: 52px;
+}
+
+/* Contadores de pallets e de unidades: botoes de 64 px e numero em tamanho de titulo. */
+.ccf-page--tablet .ccf-pal__row,
+.ccf-page--tablet .ccf-cnt__row {
+  grid-template-columns: 64px minmax(0, 1fr) minmax(0, 1.4fr);
+}
+
+.ccf-page--tablet .ccf-pal__btn,
+.ccf-page--tablet .ccf-cbtn {
+  min-height: 64px;
+}
+
+.ccf-page--tablet .ccf-pal__num,
+.ccf-page--tablet .ccf-cnum {
+  min-height: 64px;
+}
+
+.ccf-page--tablet .ccf-cnum b,
+.ccf-page--tablet .ccf-cnum input,
+.ccf-page--tablet .ccf-pal__num b {
+  font-size: var(--fs-title);
+}
+
+.ccf-page--tablet .ccf-cnum input {
+  height: 28px;
+}
+
+/* ---------- Barra de acoes (portal no body) ---------- */
+body.ccf-tablet .ccf-actionbar {
+  justify-content: center;
+}
+
+body.ccf-tablet .ccf-actionbar > button {
+  flex: 0 1 320px;
+}
+
+/* A sidebar fixa do desktop (256 px; 72 px recolhida, z-index 30) cobriria a barra (z-index 29): a barra comeca depois dela. */
+body.ccf-tablet-wide .ccf-actionbar {
+  left: 256px;
+}
+
+body.ccf-tablet-wide:has(.shell--sidebar-colapsada) .ccf-actionbar {
+  left: 72px;
+}
+
+/* Teclado virtual aberto: a barra de acoes sai de cena para nao cobrir o campo. */
+body.ccf-tablet.ccf-kbd-open .ccf-actionbar {
+  display: none;
+}
+
+/* ---------- Folha "Pallet parcial" e visualizador de fotos (Modal do Portal, em portal no body) ---------- */
+body.ccf-tablet .ccf-psheet {
+  width: min(560px, calc(100vw - 48px));
+  max-width: min(560px, calc(100vw - 48px));
+}
+
+body.ccf-tablet .ccf-psheet input,
+body.ccf-tablet .ccf-psheet select,
+body.ccf-tablet .ccf-psheet .secondary-button,
+body.ccf-tablet .ccf-psheet .primary-button {
+  min-height: 52px;
+}
+
+body.ccf-tablet .cph-viewer {
+  width: min(960px, calc(100vw - 48px));
+  max-width: min(960px, calc(100vw - 48px));
+}
+
+body.ccf-tablet .cph-viewer__img {
+  max-height: calc(100dvh - 200px);
+  object-fit: contain;
+}
+
+body.ccf-tablet .cph-viewer__nav > button,
+body.ccf-tablet .cph-viewer__head > button {
+  min-height: 52px;
+}
