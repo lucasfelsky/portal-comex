@@ -14,6 +14,7 @@ vi.mock('../../src/features/erp/erpReconciliationExport', async (importOriginal)
 }))
 
 import ErpReconcileModal, { ErpReconcileResults } from '../../src/features/erp/ErpReconcileModal.jsx'
+import ErpCreateProcessesPanel from '../../src/features/erp/ErpCreateProcessesPanel.jsx'
 import { exportErpReconciliationToXlsx } from '../../src/features/erp/erpReconciliationExport'
 import { FUP_HUB_SOURCE_ID } from '../../src/features/erp/fupHubSource'
 import {
@@ -85,7 +86,8 @@ async function summaryMetrics() {
     matched: metric('Processos casados'),
     withDiffs: metric('Casados com divergências'),
     erpOnly: metric('Só no ERP'),
-    portalOnly: metric('Só no Portal (não encontrado nesta planilha)'),
+    // Planilha: "nesta planilha"; fonte ADMB Hub: "nesta carga do Hub" (os testes de texto conferem cada um).
+    portalOnly: metric(/^Só no Portal \(não encontrado nesta (planilha|carga do Hub)\)$/),
   }
 }
 
@@ -1600,7 +1602,7 @@ describe('ErpReconcileModal - ADMB Hub como fonte padrao (ordem [hub, planilha])
     rerender(<ErpReconcileModal {...props} referenceInfo={{ snapshotId: 'A', incomplete: true }} />)
     expect(
       screen.getByText(
-        'A referência do ERP salva está incompleta (outra importação gravou ao mesmo tempo). Importe a planilha de novo.'
+        'A referência do ERP salva está incompleta (outra importação gravou ao mesmo tempo). Importe a carga do Hub de novo.'
       )
     ).toBeInTheDocument()
   })
@@ -1651,5 +1653,93 @@ describe('ErpReconcileModal - ADMB Hub como fonte padrao (ordem [hub, planilha])
     expect(await screen.findByText('Resumo')).toBeInTheDocument()
     expect(hub.load).toHaveBeenCalledTimes(1)
     expect(hub.refresh).not.toHaveBeenCalled()
+  })
+})
+
+describe('ErpReconcileModal - textos conforme a origem (Hub x planilha)', () => {
+  const HUB_NOUN = 'nesta carga do Hub'
+  const FILE_NOUN = 'nesta planilha'
+  const ONLY_PORTAL = (noun) => `Só no Portal (não encontrado ${noun})`
+
+  const resultOf = (source, portalOnly = []) => ({
+    blocked: null,
+    blockedMessage: '',
+    sourceInfo: { source, label: 'Fonte', fileName: '', fetchedAt: '', rowCount: 0, generatedOn: '2026-10-02' },
+    summary: {
+      erpRows: 0, shipments: 0, activeShipments: 0, matched: 0, matchedArchived: 0, matchedWithDiffs: 0,
+      erpMissingFields: 0, erpOnly: 0, erpOnlyByCategory: {}, portalOnly: portalOnly.length, portalOnlyArchived: 0,
+      warnings: 0, warningsByCode: {},
+    },
+    matched: [],
+    erpOnly: [],
+    portalOnly,
+    warnings: [],
+  })
+
+  const FILLER_ROW = { processId: 'p1', processName: 'OMEGA SEA 999-26', category: 'FCL', archived: false }
+
+  it('resultado do Hub: Resumo e aba "Só no Portal" falam em "carga do Hub", sem "planilha"', async () => {
+    const user = userEvent.setup()
+    render(<ErpReconcileResults result={resultOf('dbcorp-hub', [FILLER_ROW])} />)
+    expect(screen.getByText(ONLY_PORTAL(HUB_NOUN))).toBeInTheDocument()
+    expect(screen.queryByText(ONLY_PORTAL(FILE_NOUN))).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Só no Portal (1)' }))
+    expect(screen.getByText('Não encontrado nesta carga do Hub (o recorte do export é desconhecido).')).toBeInTheDocument()
+    expect(screen.queryByText(/planilha/)).not.toBeInTheDocument()
+  })
+
+  it('resultado do Hub sem processo "so no Portal": "Todos os processos do Portal foram encontrados nesta carga do Hub."', async () => {
+    const user = userEvent.setup()
+    render(<ErpReconcileResults result={resultOf('dbcorp-hub')} />)
+    await user.click(screen.getByRole('button', { name: 'Só no Portal (0)' }))
+    expect(screen.getByText('Todos os processos do Portal foram encontrados nesta carga do Hub.')).toBeInTheDocument()
+  })
+
+  it('resultado da planilha (e sem origem conhecida) mantem o texto de sempre', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<ErpReconcileResults result={resultOf('dbcorp-xlsx', [FILLER_ROW])} />)
+    expect(screen.getByText(ONLY_PORTAL(FILE_NOUN))).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Só no Portal (1)' }))
+    expect(screen.getByText('Não encontrado nesta planilha (o recorte do export é desconhecido).')).toBeInTheDocument()
+
+    rerender(<ErpReconcileResults result={resultOf('', [])} />)
+    expect(screen.getByText('Todos os processos do Portal foram encontrados nesta planilha.')).toBeInTheDocument()
+    const noSource = resultOf('x', [])
+    delete noSource.sourceInfo
+    rerender(<ErpReconcileResults result={noSource} />)
+    expect(screen.getByText('Todos os processos do Portal foram encontrados nesta planilha.')).toBeInTheDocument()
+  })
+
+  it('fluxo do modal com a fonte Hub: Resumo e aviso da aba "Criar processos" falam em "carga do Hub"', async () => {
+    const user = userEvent.setup()
+    const loose = buildCreationScenarioLooseRows().map((row, index) => ({ ...row, rowNumber: index + 2 }))
+    const hub = {
+      id: 'dbcorp-hub',
+      label: 'ADMB Hub (DBCorp D-1)',
+      inputKind: 'request',
+      load: vi.fn().mockResolvedValue({ rows: loose, warnings: [], meta: { fetchedAt: '2026-10-02 08:00:00', rowCount: loose.length } }),
+    }
+    const filler = makePortalProcess({ id: 'p-filler', name: 'OMEGA SEA 999-26', processNumber: '9999', category: 'FCL' })
+    renderModal({ processes: [filler], sources: [hub, makeFileSource()], onCreateProcesses: vi.fn() })
+    await user.click(screen.getByRole('button', { name: 'Carregar de ADMB Hub (DBCorp D-1)' }))
+    expect(await screen.findByText(ONLY_PORTAL(HUB_NOUN))).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^Criar processos/ }))
+    const notice = screen.getByRole('note')
+    expect(notice).toHaveTextContent('1 processo do Portal não casou com nenhum embarque desta carga do Hub (aba "Só no Portal")')
+    expect(notice).not.toHaveTextContent('planilha')
+  })
+
+  it('painel de criacao: planilha e o padrao, Hub troca "desta/nesta planilha" por "desta/nesta carga do Hub"', () => {
+    const blockedOnly = [
+      { key: 'FCL|X', kind: 'FCL', creatable: false, blockReason: 'ja_existe', shipmentKey: 'X', warnings: [], preview: { name: 'X', badge: 'FCL' } },
+    ]
+    const { rerender } = render(<ErpCreateProcessesPanel candidates={blockedOnly} portalOnlyCount={2} />)
+    expect(screen.getByText('Nenhum embarque criável nesta planilha.')).toBeInTheDocument()
+    expect(screen.getByRole('note')).toHaveTextContent('2 processos do Portal não casaram com nenhum embarque desta planilha (aba "Só no Portal")')
+
+    rerender(<ErpCreateProcessesPanel candidates={blockedOnly} portalOnlyCount={2} isHubSource />)
+    expect(screen.getByText('Nenhum embarque criável nesta carga do Hub.')).toBeInTheDocument()
+    expect(screen.getByRole('note')).toHaveTextContent('2 processos do Portal não casaram com nenhum embarque desta carga do Hub (aba "Só no Portal")')
+    expect(screen.queryByText(/planilha/)).not.toBeInTheDocument()
   })
 })

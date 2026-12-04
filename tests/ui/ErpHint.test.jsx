@@ -14,13 +14,13 @@ import ErpHint from '../../src/features/erp/ErpHint.jsx'
 const FILLED_HINT = {
   kind: 'divergente',
   ariaLabel: 'ETA no ERP: 06/10/2026',
-  text: 'No ERP: 06/10/2026 · planilha de 02/10/2026',
+  text: 'No ERP: 06/10/2026 · referência de 02/10/2026',
   portalFields: ['eta'],
 }
 const EMPTY_HINT = {
   kind: 'portal_sem_dado',
   ariaLabel: 'ETA no ERP: 06/10/2026',
-  text: 'No ERP: 06/10/2026 · vazio no Portal · planilha de 02/10/2026',
+  text: 'No ERP: 06/10/2026 · vazio no Portal · referência de 02/10/2026',
   portalFields: ['eta'],
 }
 
@@ -45,14 +45,14 @@ describe('ErpHint - estrutura e acessibilidade', () => {
     const chip = getChip()
     expect(chip).toHaveTextContent(/^ERP$/)
     expect(chip).not.toHaveAttribute('aria-expanded')
-    expect(chip).toHaveAccessibleDescription('No ERP: 06/10/2026 · planilha de 02/10/2026')
+    expect(chip).toHaveAccessibleDescription('No ERP: 06/10/2026 · referência de 02/10/2026')
     // O nome acessivel contem o texto visivel (SC 2.5.3).
     expect(chip.getAttribute('aria-label')).toContain('ERP')
   })
 
   it('com o hint de campo vazio, a descricao diz "vazio no Portal"', () => {
     render(<ErpHint hint={EMPTY_HINT} />)
-    expect(getChip()).toHaveAccessibleDescription('No ERP: 06/10/2026 · vazio no Portal · planilha de 02/10/2026')
+    expect(getChip()).toHaveAccessibleDescription('No ERP: 06/10/2026 · vazio no Portal · referência de 02/10/2026')
   })
 
   it('fechado: o balao esta no DOM com hidden e nao aparece como tooltip', () => {
@@ -74,7 +74,7 @@ describe('ErpHint - mouse', () => {
     render(<ErpHint hint={FILLED_HINT} />)
     await user.hover(getChip())
     expect(isOpen()).toBe(true)
-    expect(screen.getByRole('tooltip')).toHaveTextContent('No ERP: 06/10/2026 · planilha de 02/10/2026')
+    expect(screen.getByRole('tooltip')).toHaveTextContent('No ERP: 06/10/2026 · referência de 02/10/2026')
 
     await user.hover(getBubble())
     expect(isOpen()).toBe(true)
@@ -259,7 +259,7 @@ describe('ErpHint - onApply (formulario de edicao)', () => {
     render(<ErpHint hint={FILLED_HINT} onApply={() => {}} />)
     expect(document.querySelector('.erp-hint__action')).toHaveTextContent('Clique em ERP para usar este valor.')
     expect(getApplyChip()).toHaveAccessibleDescription(
-      'No ERP: 06/10/2026 · planilha de 02/10/2026 Clique em ERP para usar este valor.'
+      'No ERP: 06/10/2026 · referência de 02/10/2026 Clique em ERP para usar este valor.'
     )
     expect(getBubble().querySelector('button, a, input')).toBeNull()
   })

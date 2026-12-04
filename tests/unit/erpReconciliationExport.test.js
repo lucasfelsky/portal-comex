@@ -220,3 +220,25 @@ describe('exportErpReconciliationToXlsx', () => {
     expect(header).toEqual(['Processo', 'Categoria', 'Arquivado', 'Observação'])
   })
 })
+
+describe('buildErpReconciliationSheets - texto conforme a origem', () => {
+  const sheetsOf = (result) => Object.fromEntries(buildErpReconciliationSheets(result).map((sheet) => [sheet.name, sheet]))
+  const resumoValue = (sheets, label) => sheets.Resumo.rows.find((row) => row.Indicador === label)?.Valor
+
+  it('resultado do Hub: Resumo e aba "Só no Portal" falam em "carga do Hub"', () => {
+    const hub = { ...scenarioResult(), sourceInfo: { ...scenarioResult().sourceInfo, source: 'dbcorp-hub' } }
+    const sheets = sheetsOf(hub)
+    expect(resumoValue(sheets, 'Só no Portal (não encontrados nesta carga do Hub)')).toBe(hub.summary.portalOnly)
+    expect(resumoValue(sheets, 'Só no Portal (não encontrados nesta planilha)')).toBeUndefined()
+    expect(sheets['Só no Portal'].rows.length).toBeGreaterThan(0)
+    expect(sheets['Só no Portal'].rows.every((row) => row.Observação === 'Não encontrado nesta carga do Hub')).toBe(true)
+  })
+
+  it('resultado da planilha e sem sourceInfo mantem o texto de sempre', () => {
+    const sheets = sheetsOf(scenarioResult())
+    expect(resumoValue(sheets, 'Só no Portal (não encontrados nesta planilha)')).toBeGreaterThan(0)
+    const bare = sheetsOf({ summary: { portalOnly: 1 }, portalOnly: [{ processName: 'X', category: 'FCL', archived: false }] })
+    expect(resumoValue(bare, 'Só no Portal (não encontrados nesta planilha)')).toBe(1)
+    expect(bare['Só no Portal'].rows[0].Observação).toBe('Não encontrado nesta planilha')
+  })
+})

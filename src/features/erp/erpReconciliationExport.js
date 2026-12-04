@@ -59,11 +59,16 @@ function joinList(values) {
   return Array.isArray(values) ? values.join(', ') : ''
 }
 
+// Mesmo valor de `FUP_HUB_SOURCE_ID` (fupHubSource.js). Copia local: este modulo nao tem imports estaticos.
+const HUB_SOURCE_ID = 'dbcorp-hub'
+
 // -> [{ name, columns: string[], rows: object[] }] (5 abas, sempre presentes).
 export function buildErpReconciliationSheets(result) {
   const data = result ?? {}
   const summary = data.summary ?? {}
   const info = data.sourceInfo ?? {}
+  // A origem vem do resultado (`sourceInfo.source`); sem ela o texto continua o da planilha.
+  const scopeNoun = info.source === HUB_SOURCE_ID ? 'nesta carga do Hub' : 'nesta planilha'
   const byCategory = summary.erpOnlyByCategory ?? {}
 
   const summaryRows = [
@@ -89,7 +94,7 @@ export function buildErpReconciliationSheets(result) {
     summaryRows.push({ Indicador: `  ${ERP_ONLY_CATEGORY_LABELS[key]}`, Valor: byCategory[key] ?? 0 })
   }
   summaryRows.push(
-    { Indicador: 'Só no Portal (não encontrados nesta planilha)', Valor: summary.portalOnly ?? 0 },
+    { Indicador: `Só no Portal (não encontrados ${scopeNoun})`, Valor: summary.portalOnly ?? 0 },
     { Indicador: '  dos quais arquivados', Valor: summary.portalOnlyArchived ?? 0 },
     { Indicador: 'Avisos', Valor: summary.warnings ?? 0 }
   )
@@ -137,7 +142,7 @@ export function buildErpReconciliationSheets(result) {
     Processo: item.processName,
     Categoria: item.category,
     Arquivado: yesNo(item.archived),
-    Observação: 'Não encontrado nesta planilha',
+    Observação: `Não encontrado ${scopeNoun}`,
   }))
 
   const warningRows = (data.warnings ?? []).map((warning) => ({

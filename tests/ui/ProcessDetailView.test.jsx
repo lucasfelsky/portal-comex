@@ -1714,7 +1714,7 @@ describe('ProcessDetailView — Histórico (redesign mobile)', () => {
 // vivo contra o recorte do embarque. Fixtures sinteticas.
 describe('ProcessDetailView — avisos ERP (PR 3, so admin)', () => {
   const SNAPSHOT = { snapshotId: 'AAAAAAAAAAAAAAAAAAAA', updatedAtMs: new Date(2026, 9, 2, 14, 30).getTime() }
-  const STAMP = 'planilha de 02/10/2026'
+  const STAMP = 'referência de 02/10/2026'
   const EMPTY_TRANSPORT = {
     etd: '', eta: '', vessel: { name: '', raw: '', voyage: '' }, blAwb: '', origin: '', destination: '', diNumber: '', diDate: '',
   }

@@ -480,7 +480,7 @@ describe('F4c - abas (controle segmentado)', () => {
 
 // --- fixtures ERP (mesmas da arvore legada; ver tests/ui/ProcessDetailView.test.jsx) ---
 const ERP_SNAPSHOT = { snapshotId: 'AAAAAAAAAAAAAAAAAAAA', updatedAtMs: new Date(2026, 9, 2, 14, 30).getTime() }
-const ERP_STAMP = 'planilha de 02/10/2026'
+const ERP_STAMP = 'referência de 02/10/2026'
 const ERP_EMPTY_TRANSPORT = {
   etd: '', eta: '', vessel: { name: '', raw: '', voyage: '' }, blAwb: '', origin: '', destination: '', diNumber: '', diDate: '',
 }

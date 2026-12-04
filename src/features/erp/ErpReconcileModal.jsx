@@ -72,7 +72,7 @@ function formatMatched(summary) {
   return `${summary.matched} (${archived} ${archived === 1 ? 'arquivado' : 'arquivados'})`
 }
 
-function SummaryTab({ result }) {
+function SummaryTab({ result, scopeNoun }) {
   const { summary, sourceInfo } = result
   return (
     <div className="erp-reconcile__section">
@@ -90,7 +90,7 @@ function SummaryTab({ result }) {
         <SummaryItem label="Casados com divergências" value={summary.matchedWithDiffs} />
         <SummaryItem label="Campos sem dado no ERP" value={summary.erpMissingFields} />
         <SummaryItem label="Só no ERP" value={summary.erpOnly} />
-        <SummaryItem label="Só no Portal (não encontrado nesta planilha)" value={summary.portalOnly} />
+        <SummaryItem label={`Só no Portal (não encontrado ${scopeNoun})`} value={summary.portalOnly} />
         <SummaryItem label="Avisos" value={summary.warnings} />
       </dl>
       <h4 className="erp-reconcile__subtitle">Só no ERP, por categoria</h4>
@@ -213,17 +213,17 @@ function ErpOnlyTab({ result }) {
   )
 }
 
-function PortalOnlyTab({ result }) {
+function PortalOnlyTab({ result, scopeNoun }) {
   if (result.portalOnly.length === 0) {
     return (
       <div className="empty-state" role="status">
-        <strong>Todos os processos do Portal foram encontrados nesta planilha.</strong>
+        <strong>Todos os processos do Portal foram encontrados {scopeNoun}.</strong>
       </div>
     )
   }
   return (
     <div className="erp-reconcile__section">
-      <p className="erp-reconcile__muted">Não encontrado nesta planilha (o recorte do export é desconhecido).</p>
+      <p className="erp-reconcile__muted">Não encontrado {scopeNoun} (o recorte do export é desconhecido).</p>
       <ul className="erp-reconcile__list">
         {result.portalOnly.map((item) => (
           <li key={item.processId || item.processName} className="erp-reconcile__card">
@@ -299,6 +299,8 @@ export function ErpReconcileResults({ result, showMinor = false, createTab = nul
   if (result.blocked) {
     return <div className="error-banner">{result.blockedMessage || PORTAL_EMPTY_MESSAGE}</div>
   }
+  // Quem sabe a origem e' o proprio resultado (`sourceInfo.source`); sem ele o texto continua o da planilha.
+  const scopeNoun = isHubResult(result) ? 'nesta carga do Hub' : 'nesta planilha'
 
   const concludedCount = result.warnings.filter((warning) => warning.concludedShipment).length
   const visibleWarnings = result.warnings.filter(
@@ -325,11 +327,11 @@ export function ErpReconcileResults({ result, showMinor = false, createTab = nul
           </TabButton>
         ))}
       </div>
-      {tab === 'summary' ? <SummaryTab result={result} /> : null}
+      {tab === 'summary' ? <SummaryTab result={result} scopeNoun={scopeNoun} /> : null}
       {tab === 'diffs' ? <DiffsTab result={result} showMinor={showMinor} /> : null}
       {tab === 'erpOnly' ? <ErpOnlyTab result={result} /> : null}
       {tab === 'create' && createTab ? createTab.content : null}
-      {tab === 'portalOnly' ? <PortalOnlyTab result={result} /> : null}
+      {tab === 'portalOnly' ? <PortalOnlyTab result={result} scopeNoun={scopeNoun} /> : null}
       {tab === 'warnings' ? (
         <WarningsTab
           totalCount={result.warnings.length}
@@ -346,6 +348,11 @@ export function ErpReconcileResults({ result, showMinor = false, createTab = nul
 // Mesmo valor de `FUP_HUB_SOURCE_ID` (fupHubSource.js). Copia local: o modal nao importa a fonte (guarda
 // somente-leitura); um teste confere que as duas constantes continuam iguais.
 const HUB_SOURCE_ID = 'dbcorp-hub'
+
+// O resultado veio da fonte ADMB Hub? (`runErpReconciliation` grava o id da fonte em `sourceInfo.source`.)
+function isHubResult(result) {
+  return result?.sourceInfo?.source === HUB_SOURCE_ID
+}
 
 function pluralProcesses(count) {
   return `${count} ${count === 1 ? 'processo' : 'processos'}`
@@ -365,7 +372,7 @@ function formatCurrentReference(referenceInfo, isHub = false) {
   // Importacoes ao mesmo tempo (varios lotes) deixaram hints faltando: nenhum aviso
   // vale ate uma nova importacao completa.
   if (referenceInfo.incomplete) {
-    return 'A referência do ERP salva está incompleta (outra importação gravou ao mesmo tempo). Importe a planilha de novo.'
+    return `A referência do ERP salva está incompleta (outra importação gravou ao mesmo tempo). ${isHub ? 'Importe a carga do Hub de novo.' : 'Importe a planilha de novo.'}`
   }
   const stamp = formatErpReferenceStamp(referenceInfo.updatedAtMs, { withTime: true })
   if (isHub) {
@@ -863,6 +870,7 @@ export default function ErpReconcileModal({
                           summary={createSummary}
                           error={createError}
                           portalOnlyCount={result.portalOnly.length}
+                          isHubSource={isHubResult(result)}
                           onConfirm={handleCreateProcesses}
                         />
                       ),

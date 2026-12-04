@@ -243,7 +243,7 @@ export function planErpReferenceBatches(
   return batches
 }
 
-// "planilha de DD/MM/AAAA [HH:mm]": hora LOCAL do import (`new Date(ms)` + getters
+// "DD/MM/AAAA [HH:mm]" (no chip: "referência de ..."): hora LOCAL do import (`new Date(ms)` + getters
 // locais; nunca ISO, que em BRT viraria o dia anterior).
 export function formatErpReferenceStamp(ms, { withTime = false } = {}) {
   if (typeof ms !== 'number' || !Number.isFinite(ms)) return ''
@@ -365,7 +365,7 @@ function scanErpHints(process, reference) {
   if (typeof hint.snapshotId !== 'string' || hint.snapshotId !== snapshot.snapshotId) return null
 
   const stamp = formatErpReferenceStamp(snapshot.updatedAtMs)
-  const stampText = stamp ? ` · planilha de ${stamp}` : ''
+  const stampText = stamp ? ` · referência de ${stamp}` : ''
   const fields = {}
   const quantity = {}
   const poParts = new Map()
