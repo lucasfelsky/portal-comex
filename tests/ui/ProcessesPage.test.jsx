@@ -44,6 +44,7 @@ const mockDeleteProcessMessage = vi.fn()
 const mockLoadErpReference = vi.fn()
 const mockSaveErpReferenceSnapshot = vi.fn()
 const mockCreateAuditEvent = vi.fn()
+const mockStoreFupPlanilhaRows = vi.fn()
 
 vi.mock('../../src/hooks/useAuth', () => ({
   default: () => mockUseAuth(),
@@ -71,6 +72,11 @@ vi.mock('../../src/services/processMessagesRepository', () => ({
 vi.mock('../../src/services/erpReferenceRepository', () => ({
   loadErpReference: (...args) => mockLoadErpReference(...args),
   saveErpReferenceSnapshot: (...args) => mockSaveErpReferenceSnapshot(...args),
+}))
+// Leitura da FUP pelo ADMB Hub: ao importar a planilha a pagina manda as linhas para a callable que guarda o
+// STATUS. Mock obrigatorio: sem ele o teste chamaria a callable de verdade (rede).
+vi.mock('../../src/services/fupHubRepository', () => ({
+  storeFupPlanilhaRows: (...args) => mockStoreFupPlanilhaRows(...args),
 }))
 // F3 (criar processos do DBCorp): o audit do lote sai pela pagina. Mock obrigatorio: sem ele
 // o teste falaria com o Firestore de verdade. Os 2 exports do servico sao mockados.
@@ -223,6 +229,8 @@ beforeEach(() => {
   mockSaveErpReferenceSnapshot.mockReset()
   mockCreateAuditEvent.mockReset()
   mockCreateAuditEvent.mockResolvedValue({})
+  mockStoreFupPlanilhaRows.mockReset()
+  mockStoreFupPlanilhaRows.mockResolvedValue({ stored: 1, inactivated: 0, discardedInvalid: 0, duplicates: 0 })
   mockUseAuth.mockReturnValue({ profile: { uid: 'u-1', role: 'user' } })
   mockListProcesses.mockResolvedValue(PROCESSES)
   mockListProcessMessages.mockResolvedValue([])
@@ -1338,6 +1346,62 @@ describe('ProcessesPage — referencia do ERP (PR 3)', () => {
     await user.click(screen.getAllByText(/PO 12345/)[0])
     expect(await screen.findByRole('button', { name: 'Destino no ERP: SANTOS' })).toBeInTheDocument()
     expect(mockSaveProcess).not.toHaveBeenCalled()
+  })
+
+  it('importar a planilha guarda as linhas lidas (STATUS) depois de salvar a referencia, uma vez', async () => {
+    const user = userEvent.setup()
+    asAdmin()
+    mockSaveErpReferenceSnapshot.mockResolvedValue(savedWith(referenceWith(SNAPSHOT_B, 'SANTOS')))
+    renderPage()
+    await waitFor(() => expect(screen.getAllByText(/PO 12345/).length).toBeGreaterThan(0))
+    const dialog = await openImportModal(user)
+    await user.upload(dialog.querySelector('input[type="file"]'), buildErpWorkbookFile())
+    expect(await within(dialog).findByText('Referência do ERP salva: 1 processo.')).toBeInTheDocument()
+
+    expect(mockStoreFupPlanilhaRows).toHaveBeenCalledTimes(1)
+    const [rows] = mockStoreFupPlanilhaRows.mock.calls[0]
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ itemId: 'W-1' })
+    expect(mockStoreFupPlanilhaRows.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mockSaveErpReferenceSnapshot.mock.invocationCallOrder[0]
+    )
+    expect(mockSaveProcess).not.toHaveBeenCalled()
+  })
+
+  it('falha ao guardar o STATUS da planilha NAO derruba o save da referencia: so avisa', async () => {
+    const user = userEvent.setup()
+    asAdmin()
+    mockSaveErpReferenceSnapshot.mockResolvedValue(savedWith(referenceWith(SNAPSHOT_B, 'SANTOS')))
+    mockStoreFupPlanilhaRows.mockRejectedValue(Object.assign(new Error('x'), { code: 'functions/unavailable' }))
+    renderPage()
+    await waitFor(() => expect(screen.getAllByText(/PO 12345/).length).toBeGreaterThan(0))
+    const dialog = await openImportModal(user)
+    await user.upload(dialog.querySelector('input[type="file"]'), buildErpWorkbookFile())
+
+    // O modal confirma a referencia salva (sem banner de falha) e o aviso do STATUS aparece a parte.
+    expect(await within(dialog).findByText('Referência do ERP salva: 1 processo.')).toBeInTheDocument()
+    expect(within(dialog).queryByText(/Conciliação ok, mas não foi possível salvar/)).not.toBeInTheDocument()
+    expect(
+      await screen.findByText(/A referência do ERP foi salva, mas não foi possível guardar o STATUS da planilha/)
+    ).toBeInTheDocument()
+    expect(mockStoreFupPlanilhaRows).toHaveBeenCalledTimes(1)
+
+    // A referencia salva continua valendo no detalhe.
+    await user.click(dialog.querySelector('.erp-reconcile__actions .ghost-button'))
+    await user.click(screen.getAllByText(/PO 12345/)[0])
+    expect(await screen.findByRole('button', { name: 'Destino no ERP: SANTOS' })).toBeInTheDocument()
+  })
+
+  it('save da referencia que falha nao guarda a planilha', async () => {
+    const user = userEvent.setup()
+    asAdmin()
+    mockSaveErpReferenceSnapshot.mockRejectedValue(new Error('lote 1 falhou'))
+    renderPage()
+    await waitFor(() => expect(screen.getAllByText(/PO 12345/).length).toBeGreaterThan(0))
+    const dialog = await openImportModal(user)
+    await user.upload(dialog.querySelector('input[type="file"]'), buildErpWorkbookFile())
+    expect(await within(dialog).findByText(/Conciliação ok, mas não foi possível salvar/)).toBeInTheDocument()
+    expect(mockStoreFupPlanilhaRows).not.toHaveBeenCalled()
   })
 
   it('corrida: fechar no meio do save e reabrir mantem o input desabilitado; o 2o save so comeca depois do 1o', async () => {

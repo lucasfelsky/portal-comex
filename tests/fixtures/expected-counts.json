@@ -58,7 +58,7 @@
     "count": 13
   },
   "srcServices": {
-    "count": 30,
+    "count": 31,
     "_list": [
       "announcementsRepository.js",
       "auditRepository.js",
@@ -77,6 +77,7 @@
       "externalNewsRepository.js",
       "fcmService.js",
       "forecastSettingsRepository.js",
+      "fupHubRepository.js",
       "itemPackagingCatalogRepository.js",
       "managedUsersRepository.js",
       "newsMediaStorage.js",

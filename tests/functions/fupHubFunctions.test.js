@@ -37,10 +37,18 @@ vi.mock('firebase-functions/params', () => mocks.firebaseParams())
 vi.mock('firebase-functions/logger', () => mocks.firebaseLogger())
 vi.mock('nodemailer', () => mocks.nodemailer())
 vi.mock('../../functions/src/erp/fupHubClient.js', () => ({ createFupHubReader: createFupHubReaderMock }))
-vi.mock('../../functions/src/erp/fupHubStore.js', () => ({ createFupHubStore: createFupHubStoreMock }))
-vi.mock('../../functions/src/erp/fupHubSync.js', () => ({ runFupHubSync: runFupHubSyncMock }))
+// Mocks parciais: so' a execucao (leitor, store, rodada) e' trocada; as constantes (ids, lotes) sao as reais.
+vi.mock('../../functions/src/erp/fupHubStore.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  createFupHubStore: createFupHubStoreMock,
+}))
+vi.mock('../../functions/src/erp/fupHubSync.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  runFupHubSync: runFupHubSyncMock,
+}))
 
-const { syncFupFromHub, refreshFupFromHub } = await import('../../functions/index.js')
+const { syncFupFromHub, refreshFupFromHub, storeFupPlanilhaRows } = await import('../../functions/index.js')
+const { FUP_CANONICAL_KEYS } = await import('../../src/features/erp/fupSourcePrecedence.js')
 
 // Valor fake do segredo: nao e' URL, so' precisa ser reconhecivel se vazar para log/retorno/auditoria.
 const FAKE_SECRET = 'valor-fake-do-segredo-fup-hub-0451'
@@ -363,5 +371,281 @@ describe('refreshFupFromHub - callable so admin', () => {
     await handler({ auth: adminAuth, data: {} })
     await expect(handler({ auth: userAuth, data: {} })).rejects.toBeTruthy()
     expect(everythingLogged()).not.toContain(FAKE_SECRET)
+  })
+})
+
+// S5: storeFupPlanilhaRows - ultima planilha por item (STATUS manual). Firestore falso: colecao `erpFupPlanilha`
+// com consulta de ativos e batch que registra cada escrita.
+describe('storeFupPlanilhaRows - callable so admin', () => {
+  const AS_OF = '2099-01-16 10:30:00'
+  const IMPORT_ID = 'imp-sintetico-0001'
+  const FINANCIAL_SENTINEL = 'FIN-SENTINEL-PLANILHA-7731'
+
+  let batches
+  let planilhaCollection
+
+  function setupPlanilhaDb({ active = [] } = {}) {
+    batches = []
+    planilhaCollection = {
+      doc: vi.fn((id) => ({ id })),
+      where: vi.fn(() => planilhaCollection),
+      select: vi.fn(() => planilhaCollection),
+      get: vi.fn().mockResolvedValue({ docs: active.map((id) => ({ id })) }),
+    }
+    const previous = mockFirestoreApi.collection.getMockImplementation()
+    mockFirestoreApi.collection.mockImplementation((name) =>
+      name === 'erpFupPlanilha' ? planilhaCollection : previous(name)
+    )
+    mockFirestoreApi.batch.mockImplementation(() => {
+      const operations = []
+      batches.push(operations)
+      return {
+        set: (ref, data, options) => {
+          operations.push({ id: ref.id, data, options })
+        },
+        commit: vi.fn().mockResolvedValue(undefined),
+      }
+    })
+  }
+
+  const written = () => batches.flat()
+
+  function sheetRow(index, overrides = {}) {
+    return {
+      itemId: String(990000 + index),
+      pedido: String(900000 + index),
+      status: 'EMBARCADO',
+      exporter: 'ALFA CHEM',
+      commercialName: 'Ácido Cítrico Sintético',
+      quantityKg: 1250.5,
+      etd: '2099-02-01',
+      rowNumber: index + 1,
+      ...overrides,
+    }
+  }
+
+  function payload(rows, overrides = {}) {
+    return { importId: IMPORT_ID, asOf: AS_OF, rows, ...overrides }
+  }
+
+  const call = (data, auth = adminAuth) => getHandler(storeFupPlanilhaRows)({ auth, data })
+
+  beforeEach(() => {
+    setupPlanilhaDb()
+  })
+
+  it('usa a regiao us-central1, sem segredo (nao fala com o Hub)', () => {
+    expect(storeFupPlanilhaRows.__opts).toMatchObject({ region: 'us-central1' })
+    expect(storeFupPlanilhaRows.__opts.secrets).toBeUndefined()
+  })
+
+  it('as chaves permitidas sao exatamente as 29 canonicas do DBCorp (28 do Hub + status)', async () => {
+    await call(payload([sheetRow(1, { ...Object.fromEntries(FUP_CANONICAL_KEYS.map((key) => [key, 'x'])), itemId: '990001' })]))
+    const [entry] = written()
+    expect(Object.keys(entry.data.row).sort()).toEqual([...FUP_CANONICAL_KEYS].sort())
+  })
+
+  it('nao autenticado e perfis nao-admin recebem erro e nada e lido nem gravado', async () => {
+    await expect(
+      getHandler(storeFupPlanilhaRows)({ auth: undefined, data: payload([sheetRow(1)]) })
+    ).rejects.toMatchObject({ code: 'unauthenticated' })
+    for (const role of ['user', 'logistica', 'compras', 'viewer']) {
+      setupFirestoreChain({ users: [{ id: 'user-1', data: { ...USER_PROFILE, role } }] })
+      setupPlanilhaDb()
+      const auth = { uid: 'user-1', token: { role, status: 'Ativo', email: 'user1@sqquimica.com' } }
+      await expect(call(payload([sheetRow(1)]), auth)).rejects.toMatchObject({ code: 'permission-denied' })
+    }
+    expect(planilhaCollection.get).not.toHaveBeenCalled()
+    expect(batches).toHaveLength(0)
+  })
+
+  it('admin grava 1 doc por item: row canonica (com status), active, importId, asOf e savedById', async () => {
+    const response = await call(payload([sheetRow(1), sheetRow(2, { status: 'ENTREGUE' })]))
+
+    expect(response).toEqual({ stored: 2, inactivated: 0, discardedInvalid: 0, duplicates: 0 })
+    const docs = written()
+    expect(docs.map((entry) => entry.id)).toEqual(['990001', '990002'])
+    expect(docs[0].data).toMatchObject({
+      active: true,
+      importId: IMPORT_ID,
+      asOf: AS_OF,
+      savedById: 'admin-1',
+      missingSinceAsOf: null,
+    })
+    expect(docs[0].data.row).toMatchObject({
+      itemId: '990001',
+      pedido: '900001',
+      status: 'EMBARCADO',
+      commercialName: 'Ácido Cítrico Sintético',
+      quantityKg: 1250.5,
+      etd: '2099-02-01',
+    })
+    expect(docs[1].data.row.status).toBe('ENTREGUE')
+    expect(docs[0].options).toBeUndefined()
+  })
+
+  it('descarta chaves nao canonicas e QUALQUER financeira: o sentinela nunca chega ao Firestore', async () => {
+    const financial = {
+      preco_fob: FINANCIAL_SENTINEL,
+      moeda: FINANCIAL_SENTINEL,
+      payment_term: FINANCIAL_SENTINEL,
+      paymentTerm: FINANCIAL_SENTINEL,
+      'PREÇO FOB': FINANCIAL_SENTINEL,
+      'PAYMENT TERM': FINANCIAL_SENTINEL,
+      ptax: FINANCIAL_SENTINEL,
+      vencimento_soma: FINANCIAL_SENTINEL,
+      pagto_dias_lista: FINANCIAL_SENTINEL,
+      total: FINANCIAL_SENTINEL,
+      rowNumber: 5,
+      qualquerCoisa: 'x',
+    }
+    await call(payload([sheetRow(1, financial)]))
+
+    const serialized = JSON.stringify(written())
+    expect(serialized).not.toContain(FINANCIAL_SENTINEL)
+    for (const key of Object.keys(financial)) expect(Object.keys(written()[0].data.row)).not.toContain(key)
+    expect(everythingLogged()).not.toContain(FINANCIAL_SENTINEL)
+  })
+
+  it('valores: objeto/lista/funcao viram vazio, texto longo e cortado em 500, acentos e numero preservados', async () => {
+    const long = 'Á'.repeat(700)
+    await call(
+      payload([
+        sheetRow(1, {
+          exporter: { nested: FINANCIAL_SENTINEL },
+          tracking: [FINANCIAL_SENTINEL],
+          vesselRaw: long,
+          origin: '  São   Paulo ',
+          quantityKg: Number.NaN,
+          ipiRate: 0.0325,
+          nfNumbers: '700001 / 700002',
+        }),
+      ])
+    )
+    const { row } = written()[0].data
+    expect(row.exporter).toBe('')
+    expect(row.tracking).toBe('')
+    expect(row.vesselRaw).toHaveLength(500)
+    expect(row.origin).toBe('São Paulo')
+    expect(row.quantityKg).toBe('')
+    expect(row.ipiRate).toBe(0.0325)
+    expect(row.nfNumbers).toBe('700001 / 700002')
+    expect(JSON.stringify(written())).not.toContain(FINANCIAL_SENTINEL)
+  })
+
+  it('ItemPedCpId invalido e descartado e contado; numerico da celula e aceito; repetido vale o primeiro', async () => {
+    const response = await call(
+      payload([
+        sheetRow(1),
+        sheetRow(2, { itemId: 990002 }),
+        sheetRow(3, { itemId: '' }),
+        sheetRow(4, { itemId: 'ABC' }),
+        sheetRow(5, { itemId: '1234567890123' }),
+        sheetRow(6, { itemId: { id: 990006 } }),
+        'texto solto',
+        null,
+        sheetRow(1, { exporter: 'REPETIDO' }),
+      ])
+    )
+    expect(response).toEqual({ stored: 2, inactivated: 0, discardedInvalid: 6, duplicates: 1 })
+    const docs = written()
+    expect(docs.map((entry) => entry.id)).toEqual(['990001', '990002'])
+    expect(docs[0].data.row.exporter).toBe('ALFA CHEM')
+    expect(docs[1].data.row.itemId).toBe('990002')
+  })
+
+  it('marca ausentes como active:false com missingSinceAsOf (merge, nunca apaga)', async () => {
+    setupPlanilhaDb({ active: ['990001', '990009', '990010'] })
+    const response = await call(payload([sheetRow(1), sheetRow(2)]))
+
+    expect(response).toMatchObject({ stored: 2, inactivated: 2 })
+    expect(planilhaCollection.where).toHaveBeenCalledWith('active', '==', true)
+    const inactive = written().filter((entry) => entry.data.active === false)
+    expect(inactive.map((entry) => entry.id).sort()).toEqual(['990009', '990010'])
+    for (const entry of inactive) {
+      expect(entry.data).toEqual({ active: false, missingSinceAsOf: AS_OF })
+      expect(entry.options).toEqual({ merge: true })
+    }
+    expect(written().some((entry) => entry.data.delete !== undefined)).toBe(false)
+  })
+
+  it('planilha sem nenhuma linha valida e recusada SEM inativar nada', async () => {
+    setupPlanilhaDb({ active: ['990001', '990002'] })
+    await expect(call(payload([sheetRow(1, { itemId: 'x' }), 'lixo']))).rejects.toMatchObject({
+      code: 'invalid-argument',
+    })
+    expect(planilhaCollection.get).not.toHaveBeenCalled()
+    expect(batches).toHaveLength(0)
+  })
+
+  it.each([
+    ['importId ausente', { importId: undefined }],
+    ['importId curto', { importId: 'abc' }],
+    ['importId com caractere invalido', { importId: 'imp sintetico/0001' }],
+    ['asOf ausente', { asOf: undefined }],
+    ['asOf em ISO com T e Z', { asOf: '2099-01-16T10:30:00Z' }],
+    ['asOf so com a data', { asOf: '2099-01-16' }],
+    ['asOf com mes 13', { asOf: '2099-13-16 10:30:00' }],
+    ['asOf com hora 25', { asOf: '2099-01-16 25:30:00' }],
+    ['rows ausente', { rows: undefined }],
+    ['rows nao e lista', { rows: { 0: sheetRow(1) } }],
+    ['rows vazia', { rows: [] }],
+  ])('%s: invalid-argument, sem consulta nem escrita', async (_label, overrides) => {
+    await expect(call({ ...payload([sheetRow(1)]), ...overrides })).rejects.toMatchObject({ code: 'invalid-argument' })
+    expect(planilhaCollection.get).not.toHaveBeenCalled()
+    expect(batches).toHaveLength(0)
+  })
+
+  it('sem data (corpo vazio) tambem e invalid-argument', async () => {
+    await expect(call(undefined)).rejects.toMatchObject({ code: 'invalid-argument' })
+    await expect(call(null)).rejects.toMatchObject({ code: 'invalid-argument' })
+  })
+
+  it('mais de 5000 linhas e recusado inteiro (nao corta em silencio)', async () => {
+    const rows = Array.from({ length: 5001 }, (_, index) => sheetRow(index + 1))
+    await expect(call(payload(rows))).rejects.toMatchObject({ code: 'invalid-argument' })
+    expect(planilhaCollection.get).not.toHaveBeenCalled()
+    expect(batches).toHaveLength(0)
+  })
+
+  it('5000 linhas passam e saem em lotes de no maximo 400 escritas (mais as inativacoes)', async () => {
+    setupPlanilhaDb({ active: ['980001', '980002', '980003'] })
+    const rows = Array.from({ length: 5000 }, (_, index) => sheetRow(index + 1))
+    const response = await call(payload(rows))
+
+    expect(response).toMatchObject({ stored: 5000, inactivated: 3 })
+    expect(written()).toHaveLength(5003)
+    expect(batches.length).toBeGreaterThan(1)
+    expect(Math.max(...batches.map((operations) => operations.length))).toBeLessThanOrEqual(400)
+    expect(batches).toHaveLength(Math.ceil(5003 / 400))
+  })
+
+  it('audita ator e quantidade, sem dado de item, e o log tem so contagens', async () => {
+    await call(payload([sheetRow(1, { exporter: 'FORNECEDOR-SENTINELA-0099' }), sheetRow(2)]))
+
+    expect(auditAdd).toHaveBeenCalledTimes(1)
+    const event = auditAdd.mock.calls[0][0]
+    expect(event).toMatchObject({
+      action: 'Planilha da FUP guardada para o Hub (2 itens)',
+      actor: 'Admin Um',
+      target: 'erpFupPlanilha',
+    })
+    expect(JSON.stringify(event)).not.toContain('FORNECEDOR-SENTINELA-0099')
+    expect(mockLogger.info).toHaveBeenCalledWith('Planilha da FUP guardada.', {
+      stored: 2,
+      inactivated: 0,
+      discardedInvalid: 0,
+      duplicates: 0,
+    })
+    expect(everythingLogged()).not.toContain('FORNECEDOR-SENTINELA-0099')
+  })
+
+  it('falha do Firestore na gravacao propaga (o cliente avisa) e nao audita como sucesso', async () => {
+    mockFirestoreApi.batch.mockImplementation(() => ({
+      set: vi.fn(),
+      commit: vi.fn().mockRejectedValue(Object.assign(new Error('indisponivel'), { code: 'unavailable' })),
+    }))
+    await expect(call(payload([sheetRow(1)]))).rejects.toMatchObject({ code: 'unavailable' })
+    expect(auditAdd).not.toHaveBeenCalled()
   })
 })

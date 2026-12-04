@@ -436,12 +436,14 @@ export default function ErpReconcileModal({
 
   // Grava a planilha como referencia do ERP. A conciliacao ja esta na tela: uma
   // falha aqui nunca apaga o resultado.
-  async function saveReference(next, runId) {
+  // `context` ({ loaded, source }): so' na importacao feita aqui (nao na regravacao depois de criar processos). Quem
+  // recebe decide o que fazer com as linhas lidas (a pagina guarda o STATUS da planilha); o modal nao conhece o servico.
+  async function saveReference(next, runId, context) {
     setSavePhase('saving')
     setSaveError('')
     setSaveCounts(null)
     try {
-      const saved = await onSaveReference(next)
+      const saved = await onSaveReference(next, context)
       if (!isMountedRef.current || runId !== runIdRef.current) return
       setSaveCounts(saved?.counts ?? null)
       setSavePhase('saved')
@@ -482,7 +484,7 @@ export default function ErpReconcileModal({
       setResult(next)
       setPhase('done')
       const canSave = !next.blocked && next.summary.erpRows > 0 && processList.length > 0
-      if (canSave && typeof onSaveReference === 'function') await saveReference(next, runId)
+      if (canSave && typeof onSaveReference === 'function') await saveReference(next, runId, { loaded, source })
     } catch (loadError) {
       if (!isMountedRef.current || runId !== runIdRef.current) return
       setError(buildActionErrorMessage('Não foi possível conciliar com o ERP.', loadError))

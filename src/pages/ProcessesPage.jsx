@@ -21,6 +21,7 @@ import {
   pickErpDraftProcess,
 } from '../features/erp/erpProcessDraft'
 import { loadErpReference, saveErpReferenceSnapshot } from '../services/erpReferenceRepository'
+import { storeFupPlanilhaRows } from '../services/fupHubRepository'
 import { createAuditEvent } from '../services/auditRepository'
 import Spinner from '../components/Spinner'
 import { setActiveProcess } from '../utils/activeProcessContext'
@@ -1543,7 +1544,28 @@ export default function ProcessesPage() {
   // modal continua montado e zera o estado local ao fechar, mas o save segue em
   // voo; um 2o save e' recusado ate o 1o terminar. Nada em `processes/{id}` e'
   // gravado: so' as colecoes da referencia (via servico).
-  async function handleSaveErpReference(result) {
+  // `context` ({ loaded, source }, so' na importacao feita pelo modal): quando a fonte e' a planilha, as linhas lidas
+  // vao para o servidor guardar o STATUS por item (o ADMB Hub nao tem STATUS). Falha aqui NUNCA derruba o save da
+  // referencia: so' avisa. Nada em `processes/{id}`.
+  async function keepFupPlanilhaStatus(context) {
+    if (context?.source?.id !== 'dbcorp-xlsx') return
+    const rows = context.loaded?.rows
+    if (!Array.isArray(rows) || rows.length === 0) return
+    try {
+      await storeFupPlanilhaRows(rows)
+    } catch (planilhaError) {
+      if (isPageMountedRef.current) {
+        toast.warning(
+          buildActionErrorMessage(
+            'A referência do ERP foi salva, mas não foi possível guardar o STATUS da planilha para o ADMB Hub.',
+            planilhaError
+          )
+        )
+      }
+    }
+  }
+
+  async function handleSaveErpReference(result, context) {
     if (!isAdmin) throw new Error('Somente administradores podem salvar a referência do ERP.')
     if (erpSaveInFlightRef.current) {
       throw new Error('Outra importação ainda está salvando a referência do ERP. Aguarde e importe de novo.')
@@ -1555,6 +1577,7 @@ export default function ProcessesPage() {
     try {
       const saved = await saveErpReferenceSnapshot(result, profile)
       if (isPageMountedRef.current && erpReferenceSeqRef.current === seq) setErpReference(saved.reference)
+      await keepFupPlanilhaStatus(context)
       return saved
     } catch (saveError) {
       await reloadErpReferenceAfterFailedSave(seq)
