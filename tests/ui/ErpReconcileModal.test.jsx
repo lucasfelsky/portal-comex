@@ -1164,3 +1164,377 @@ describe('ErpReconcileModal - criar processos (F3)', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 })
+
+// Fonte "ADMB Hub": selo da carga, aviso de rodada com falha e "Atualizar agora" (refresh + confirmacao da queda de
+// itens). A fonte entra como objeto injetado (`load`/`refresh` falsos), sem servico nem rede.
+describe('ErpReconcileModal - fonte ADMB Hub (selo, aviso e Atualizar agora)', () => {
+  const STAMP = '15/01/2099 08:57'
+  const DROP_MESSAGE =
+    'A atualização foi interrompida: queda de mais de 20% nos itens ativos em relação à última carga gravada.'
+  const UPDATED = {
+    status: 'updated',
+    message: `ADMB Hub atualizado: carga de ${STAMP}.`,
+    asOf: '2099-01-15 08:57:03',
+    counts: null,
+  }
+
+  // `NO_HUB` = meta sem o campo `hub` (fonte comum).
+  const NO_HUB = Symbol('sem-hub')
+  function hubLoaded(hub = { stamp: STAMP, notices: [] }) {
+    return {
+      rows: buildScenarioApiRows(),
+      warnings: [],
+      meta: {
+        fetchedAt: '2099-01-15 08:57:03',
+        fileName: `ADMB Hub - carga ${STAMP}`,
+        rowCount: 10,
+        ...(hub === NO_HUB ? {} : { hub }),
+      },
+    }
+  }
+
+  function makeHubSource({ load, refresh } = {}) {
+    return {
+      id: 'dbcorp-hub',
+      label: 'ADMB Hub (DBCorp D-1)',
+      inputKind: 'request',
+      load: load ?? vi.fn().mockResolvedValue(hubLoaded()),
+      refresh: refresh ?? vi.fn().mockResolvedValue(UPDATED),
+    }
+  }
+
+  function deferred() {
+    let resolve
+    const promise = new Promise((res) => {
+      resolve = res
+    })
+    return { promise, resolve }
+  }
+
+  const refreshButton = () => screen.getByRole('button', { name: /Atualizar agora|Atualizando/ })
+  const loadButton = () => screen.getByRole('button', { name: 'Carregar de ADMB Hub (DBCorp D-1)' })
+  const confirmButton = () => screen.getByRole('button', { name: 'Confirmar e atualizar mesmo assim' })
+  const dialogText = () => screen.getByRole('dialog').textContent
+
+  it('selo "Dados do DBCorp de <data/hora>" aparece depois de carregar, com a data da carga', async () => {
+    const user = userEvent.setup()
+    renderModal({ sources: [makeHubSource()] })
+    expect(screen.queryByText(/Dados do DBCorp de/)).not.toBeInTheDocument()
+    await user.click(loadButton())
+    await summaryMetrics()
+    const seal = screen.getByText(/Dados do DBCorp de/)
+    expect(seal).toHaveTextContent(`Dados do DBCorp de ${STAMP}`)
+    expect(within(seal).getByText(STAMP).tagName).toBe('STRONG')
+  })
+
+  it('rodada do Hub com falha: aviso discreto com a carga mantida; sem aviso quando esta tudo ok', async () => {
+    const user = userEvent.setup()
+    const notice = `Última rodada do Hub falhou (tempo esgotado): mantendo a carga de ${STAMP}.`
+    const { unmount } = renderModal({
+      sources: [makeHubSource({ load: vi.fn().mockResolvedValue(hubLoaded({ stamp: STAMP, notices: [notice] })) })],
+    })
+    await user.click(loadButton())
+    await summaryMetrics()
+    expect(screen.getByText(notice)).toBeInTheDocument()
+    expect(screen.getByText(/Dados do DBCorp de/)).toBeInTheDocument()
+    unmount()
+
+    renderModal({ sources: [makeHubSource()] })
+    await user.click(loadButton())
+    await summaryMetrics()
+    expect(screen.queryByText(/Última rodada do Hub falhou/)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['sem hub na meta (fonte comum)', NO_HUB],
+    ['hub vazio', {}],
+    ['hub nulo', null],
+    ['hub com tipos errados', { stamp: 42, notices: 'texto solto' }],
+    ['hub com avisos invalidos', { stamp: undefined, notices: [null, 7, '', undefined] }],
+  ])('meta tolerante (%s): nao quebra e nao mostra "undefined" nem "Invalid Date"', async (_label, hub) => {
+    const user = userEvent.setup()
+    renderModal({ sources: [makeHubSource({ load: vi.fn().mockResolvedValue(hubLoaded(hub)) })] })
+    await user.click(loadButton())
+    await summaryMetrics()
+    expect(screen.queryByText(/Dados do DBCorp de/)).not.toBeInTheDocument()
+    expect(dialogText()).not.toMatch(/undefined|Invalid Date|\[object Object\]/)
+    expect(screen.getByRole('button', { name: 'Exportar resultado' })).toBeEnabled()
+  })
+
+  it('so mostra "Atualizar agora" para fonte com refresh(): nao aparece em arquivo nem em fonte request sem refresh', () => {
+    const { unmount } = renderModal({ sources: [makeFileSource()] })
+    expect(screen.queryByRole('button', { name: 'Atualizar agora' })).not.toBeInTheDocument()
+    unmount()
+    const { unmount: unmountApi } = renderModal({ sources: [makeRequestSource()] })
+    expect(screen.queryByRole('button', { name: 'Atualizar agora' })).not.toBeInTheDocument()
+    unmountApi()
+    renderModal({ sources: [makeHubSource()] })
+    expect(refreshButton()).toBeEnabled()
+    expect(loadButton()).toBeEnabled()
+  })
+
+  it('"Atualizar agora" chama refresh 1x SEM forceDrop e depois carrega e concilia', async () => {
+    const user = userEvent.setup()
+    const source = makeHubSource()
+    renderModal({ sources: [source] })
+    await user.click(refreshButton())
+
+    expect((await summaryMetrics()).matched).toBe('3')
+    expect(source.refresh).toHaveBeenCalledTimes(1)
+    expect(source.refresh).toHaveBeenCalledWith({})
+    expect(source.load).toHaveBeenCalledTimes(1)
+    expect(screen.getByText(UPDATED.message)).toBeInTheDocument()
+    expect(screen.getByText(/Dados do DBCorp de/)).toBeInTheDocument()
+  })
+
+  it('desabilita os botoes durante a atualizacao (e ignora clique repetido) e libera ao terminar', async () => {
+    const user = userEvent.setup()
+    const pending = deferred()
+    const source = makeHubSource({ refresh: vi.fn().mockReturnValue(pending.promise) })
+    renderModal({ sources: [source] })
+    await user.click(refreshButton())
+
+    await waitFor(() => expect(refreshButton()).toHaveTextContent('Atualizando…'))
+    expect(refreshButton()).toBeDisabled()
+    expect(loadButton()).toBeDisabled()
+    await user.click(refreshButton())
+    expect(source.refresh).toHaveBeenCalledTimes(1)
+    expect(source.load).not.toHaveBeenCalled()
+
+    await act(async () => {
+      pending.resolve(UPDATED)
+    })
+    await summaryMetrics()
+    expect(source.load).toHaveBeenCalledTimes(1)
+    expect(refreshButton()).toHaveTextContent('Atualizar agora')
+    expect(refreshButton()).toBeEnabled()
+  })
+
+  it('status unchanged e hub_failed tambem seguem para o load (e mostram a mensagem)', async () => {
+    const user = userEvent.setup()
+    for (const outcome of [
+      { status: 'unchanged', message: `O Hub não tem carga nova (última: ${STAMP}).` },
+      { status: 'hub_failed', message: 'A última rodada do Hub falhou: mantendo a última carga gravada no Portal.' },
+    ]) {
+      const source = makeHubSource({ refresh: vi.fn().mockResolvedValue(outcome) })
+      const { unmount } = renderModal({ sources: [source] })
+      await user.click(refreshButton())
+      await summaryMetrics()
+      expect(source.load).toHaveBeenCalledTimes(1)
+      expect(screen.getByText(outcome.message)).toBeInTheDocument()
+      unmount()
+    }
+  })
+
+  describe('queda de itens (forceDrop so depois da confirmacao explicita)', () => {
+    function dropSource(secondOutcome = UPDATED) {
+      const refresh = vi
+        .fn()
+        .mockResolvedValueOnce({ status: 'needs_confirmation', message: DROP_MESSAGE, asOf: '', counts: null })
+        .mockResolvedValue(secondOutcome)
+      return makeHubSource({ refresh })
+    }
+
+    it('mostra o motivo e o botao de confirmar, NAO carrega e NAO envia forceDrop', async () => {
+      const user = userEvent.setup()
+      const source = dropSource()
+      renderModal({ sources: [source] })
+      await user.click(refreshButton())
+
+      expect(await screen.findByText(DROP_MESSAGE)).toBeInTheDocument()
+      expect(screen.getByText('Confirmar a atualização mesmo assim?')).toBeInTheDocument()
+      expect(screen.getByText(/Se a queda é esperada/)).toBeInTheDocument()
+      expect(confirmButton()).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Cancelar' })).toBeEnabled()
+      expect(source.refresh).toHaveBeenCalledTimes(1)
+      expect(source.refresh).toHaveBeenCalledWith({})
+      expect(source.load).not.toHaveBeenCalled()
+      expect(screen.queryByText('Processos casados')).not.toBeInTheDocument()
+    })
+
+    it('confirmar reenvia com forceDrop:true (1x) e depois carrega', async () => {
+      const user = userEvent.setup()
+      const source = dropSource()
+      renderModal({ sources: [source] })
+      await user.click(refreshButton())
+      await screen.findByText(DROP_MESSAGE)
+      await user.click(confirmButton())
+
+      expect((await summaryMetrics()).matched).toBe('3')
+      expect(source.refresh).toHaveBeenCalledTimes(2)
+      expect(source.refresh).toHaveBeenNthCalledWith(1, {})
+      expect(source.refresh).toHaveBeenNthCalledWith(2, { forceDrop: true })
+      expect(source.load).toHaveBeenCalledTimes(1)
+      expect(screen.queryByText('Confirmar a atualização mesmo assim?')).not.toBeInTheDocument()
+    })
+
+    it('cancelar fecha o aviso sem reenviar e sem carregar; forceDrop nunca foi enviado', async () => {
+      const user = userEvent.setup()
+      const source = dropSource()
+      renderModal({ sources: [source] })
+      await user.click(refreshButton())
+      await screen.findByText(DROP_MESSAGE)
+      await user.click(screen.getByRole('button', { name: 'Cancelar' }))
+
+      expect(screen.queryByText('Confirmar a atualização mesmo assim?')).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Confirmar e atualizar mesmo assim' })).not.toBeInTheDocument()
+      expect(source.refresh).toHaveBeenCalledTimes(1)
+      expect(source.refresh.mock.calls.every(([options]) => options?.forceDrop !== true)).toBe(true)
+      expect(source.load).not.toHaveBeenCalled()
+    })
+
+    it('um novo "Atualizar agora" depois de cancelar volta a pedir SEM forceDrop', async () => {
+      const user = userEvent.setup()
+      const source = dropSource()
+      renderModal({ sources: [source] })
+      await user.click(refreshButton())
+      await screen.findByText(DROP_MESSAGE)
+      await user.click(screen.getByRole('button', { name: 'Cancelar' }))
+      await user.click(refreshButton())
+
+      await summaryMetrics()
+      expect(source.refresh).toHaveBeenCalledTimes(2)
+      expect(source.refresh).toHaveBeenNthCalledWith(2, {})
+      expect(source.refresh.mock.calls.every(([options]) => options?.forceDrop !== true)).toBe(true)
+    })
+
+    it('a confirmacao em andamento nao aceita clique duplo', async () => {
+      const user = userEvent.setup()
+      const pending = deferred()
+      const refresh = vi
+        .fn()
+        .mockResolvedValueOnce({ status: 'needs_confirmation', message: DROP_MESSAGE, asOf: '', counts: null })
+        .mockReturnValueOnce(pending.promise)
+      const source = makeHubSource({ refresh })
+      renderModal({ sources: [source] })
+      await user.click(refreshButton())
+      await screen.findByText(DROP_MESSAGE)
+      await user.click(confirmButton())
+
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Confirmar e atualizar mesmo assim' })).not.toBeInTheDocument())
+      expect(refreshButton()).toBeDisabled()
+      expect(source.refresh).toHaveBeenCalledTimes(2)
+      await act(async () => {
+        pending.resolve(UPDATED)
+      })
+      await summaryMetrics()
+      expect(source.refresh).toHaveBeenCalledTimes(2)
+    })
+
+    it('se a confirmacao tambem abortar por outro motivo, mostra o motivo e nao carrega', async () => {
+      const user = userEvent.setup()
+      const source = dropSource({
+        status: 'aborted',
+        message: 'A atualização do Hub foi interrompida: o Hub devolveu uma lista vazia.',
+        asOf: '',
+        counts: null,
+      })
+      renderModal({ sources: [source] })
+      await user.click(refreshButton())
+      await screen.findByText(DROP_MESSAGE)
+      await user.click(confirmButton())
+
+      expect(await screen.findByText(/o Hub devolveu uma lista vazia/)).toBeInTheDocument()
+      expect(source.load).not.toHaveBeenCalled()
+      expect(screen.queryByText('Confirmar a atualização mesmo assim?')).not.toBeInTheDocument()
+    })
+  })
+
+  it.each([
+    ['aborted', 'A atualização do Hub foi interrompida: o Hub devolveu uma lista vazia.'],
+    ['busy', 'Outra atualização do Hub está em andamento. Aguarde alguns segundos e tente de novo.'],
+  ])('status %s mostra o motivo, nao carrega e nao pede confirmacao', async (status, message) => {
+    const user = userEvent.setup()
+    const source = makeHubSource({ refresh: vi.fn().mockResolvedValue({ status, message, asOf: '', counts: null }) })
+    renderModal({ sources: [source] })
+    await user.click(refreshButton())
+
+    expect(await screen.findByText(message)).toBeInTheDocument()
+    expect(document.querySelector('.error-banner')).toHaveTextContent(message)
+    expect(source.load).not.toHaveBeenCalled()
+    expect(screen.queryByText('Confirmar a atualização mesmo assim?')).not.toBeInTheDocument()
+    expect(refreshButton()).toBeEnabled()
+  })
+
+  it('resultado sem status reconhecido nao carrega e mostra uma mensagem generica (sem "undefined")', async () => {
+    const user = userEvent.setup()
+    const source = makeHubSource({ refresh: vi.fn().mockResolvedValue(undefined) })
+    renderModal({ sources: [source] })
+    await user.click(refreshButton())
+
+    expect(await screen.findByText('A atualização do Hub não foi concluída.')).toBeInTheDocument()
+    expect(source.load).not.toHaveBeenCalled()
+    expect(dialogText()).not.toMatch(/undefined/)
+  })
+
+  it('falha do refresh (rede/permissao) vira error-banner e o modal continua usavel', async () => {
+    const user = userEvent.setup()
+    const source = makeHubSource({
+      refresh: vi.fn().mockRejectedValue(Object.assign(new Error('x'), { code: 'functions/permission-denied' })),
+    })
+    renderModal({ sources: [source] })
+    await user.click(refreshButton())
+
+    await waitFor(() => expect(document.querySelector('.error-banner')).toBeInTheDocument())
+    expect(document.querySelector('.error-banner')).toHaveTextContent('Não foi possível atualizar o ADMB Hub.')
+    expect(source.load).not.toHaveBeenCalled()
+    expect(refreshButton()).toBeEnabled()
+    expect(loadButton()).toBeEnabled()
+  })
+
+  it('fechar o modal no meio da atualizacao descarta o resultado: nao carrega nem reabre avisos', async () => {
+    const user = userEvent.setup()
+    const pending = deferred()
+    const source = makeHubSource({ refresh: vi.fn().mockReturnValue(pending.promise) })
+    const { onClose } = renderModal({ sources: [source] })
+    await user.click(refreshButton())
+    await waitFor(() => expect(refreshButton()).toBeDisabled())
+    await user.click(document.querySelector('.erp-reconcile__actions .ghost-button'))
+    expect(onClose).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      pending.resolve(UPDATED)
+    })
+    expect(source.load).not.toHaveBeenCalled()
+    expect(screen.queryByText(UPDATED.message)).not.toBeInTheDocument()
+    expect(refreshButton()).toBeEnabled()
+  })
+
+  it('Portal sem processos: "Atualizar agora" fica desabilitado e nao chama o servidor', async () => {
+    const user = userEvent.setup()
+    const source = makeHubSource()
+    renderModal({ processes: [], sources: [source] })
+    expect(refreshButton()).toBeDisabled()
+    await user.click(refreshButton())
+    expect(source.refresh).not.toHaveBeenCalled()
+  })
+
+  it('Hub sem nenhuma gravacao ainda: o load lanca e o modal mostra a mensagem, sem "undefined"', async () => {
+    const user = userEvent.setup()
+    const load = vi.fn().mockRejectedValue(new Error('O ADMB Hub ainda não gravou nenhuma carga no Portal.'))
+    renderModal({ sources: [makeHubSource({ load })] })
+    await user.click(loadButton())
+
+    await waitFor(() => expect(document.querySelector('.error-banner')).toBeInTheDocument())
+    expect(document.querySelector('.error-banner')).toHaveTextContent('ainda não gravou nenhuma carga')
+    expect(dialogText()).not.toMatch(/undefined|Invalid Date/)
+    expect(screen.queryByText(/Dados do DBCorp de/)).not.toBeInTheDocument()
+  })
+
+  it('planilha e Hub no mesmo modal: trocar a fonte limpa os avisos do refresh e mostra o campo de arquivo', async () => {
+    const user = userEvent.setup()
+    const busy = 'Outra atualização do Hub está em andamento.'
+    const source = makeHubSource({
+      refresh: vi.fn().mockResolvedValue({ status: 'busy', message: busy, asOf: '', counts: null }),
+    })
+    renderModal({ sources: [makeFileSource(), source] })
+    await user.selectOptions(screen.getByRole('combobox'), 'dbcorp-hub')
+    await user.click(refreshButton())
+    expect(await screen.findByText(busy)).toBeInTheDocument()
+
+    await user.selectOptions(screen.getByRole('combobox'), 'fake-file')
+    expect(screen.queryByText(busy)).not.toBeInTheDocument()
+    expect(document.querySelector('input[type="file"]')).not.toBeNull()
+    expect(screen.queryByRole('button', { name: 'Atualizar agora' })).not.toBeInTheDocument()
+  })
+})

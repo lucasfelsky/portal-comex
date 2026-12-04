@@ -74,9 +74,14 @@ vi.mock('../../src/services/erpReferenceRepository', () => ({
   saveErpReferenceSnapshot: (...args) => mockSaveErpReferenceSnapshot(...args),
 }))
 // Leitura da FUP pelo ADMB Hub: ao importar a planilha a pagina manda as linhas para a callable que guarda o
-// STATUS. Mock obrigatorio: sem ele o teste chamaria a callable de verdade (rede).
+// STATUS, e a fonte "ADMB Hub" le as colecoes/callables do servidor. Mock obrigatorio: sem ele o teste
+// chamaria o Firestore e as callables de verdade (rede). Os 5 exports do servico sao mockados.
 vi.mock('../../src/services/fupHubRepository', () => ({
   storeFupPlanilhaRows: (...args) => mockStoreFupPlanilhaRows(...args),
+  loadFupHubMeta: vi.fn().mockResolvedValue(null),
+  loadFupHubRows: vi.fn().mockResolvedValue([]),
+  loadFupPlanilhaRows: vi.fn().mockResolvedValue({ rows: [], asOf: '' }),
+  refreshFupHubNow: vi.fn().mockResolvedValue({ outcome: 'sem_mudanca', asOf: '', counts: null }),
 }))
 // F3 (criar processos do DBCorp): o audit do lote sai pela pagina. Mock obrigatorio: sem ele
 // o teste falaria com o Firestore de verdade. Os 2 exports do servico sao mockados.

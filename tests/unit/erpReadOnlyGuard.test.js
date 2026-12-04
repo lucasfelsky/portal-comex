@@ -163,6 +163,8 @@ const ALLOWED_STATIC_IMPORTS = {
   'erpProcessDraft.js': ['./erpText.js', './reconcileErp.js'],
   // Leitura da FUP pelo ADMB Hub: precedencia planilha x Hub (pura; so' colunas canonicas + avisos).
   'fupSourcePrecedence.js': ['./dbcorpColumns.js', './erpText.js'],
+  // Fonte "ADMB Hub" (contrato ErpSource, pura: as leituras do servidor entram por injecao, nenhum servico aqui).
+  'fupHubSource.js': ['./erpText.js', './fupSourcePrecedence.js'],
 }
 
 const mockedByProcessesPage = [
@@ -174,7 +176,7 @@ const mockedByProcessesPage = [
 const stripExtension = (file) => file.replace(/\.(jsx?|mjs)$/, '')
 
 describe('erpReadOnlyGuard - escopo dos arquivos', () => {
-  it('src/features/erp tem exatamente os 14 arquivos do plano', () => {
+  it('src/features/erp tem exatamente os 15 arquivos do plano', () => {
     expect(Object.keys(sources).sort()).toEqual(
       [
         'ErpCreateProcessesPanel.jsx',
@@ -186,6 +188,7 @@ describe('erpReadOnlyGuard - escopo dos arquivos', () => {
         'erpReconciliationExport.js',
         'erpReference.js',
         'erpText.js',
+        'fupHubSource.js',
         'fupSourcePrecedence.js',
         'groupErpShipments.js',
         'parseDbcorpRows.js',

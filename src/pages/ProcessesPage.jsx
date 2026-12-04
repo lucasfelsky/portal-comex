@@ -15,13 +15,20 @@ import PostReceiptEditView from '../features/processes/PostReceiptEditView'
 import ProcessListView from '../features/processes/ProcessListView'
 import ErpReconcileModal from '../features/erp/ErpReconcileModal'
 import { dbcorpXlsxSource } from '../features/erp/readDbcorpWorkbook'
+import { createFupHubSource } from '../features/erp/fupHubSource'
 import {
   findExistingProcessForErpDraft,
   formatErpCreationAuditTarget,
   pickErpDraftProcess,
 } from '../features/erp/erpProcessDraft'
 import { loadErpReference, saveErpReferenceSnapshot } from '../services/erpReferenceRepository'
-import { storeFupPlanilhaRows } from '../services/fupHubRepository'
+import {
+  loadFupHubMeta,
+  loadFupHubRows,
+  loadFupPlanilhaRows,
+  refreshFupHubNow,
+  storeFupPlanilhaRows,
+} from '../services/fupHubRepository'
 import { createAuditEvent } from '../services/auditRepository'
 import Spinner from '../components/Spinner'
 import { setActiveProcess } from '../utils/activeProcessContext'
@@ -113,8 +120,16 @@ import { areProcessDraftsEquivalent } from '../features/processes/processDraftDi
 import { applyHouseBlInput } from '../features/processes/houseBl'
 
 // Conciliacao ERP (F1, somente leitura): fontes injetadas no modal. A API do
-// DBCorp (F5) entra aqui como mais um objeto `ErpSource`.
-const ERP_SOURCES = [dbcorpXlsxSource]
+// DBCorp (F5) entra aqui como mais um objeto `ErpSource`. A fonte "ADMB Hub" le as
+// colecoes que o servidor preenche (o modulo da fonte e' puro; as leituras entram aqui).
+// Padrao do modal = a 1a fonte (planilha); o Hub e' o 2o item da lista.
+const fupHubSource = createFupHubSource({
+  loadMeta: loadFupHubMeta,
+  loadHubRows: loadFupHubRows,
+  loadPlanilha: loadFupPlanilhaRows,
+  refresh: refreshFupHubNow,
+})
+const ERP_SOURCES = [dbcorpXlsxSource, fupHubSource]
 
 // F3 (criar processos a partir do DBCorp): trava de MODULO (nao de instancia), para
 // sobreviver a sair e voltar da pagina com o lote ainda em voo. Nao cobre 2 abas
