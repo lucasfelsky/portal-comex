@@ -413,6 +413,11 @@ describe('F1 fontes, favicon e manifest', () => {
     expect(svg).toContain('<circle cx="35.2" cy="24" r="3.1" fill="#14dda7"/>')
   })
 
+  it('manifest e JSON valido e nao trava a orientacao (PWA gira no tablet)', () => {
+    const manifest = JSON.parse(read('public/manifest.webmanifest'))
+    expect(manifest.orientation).toBe('any')
+  })
+
   it('icones PNG existem com as dimensoes declaradas no manifest', () => {
     const manifest = JSON.parse(read('public/manifest.webmanifest'))
     for (const icon of manifest.icons) {
