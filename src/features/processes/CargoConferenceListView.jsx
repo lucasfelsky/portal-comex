@@ -51,7 +51,7 @@ function StateBadge({ entry }) {
   )
 }
 
-function EntryCard({ entry, title, now, onOpen, onBlocked, onRetry }) {
+function EntryCard({ entry, title, now, selected, onOpen, onBlocked, onRetry }) {
   const { process, phase, state } = entry
   const blocked = state === CARGO_CONFERENCE_STATES.blocked
   const failed = state === CARGO_CONFERENCE_STATES.error
@@ -74,8 +74,9 @@ function EntryCard({ entry, title, now, onOpen, onBlocked, onRetry }) {
   return (
     <button
       type="button"
-      className={`ccf-entry${blocked ? ' ccf-entry--blocked' : ''}`}
+      className={`ccf-entry${blocked ? ' ccf-entry--blocked' : ''}${selected ? ' ccf-entry--selected' : ''}`}
       aria-disabled={blocked || loading ? 'true' : undefined}
+      aria-current={selected ? 'true' : undefined}
       onClick={handleClick}
     >
       <span className="ccf-entry__row">
@@ -116,6 +117,7 @@ export default function CargoConferenceListView({
   canSeeName,
   filter,
   query,
+  selectedId,
   onFilterChange,
   onQueryChange,
   onRefresh,
@@ -195,6 +197,7 @@ export default function CargoConferenceListView({
             entry={entry}
             title={getProcessTitle(entry.process, canSeeName)}
             now={now}
+            selected={Boolean(selectedId) && entry.processId === selectedId}
             onOpen={onOpen}
             onBlocked={() => toast.info(BLOCKED_TOAST)}
             onRetry={onRetryEntry}

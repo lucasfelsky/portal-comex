@@ -36,11 +36,19 @@ import { NotificationsProvider } from '../../src/contexts/NotificationsContext.j
 
 const originalMatchMedia = window.matchMedia
 
-function stubViewport(widthPx) {
+// `max-width: N` casa com largura <= N, `min-width: N` com largura >= N e `pointer: x` com o ponteiro simulado (padrão `fine`).
+function stubViewport(widthPx, pointer = 'fine') {
   window.matchMedia = (query) => {
+    const min = /min-width:\s*(\d+)px/.exec(query)
     const max = /max-width:\s*(\d+)px/.exec(query)
+    const pointerMatch = /pointer:\s*(\w+)/.exec(query)
+    const matches =
+      Boolean(min || max || pointerMatch) &&
+      !(min && widthPx < Number(min[1])) &&
+      !(max && widthPx > Number(max[1])) &&
+      !(pointerMatch && pointer !== pointerMatch[1])
     return {
-      matches: Boolean(max) && Number(max[1]) >= widthPx,
+      matches,
       media: query,
       onchange: null,
       addListener: () => {},
@@ -286,5 +294,43 @@ describe('barra de baixo: fora do celular', () => {
     stubViewport(1440)
     renderAt('/', 'admin')
     expect(mockCount).not.toHaveBeenCalledWith({ enabled: true })
+  })
+})
+
+describe('menu lateral: Conferência só no tablet de toque', () => {
+  const sidebar = () => within(document.querySelector('nav#primary-navigation'))
+
+  it('logística a 800 px com toque: link /conferencia no menu lateral, logo depois de Chegadas', () => {
+    stubViewport(800, 'coarse')
+    renderAt('/', 'logistica')
+    const link = sidebar().getByRole('link', { name: /Conferência/ })
+    expect(link).toHaveAttribute('href', '/conferencia')
+    const hrefs = [...document.querySelectorAll('nav#primary-navigation a')].map((a) => a.getAttribute('href'))
+    expect(hrefs.indexOf('/conferencia')).toBe(hrefs.indexOf('/processos') + 1)
+  })
+
+  it('admin a 1280 px com toque: também tem o link', () => {
+    stubViewport(1280, 'coarse')
+    renderAt('/', 'admin')
+    expect(sidebar().getByRole('link', { name: /Conferência/ })).toHaveAttribute('href', '/conferencia')
+  })
+
+  it('logística a 1440 px com mouse: sem o link', () => {
+    stubViewport(1440, 'fine')
+    renderAt('/', 'logistica')
+    expect(sidebar().queryByRole('link', { name: /Conferência/ })).not.toBeInTheDocument()
+  })
+
+  it('logística a 375 px: sem o link no menu lateral (a aba de baixo segue)', () => {
+    stubViewport(375, 'coarse')
+    const { container } = renderAt('/', 'logistica')
+    expect(sidebar().queryByRole('link', { name: /Conferência/ })).not.toBeInTheDocument()
+    expect(within(bar(container)).getByRole('link', { name: /Conferência/ })).toBeInTheDocument()
+  })
+
+  it('papel user a 800 px com toque: sem o link', () => {
+    stubViewport(800, 'coarse')
+    renderAt('/', 'user')
+    expect(sidebar().queryByRole('link', { name: /Conferência/ })).not.toBeInTheDocument()
   })
 })

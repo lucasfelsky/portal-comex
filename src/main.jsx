@@ -7,6 +7,7 @@ import { ToastProvider } from './components/Toast'
 import './styles.css'
 import './mobile-redesign.css'
 import './notebook.css'
+import './conference-tablet.css'
 
 createRoot(document.getElementById('root')).render(
   <React.StrictMode>

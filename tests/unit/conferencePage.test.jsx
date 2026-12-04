@@ -77,13 +77,20 @@ const REPORT = {
   },
 }
 
-// matchMedia controlável: `max-width: N` casa quando a largura simulada é <= N; `resize` avisa quem ouve.
-function stubViewport(initialWidth) {
+// matchMedia controlável: `max-width: N` casa quando a largura simulada é <= N, `min-width: N` quando é >= N e
+// `pointer: x` quando o ponteiro simulado (padrão `fine`, mouse) é x; `resize` avisa quem ouve.
+function stubViewport(initialWidth, { pointer: initialPointer = 'fine' } = {}) {
   let width = initialWidth
+  let pointer = initialPointer
   const subscribers = new Set()
   const matchesFor = (query) => {
+    const min = /min-width:\s*(\d+)px/.exec(query)
     const max = /max-width:\s*(\d+)px/.exec(query)
-    return Boolean(max) && Number(max[1]) >= width
+    const pointerMatch = /pointer:\s*(\w+)/.exec(query)
+    if (min && width < Number(min[1])) return false
+    if (max && width > Number(max[1])) return false
+    if (pointerMatch && pointer !== pointerMatch[1]) return false
+    return Boolean(min || max || pointerMatch)
   }
   window.matchMedia = (query) => ({
     get matches() {
@@ -102,8 +109,9 @@ function stubViewport(initialWidth) {
     dispatchEvent: () => false,
   })
   return {
-    resize(next) {
+    resize(next, nextPointer) {
       width = next
+      if (nextPointer) pointer = nextPointer
       act(() => {
         subscribers.forEach(({ query, handler }) => handler({ matches: matchesFor(query), media: query }))
       })
@@ -226,7 +234,7 @@ describe('computador', () => {
     renderPage()
     expect(
       screen.getByText(
-        'A aba Conferência é só para o celular. No computador, confira em Chegadas › processo › Documentos › Relatório de Carga.'
+        'A aba Conferência é para celular e tablet. No computador, confira em Chegadas › processo › Documentos › Relatório de Carga.'
       )
     ).toBeInTheDocument()
     const button = screen.getByRole('button', { name: 'Ir para Chegadas' })
@@ -237,11 +245,20 @@ describe('computador', () => {
     expect(await screen.findByText('Tela de Chegadas')).toBeInTheDocument()
   })
 
+  it('1024 px com mouse (notebook estreito) também mostra o aviso e não lê nada', () => {
+    stubViewport(1024, { pointer: 'fine' })
+    renderPage()
+    expect(screen.getByText(/A aba Conferência é para celular e tablet\./)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Ir para Chegadas' })).toBeInTheDocument()
+    expect(mockListProcesses).not.toHaveBeenCalled()
+    expect(mockGetCargoReport).not.toHaveBeenCalled()
+  })
+
   it('o aviso do computador só aparece depois da checagem de papel (usuário comum cai no início)', async () => {
     stubViewport(1440)
     renderPage({ role: 'user' })
     expect(await screen.findByText('Início do Portal')).toBeInTheDocument()
-    expect(screen.queryByText(/só para o celular/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/para celular e tablet/)).not.toBeInTheDocument()
   })
 })
 
@@ -288,7 +305,7 @@ describe('detalhe por ?processo= e largura travada', () => {
 
     viewport.resize(900)
 
-    expect(screen.queryByText(/só para o celular/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/para celular e tablet/)).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 2, name: 'POLIOL PE-3000' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'OK? do Lote L1' })).toHaveAttribute('aria-pressed', 'true')
   })
