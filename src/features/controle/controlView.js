@@ -47,7 +47,8 @@ export function podLabel(pod) {
   if (text === '') return '–'
   const key = text.toUpperCase()
   if (key === 'ITAPOA' || key === 'ITAPOÁ') return 'Itapoá'
-  if (key === 'NVT') return 'Navegantes (NVT)'
+  // NVT e Navegantes são o mesmo porto: um rótulo só (corte por porto das Análises e lista).
+  if (key === 'NVT' || key === 'NAVEGANTES') return 'Navegantes (NVT)'
   // Cada palavra com inicial maiúscula, menos as partículas ("Barra do Rio", "Porto de Santos").
   return text
     .toLowerCase()

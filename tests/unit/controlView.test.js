@@ -64,7 +64,8 @@ describe('tipo e porto', () => {
   it('portos', () => {
     expect(podLabel('ITAPOA')).toBe('Itapoá')
     expect(podLabel('NVT')).toBe('Navegantes (NVT)')
-    expect(podLabel('NAVEGANTES')).toBe('Navegantes')
+    expect(podLabel('NAVEGANTES')).toBe('Navegantes (NVT)')
+    expect(podLabel('navegantes')).toBe('Navegantes (NVT)')
     expect(podLabel('BARRA DO RIO')).toBe('Barra do Rio')
     expect(podLabel('barra do rio')).toBe('Barra do Rio')
     expect(podLabel('PORTO DE SANTOS')).toBe('Porto de Santos')

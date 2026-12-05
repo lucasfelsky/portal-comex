@@ -323,9 +323,11 @@ describe('ControlListPage: filtros e busca', () => {
     expect(screen.getByText('TESTE AIR 003-26')).toBeInTheDocument()
 
     await user.selectOptions(screen.getByLabelText('Tipo'), 'all')
-    await user.selectOptions(screen.getByLabelText('Porto de destino'), 'NVT')
-    expect(screen.getAllByRole('row')).toHaveLength(2)
+    await user.selectOptions(screen.getByLabelText('Porto de destino'), 'Navegantes (NVT)')
+    // NVT e NAVEGANTES entram juntos no mesmo porto: as 2 linhas Navegantes + o cabeçalho.
+    expect(screen.getAllByRole('row')).toHaveLength(3)
     expect(screen.getByText('TESTE NVT 002-26')).toBeInTheDocument()
+    expect(screen.getAllByRole('option', { name: 'Navegantes (NVT)' })).toHaveLength(1)
     // opcoes de porto com rotulos
     expect(screen.getByRole('option', { name: 'Navegantes (NVT)' })).toBeInTheDocument()
     expect(screen.getByRole('option', { name: 'Itapoá' })).toBeInTheDocument()
