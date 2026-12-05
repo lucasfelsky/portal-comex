@@ -258,6 +258,14 @@ describe('diffControlWithProcess', () => {
     const diff = diffOf(control, process)
     expect(keys(diff)).toEqual(expect.arrayContaining(['field:processRef', 'field:kind', 'field:incoterm', 'field:pod', 'field:etd', 'field:eta']))
     expect(keys(diff)).not.toContain('field:containers')
+    // NVT x NAVEGANTES é o mesmo porto: não gera aviso de mudança de porto.
+    const sameNvt = diffOf({ ...control, pod: 'NVT', draft: { ...control.draft, pod: 'NVT' } }, { ...process, destination: 'NAVEGANTES' })
+    expect(keys(sameNvt)).not.toContain('field:pod')
+    const lowerNvt = diffOf({ ...control, pod: 'nvt', draft: { ...control.draft, pod: 'nvt' } }, { ...process, destination: 'NAVEGANTES' })
+    expect(keys(lowerNvt)).not.toContain('field:pod')
+    // Porto vazio no controle e preenchido no processo continua avisando.
+    const emptyVsNvt = diffOf({ ...control, pod: '', draft: { ...control.draft, pod: '' } }, { ...process, destination: 'NVT' })
+    expect(keys(emptyVsNvt)).toContain('field:pod')
     const kind = diff.changes.find((change) => change.key === 'field:kind')
     expect(kind).toMatchObject({ before: 'Consolidado', after: 'LCL', defaultSelected: true })
     expect(kind.note).toMatch(/tabela de armazenagem/)
