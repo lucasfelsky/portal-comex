@@ -102,14 +102,15 @@ export default function ControlListPage({ todayKey: todayKeyProp }) {
   }, [state.controls, state.processes, todayKey])
 
   const pods = useMemo(
-    () => [...new Set(state.controls.map((control) => control.pod ?? control.draft?.pod).filter(Boolean))],
+    // Uma opção por rótulo (NVT e NAVEGANTES são o mesmo porto).
+    () => [...new Set(state.controls.map((control) => control.pod ?? control.draft?.pod).filter(Boolean).map(podLabel))],
     [state.controls]
   )
 
   const base = rows.filter(({ control }) => {
     const rowPod = control.pod ?? control.draft?.pod
     if (kind !== 'all' && control.kind !== kind) return false
-    if (pod !== 'all' && rowPod !== pod) return false
+    if (pod !== 'all' && podLabel(rowPod) !== pod) return false
     if (query.trim() !== '') {
       const haystack = normalizeComparableText(`${control.processRef ?? ''} ${control.sheetName ?? ''}`)
       if (!haystack.includes(normalizeComparableText(query.trim()))) return false
@@ -262,7 +263,7 @@ export default function ControlListPage({ todayKey: todayKeyProp }) {
             <option value="all">Todos os portos</option>
             {pods.map((item) => (
               <option key={item} value={item}>
-                {podLabel(item)}
+                {item}
               </option>
             ))}
           </select>

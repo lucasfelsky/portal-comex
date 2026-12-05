@@ -232,6 +232,14 @@ describe('mês, porto e tipo', () => {
     ])
   })
 
+  it('NVT e Navegantes caem no mesmo porto', () => {
+    const rows = [
+      fake('TESTE A 001-26', { kg: 1000, cost: 1000, kind: 'LCL', pod: 'NVT' }),
+      fake('TESTE B 002-26', { kg: 1000, cost: 1000, kind: 'LCL', pod: 'NAVEGANTES' }),
+    ]
+    expect(byPod(rows).map((item) => [item.key, item.n])).toEqual([['Navegantes (NVT)', 2]])
+  })
+
   it('groupBy mantém a ordem de aparição e agrega cada grupo', () => {
     const rows = [fake('TESTE A 001-26', { kg: 1000, cost: 2000 }), fake('TESTE B 002-26', { kg: 1000, cost: 4000 })]
     const groups = groupBy(rows, () => 'tudo')
