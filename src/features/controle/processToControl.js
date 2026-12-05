@@ -343,7 +343,8 @@ export function diffControlWithProcess(control, snapshot, { tariffDocs = null, t
     })
   }
   fieldChange('incoterm', 'O incoterm', text(control?.incoterm), snapshot.incoterm)
-  fieldChange('pod', 'O porto', controlPod, snapshot.pod)
+  // NVT e NAVEGANTES são o mesmo porto (rótulo único): só avisa quando o porto é de fato outro.
+  if (podLabel(controlPod) !== podLabel(snapshot.pod)) fieldChange('pod', 'O porto', controlPod, snapshot.pod)
 
   const fmtDate = (value) => (value ? formatDayMonth(value) : '—')
   for (const [key, label, name] of [['etd', 'ETD', 'O ETD'], ['eta', 'ETA', 'O ETA']]) {
