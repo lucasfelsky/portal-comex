@@ -2,7 +2,8 @@
 // admin e ninguem grava pelo cliente; quem grava sao as Cloud Functions).
 //
 // - `loadFupHubMeta`      meta da ultima carga (`erpFupSync/latest`); leitura TOLERANTE: antes da 1a rodada o doc
-//                         pode ter so' o campo da trava, e qualquer campo pode faltar;
+//                         pode ter so' o campo da trava, e qualquer campo pode faltar. `lastGoodHubSyncedAt` e' o
+//                         carimbo do dado do DBCorp (intradiario); `lastGoodAsOf` e' a carga da madrugada (legado);
 // - `loadFupHubRows`      linhas operacionais ATIVAS do Hub (`erpFupItems`, `where active == true`: campo unico,
 //                         indice automatico, sem indice composto);
 // - `loadFupPlanilhaRows` linhas ATIVAS da ultima planilha (`erpFupPlanilha`) + a data dessa planilha;
@@ -55,6 +56,8 @@ export async function loadFupHubMeta() {
   return {
     asOf: textOf(data.asOf),
     lastGoodAsOf: textOf(data.lastGoodAsOf),
+    hubSyncedAt: textOf(data.hubSyncedAt),
+    lastGoodHubSyncedAt: textOf(data.lastGoodHubSyncedAt),
     hubStatus: textOf(data.hubStatus),
     hubReason: textOf(data.hubReason),
     hubItemCount: numberOf(data.hubItemCount),
@@ -108,7 +111,7 @@ export async function loadFupPlanilhaRows() {
   return { rows: entries.map((entry) => entry.row), asOf }
 }
 
-// -> { outcome, asOf, counts } da callable. `forceDrop` NUNCA vai se nao for exatamente `true`.
+// -> { outcome, asOf, dataAsOf, counts } da callable. `forceDrop` NUNCA vai se nao for exatamente `true`.
 export async function refreshFupHubNow({ force = false, forceDrop = false } = {}) {
   if (!isFirebaseConfigured) throw new Error(NOT_CONFIGURED_MESSAGE)
   const callable = await getCallable('refreshFupFromHub', { timeout: FUP_HUB_REFRESH_CALLABLE_TIMEOUT_MS })
@@ -121,6 +124,7 @@ export async function refreshFupHubNow({ force = false, forceDrop = false } = {}
   return {
     outcome: typeof data.outcome === 'string' ? data.outcome : '',
     asOf: typeof data.asOf === 'string' ? data.asOf : '',
+    dataAsOf: typeof data.dataAsOf === 'string' ? data.dataAsOf : '',
     counts: data.counts && typeof data.counts === 'object' ? data.counts : null,
   }
 }

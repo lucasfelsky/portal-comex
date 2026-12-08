@@ -4,6 +4,8 @@
 //   - `comex.vw_fup`            operacional, sem valores (55 colunas; aqui lemos so' as 28 canonicas);
 //   - `comex.vw_fup_financeiro` 19 colunas financeiras (so' admin, nunca no operacional);
 //   - `comex.vw_fup_sync`       1 linha: carga da DBCorp usada + resultado da ultima rodada do Hub.
+// Mais uma consulta leve de IMPRESSÃO DIGITAL (contagem + md5 das duas views, calculados no Postgres, 1 linha):
+// é o critério que diz se a rodada intradiária precisa ler os itens (ver `fupHubSync.js`).
 //
 // Regras de tipo (o driver `pg` entrega `date`/`timestamp` como `Date` e `numeric`/`bigint` como string):
 //   - datas e timestamps saem do SELECT com `::text` e NUNCA viram `Date` aqui (bug BRT, dia anterior);
@@ -142,6 +144,64 @@ export function buildFinanceSelect() {
 
 export function buildSyncSelect() {
   return buildSelect(SYNC_COLUMN_LIST, FUP_HUB_VIEWS.sync, '')
+}
+
+// Colunas da consulta de impressão digital (1 linha): contagem e md5 do operacional e do financeiro.
+export const FUP_HUB_FINGERPRINT_COLUMNS = Object.freeze(['op_count', 'op_hash', 'fin_count', 'fin_hash'])
+
+// Subselect BRUTO (sem `::text AS`) só com as colunas que o Portal lê, para o md5 refletir exatamente o que o
+// Portal grava. Cada coluna passa pela mesma validação `SQL_IDENTIFIER` dos outros SELECTs.
+function rawColumnSelect(columns, view) {
+  const list = columns
+    .map(({ hub }) => {
+      if (!SQL_IDENTIFIER.test(hub)) throw new Error('coluna_invalida')
+      return hub
+    })
+    .join(', ')
+  return `SELECT ${list} FROM ${view}`
+}
+
+// `ORDER BY t.item_ped_cp_id` ordena pelo bigint (a coluna entra bruta no subselect), nunca pelo texto.
+function fingerprintPair(columns, view, countAlias, hashAlias) {
+  const inner = rawColumnSelect(columns, view)
+  return (
+    `(SELECT count(*) FROM (${inner}) t)::text AS ${countAlias}, ` +
+    `(SELECT coalesce(md5(string_agg(t::text, '|' ORDER BY t.item_ped_cp_id)), '') FROM (${inner}) t) AS ${hashAlias}`
+  )
+}
+
+// Impressão digital da FUP no Hub, calculada DENTRO do Postgres (1 linha, 4 colunas, sem tráfego de itens).
+// Sem parâmetro e sem `SET` (pooler em modo transação).
+export function buildFingerprintSelect() {
+  return `SELECT ${fingerprintPair(OPERATIONAL_COLUMN_LIST, FUP_HUB_VIEWS.operational, 'op_count', 'op_hash')}, ${fingerprintPair(
+    FINANCE_COLUMN_LIST,
+    FUP_HUB_VIEWS.finance,
+    'fin_count',
+    'fin_hash'
+  )}`
+}
+
+const FINGERPRINT_COUNT = /^\d{1,12}$/
+const FINGERPRINT_HASH = /^(?:[0-9a-f]{32})?$/
+
+// Linha crua da consulta de impressão digital -> 'op:<n>:<md5>|fin:<n>:<md5>'. Formato inválido -> '' (desconhecida:
+// quem chama trata como "mudou", nunca como "igual").
+export function mapFingerprintRow(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {}
+  const parts = {}
+  for (const name of FUP_HUB_FINGERPRINT_COLUMNS) {
+    const value = source[name]
+    if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && name.endsWith('_count')) {
+      parts[name] = String(value)
+    } else if (typeof value === 'string') {
+      parts[name] = value.trim()
+    } else {
+      return ''
+    }
+  }
+  if (!FINGERPRINT_COUNT.test(parts.op_count) || !FINGERPRINT_COUNT.test(parts.fin_count)) return ''
+  if (!FINGERPRINT_HASH.test(parts.op_hash) || !FINGERPRINT_HASH.test(parts.fin_hash)) return ''
+  return `op:${parts.op_count}:${parts.op_hash}|fin:${parts.fin_count}:${parts.fin_hash}`
 }
 
 function fieldName(field) {

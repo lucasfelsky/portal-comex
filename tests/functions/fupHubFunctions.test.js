@@ -1,6 +1,6 @@
 // Funcoes da leitura da FUP pelo ADMB Hub (S3): agenda `syncFupFromHub` e callable `refreshFupFromHub` (so' admin).
 // Sem rede e sem `pg`: o leitor, o store e a rodada sao mockados; o segredo e' um valor fake que nao parece URL.
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   getHandler,
@@ -59,7 +59,16 @@ const USER_PROFILE = { id: 'user-1', role: 'user', status: 'Ativo', email: 'user
 const adminAuth = { uid: 'admin-1', token: { role: 'admin', status: 'Ativo', email: 'admin1@sqquimica.com' } }
 const userAuth = { uid: 'user-1', token: { role: 'user', status: 'Ativo', email: 'user1@sqquimica.com' } }
 
-const RESULT_OK = { outcome: 'gravado', asOf: '2099-01-15 08:57:03', counts: { read: 3, written: 3, inactivated: 0, discardedInvalid: 0 } }
+const RESULT_OK = {
+  outcome: 'gravado',
+  asOf: '2099-01-15 08:57:03',
+  dataAsOf: '2099-01-15 08:58:30',
+  counts: { read: 3, written: 3, financeWritten: 3, reactivated: 0, inactivated: 0, discardedInvalid: 0 },
+}
+
+// 2099-01-15 11:00 UTC = 08:00 em Brasília (dentro da janela 07:00-18:10); 21:15 UTC = 18:15 (fora).
+const INSIDE_WINDOW = new Date('2099-01-15T11:00:00Z')
+const AFTER_WINDOW = new Date('2099-01-15T21:15:00Z')
 
 let auditAdd
 const fakeReader = { readSync: vi.fn(), end: vi.fn() }
@@ -92,9 +101,9 @@ function everythingLogged() {
 }
 
 describe('syncFupFromHub - metadados do schedule', () => {
-  it('seg-sex 08:20 e 12:20 em America/Sao_Paulo, 1 retry, regiao us-central1', () => {
+  it('a cada 5 min, 07-18h, seg-sex em America/Sao_Paulo, 1 retry, regiao us-central1', () => {
     expect(syncFupFromHub.__endpoint.scheduleTrigger).toMatchObject({
-      schedule: '20 8,12 * * 1-5',
+      schedule: '*/5 7-18 * * 1-5',
       timeZone: 'America/Sao_Paulo',
       retryConfig: { retryCount: 1 },
     })
@@ -115,6 +124,15 @@ describe('syncFupFromHub - metadados do schedule', () => {
 })
 
 describe('syncFupFromHub - execucao', () => {
+  // A agenda só roda dentro da janela (hora de Brasília): fixa o relógio (só `Date`) às 08:00.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(INSIDE_WINDOW)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('roda a rodada com trigger agenda, sem force, lendo o segredo na execucao', async () => {
     await syncFupFromHub.run({})
 
@@ -146,6 +164,7 @@ describe('syncFupFromHub - execucao', () => {
         trigger: 'agenda',
         outcome: `abortado:${code}`,
         asOf: '',
+        dataAsOf: RESULT_OK.dataAsOf,
         abortDetail,
       })
       expect(mockLogger.error).not.toHaveBeenCalled()
@@ -191,15 +210,48 @@ describe('syncFupFromHub - execucao', () => {
     expect(logged).not.toContain('host-secreto')
   })
 
-  it('o log tem so outcome, data da carga e contagens (sem segredo)', async () => {
+  it('o log tem so outcome, datas da carga e do dado e contagens (sem segredo)', async () => {
     await syncFupFromHub.run({})
     expect(mockLogger.info).toHaveBeenCalledWith('FUP do Hub processada.', {
       trigger: 'agenda',
       outcome: 'gravado',
       asOf: RESULT_OK.asOf,
+      dataAsOf: RESULT_OK.dataAsOf,
       counts: RESULT_OK.counts,
     })
     expect(everythingLogged()).not.toContain(FAKE_SECRET)
+  })
+
+  it('sem_mudanca gera uma unica linha curta de log, sem contagens', async () => {
+    runFupHubSyncMock.mockResolvedValueOnce({ ...RESULT_OK, outcome: 'sem_mudanca' })
+    await syncFupFromHub.run({})
+    expect(mockLogger.info).toHaveBeenCalledTimes(1)
+    expect(mockLogger.info).toHaveBeenCalledWith('FUP do Hub sem mudança.', {
+      trigger: 'agenda',
+      dataAsOf: RESULT_OK.dataAsOf,
+    })
+    expect(mockLogger.warn).not.toHaveBeenCalled()
+    expect(mockLogger.error).not.toHaveBeenCalled()
+  })
+
+  it('fora da janela (depois das 18:10 em Brasilia) retorna sem rodada, sem leitor, sem lease e sem log', async () => {
+    vi.setSystemTime(AFTER_WINDOW)
+    await expect(syncFupFromHub.run({})).resolves.toBeUndefined()
+    expect(runFupHubSyncMock).not.toHaveBeenCalled()
+    expect(createFupHubReaderMock).not.toHaveBeenCalled()
+    expect(createFupHubStoreMock).not.toHaveBeenCalled()
+    expect(mockLogger.info).not.toHaveBeenCalled()
+    expect(mockLogger.warn).not.toHaveBeenCalled()
+    expect(mockLogger.error).not.toHaveBeenCalled()
+  })
+
+  it('18:10 ainda roda e 18:11 ja nao roda', async () => {
+    vi.setSystemTime(new Date('2099-01-15T21:10:30Z'))
+    await syncFupFromHub.run({})
+    expect(runFupHubSyncMock).toHaveBeenCalledTimes(1)
+    vi.setSystemTime(new Date('2099-01-15T21:11:00Z'))
+    await syncFupFromHub.run({})
+    expect(runFupHubSyncMock).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -230,7 +282,7 @@ describe('refreshFupFromHub - callable so admin', () => {
     await expect(handler({ auth: userAuth, data: {} })).rejects.toMatchObject({ code: 'permission-denied' })
   })
 
-  it('admin ativo roda a rodada com trigger manual e recebe outcome, asOf e contagens', async () => {
+  it('admin ativo roda a rodada com trigger manual e recebe outcome, asOf, dataAsOf e contagens', async () => {
     const handler = getHandler(refreshFupFromHub)
     const response = await handler({ auth: adminAuth, data: {} })
 
@@ -349,11 +401,17 @@ describe('refreshFupFromHub - callable so admin', () => {
     const abortDetail = { driverCode: 'SELF_SIGNED_CERT_IN_CHAIN', stage: 'connect' }
     runFupHubSyncMock.mockResolvedValueOnce({ ...RESULT_OK, asOf: '', outcome: 'abortado:conexao_falhou', abortDetail })
     const response = await handler({ auth: adminAuth, data: {} })
-    expect(response).toEqual({ outcome: 'abortado:conexao_falhou', asOf: '', counts: RESULT_OK.counts })
+    expect(response).toEqual({
+      outcome: 'abortado:conexao_falhou',
+      asOf: '',
+      dataAsOf: RESULT_OK.dataAsOf,
+      counts: RESULT_OK.counts,
+    })
     expect(mockLogger.warn).toHaveBeenCalledWith(expect.any(String), {
       trigger: 'manual',
       outcome: 'abortado:conexao_falhou',
       asOf: '',
+      dataAsOf: RESULT_OK.dataAsOf,
       abortDetail,
     })
   })

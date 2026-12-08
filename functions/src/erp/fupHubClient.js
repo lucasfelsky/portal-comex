@@ -15,13 +15,16 @@
 import { readFileSync } from 'node:fs'
 import {
   FUP_HUB_FINANCE_COLUMNS,
+  FUP_HUB_FINGERPRINT_COLUMNS,
   FUP_HUB_OPERATIONAL_HUB_COLUMNS,
   FUP_HUB_SYNC_COLUMNS,
   assertExpectedColumns,
   buildFinanceSelect,
+  buildFingerprintSelect,
   buildOperationalSelect,
   buildSyncSelect,
   mapFinanceRow,
+  mapFingerprintRow,
   mapOperationalRow,
   mapSyncRow,
 } from './fupHubMapping.js'
@@ -181,6 +184,13 @@ export function createFupHubReader({
       const rows = await run(buildSyncSelect(), FUP_HUB_SYNC_COLUMNS)
       if (rows.length !== 1) throw new FupHubReadError('sync_invalido', 'query')
       return mapSyncRow(rows[0])
+    },
+    // Impressão digital da FUP (contagem + md5 das duas views, calculados no Postgres): exatamente 1 linha.
+    // -> 'op:<n>:<md5>|fin:<n>:<md5>' ou '' (formato inválido = desconhecida; quem chama trata como "mudou").
+    async readFingerprint() {
+      const rows = await run(buildFingerprintSelect(), FUP_HUB_FINGERPRINT_COLUMNS)
+      if (rows.length !== 1) throw new FupHubReadError('sync_invalido', 'query')
+      return mapFingerprintRow(rows[0])
     },
     // `vw_fup`: looseRows canonicos (sem status, sem financeiro).
     async readOperational() {

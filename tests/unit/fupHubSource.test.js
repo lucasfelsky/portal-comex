@@ -84,7 +84,7 @@ describe('contrato ErpSource da fonte ADMB Hub', () => {
     const { source } = makeSource()
     expect(source.id).toBe('dbcorp-hub')
     expect(source.id).toBe(FUP_HUB_SOURCE_ID)
-    expect(source.label).toBe('ADMB Hub (DBCorp D-1)')
+    expect(source.label).toBe('ADMB Hub (DBCorp)')
     expect(source.inputKind).toBe('request')
     expect(typeof source.load).toBe('function')
     expect(typeof source.refresh).toBe('function')
@@ -99,7 +99,7 @@ describe('contrato ErpSource da fonte ADMB Hub', () => {
     expect(loaded.rows).toHaveLength(10)
     expect(loaded.meta).toMatchObject({
       fetchedAt: HUB_AS_OF,
-      fileName: 'ADMB Hub - carga 15/01/2099 08:57',
+      fileName: 'ADMB Hub - dados de 15/01/2099 08:57',
       rowCount: 10,
       hub: { stamp: '15/01/2099 08:57', notices: [] },
     })
@@ -128,8 +128,8 @@ describe('mesmo dataset: Hub + STATUS da planilha concilia igual a planilha', ()
     const result = reconcile(await source.load(), source)
     expect(result.sourceInfo).toMatchObject({
       source: 'dbcorp-hub',
-      label: 'ADMB Hub (DBCorp D-1)',
-      fileName: 'ADMB Hub - carga 15/01/2099 08:57',
+      label: 'ADMB Hub (DBCorp)',
+      fileName: 'ADMB Hub - dados de 15/01/2099 08:57',
       fetchedAt: HUB_AS_OF,
       rowCount: 10,
     })
@@ -198,7 +198,9 @@ describe('rodada do Hub com falha', () => {
 
     expect(loaded.rows).toHaveLength(10)
     const warning = loaded.warnings.find((item) => item.code === 'hub_rodada_falhou')
-    expect(warning.message).toBe('Última rodada do Hub falhou (tempo esgotado na DBCorp): mantendo a carga de 15/01/2099 08:57.')
+    expect(warning.message).toBe(
+      'Última rodada do Hub falhou (tempo esgotado na DBCorp): mantendo os dados do DBCorp de 15/01/2099 08:57.'
+    )
     expect(loaded.meta.hub.notices).toEqual([warning.message])
     // O aviso entra no resultado da conciliacao (aba Avisos), que continua valida.
     const result = reconcile(loaded, source)
@@ -210,7 +212,7 @@ describe('rodada do Hub com falha', () => {
     const { source } = makeSource({ meta: okMeta({ hubStatus: 'erro', hubReason: '' }) })
     const { warnings } = await source.load()
     expect(warnings.find((item) => item.code === 'hub_rodada_falhou').message).toBe(
-      'Última rodada do Hub falhou: mantendo a carga de 15/01/2099 08:57.'
+      'Última rodada do Hub falhou: mantendo os dados do DBCorp de 15/01/2099 08:57.'
     )
   })
 
@@ -227,7 +229,7 @@ describe('rodada do Hub com falha', () => {
     const { source } = makeSource({ meta: okMeta({ outcome: 'abortado:queda_itens' }) })
     const { warnings } = await source.load()
     expect(warnings.find((item) => item.code === 'hub_atualizacao_abortada').message).toBe(
-      'Última atualização do Hub não foi gravada (queda de mais de 20% nos itens ativos em relação à última carga gravada): mantendo a carga de 15/01/2099 08:57.'
+      'Última atualização do Hub não foi gravada (queda de mais de 20% nos itens ativos em relação à última carga gravada): mantendo os dados do DBCorp de 15/01/2099 08:57.'
     )
   })
 })
@@ -262,12 +264,12 @@ describe('meta incompleta (antes da 1a rodada ou campos ausentes)', () => {
     expect(JSON.stringify({ meta: loaded.meta, warnings: loaded.warnings })).not.toMatch(/undefined|null|Invalid Date/)
   })
 
-  it('data da carga ilegivel: nao formata nada, usa "carga anterior" e nunca "Invalid Date"', async () => {
+  it('data da carga ilegivel: nao formata nada, usa "os dados anteriores" e nunca "Invalid Date"', async () => {
     const { source } = makeSource({ meta: { lastGoodAsOf: 'xyz', hubStatus: 'erro', hubReason: 'x' } })
     const loaded = await source.load()
     expect(loaded.meta.fileName).toBe('ADMB Hub')
     expect(loaded.meta.hub.stamp).toBe('')
-    expect(loaded.meta.hub.notices[0]).toBe('Última rodada do Hub falhou (x): mantendo a carga anterior.')
+    expect(loaded.meta.hub.notices[0]).toBe('Última rodada do Hub falhou (x): mantendo os dados anteriores.')
     expect(JSON.stringify(loaded.meta)).not.toMatch(/undefined|Invalid Date/)
   })
 
@@ -276,6 +278,140 @@ describe('meta incompleta (antes da 1a rodada ou campos ausentes)', () => {
     const loaded = await source.load()
     expect(loaded.meta.hub.notices).toEqual([])
     expect(JSON.stringify(loaded)).not.toContain('[object Object]')
+  })
+})
+
+describe('carimbo do dado do DBCorp (intradiario)', () => {
+  const HUB_SYNCED_AT = '2099-01-15 12:03:10'
+  const STAMP = '15/01/2099 12:03'
+
+  it('lastGoodHubSyncedAt tem prioridade sobre lastGoodAsOf em fetchedAt, selo e nome do "arquivo"', async () => {
+    const { source } = makeSource({ meta: okMeta({ lastGoodHubSyncedAt: HUB_SYNCED_AT }) })
+    const loaded = await source.load()
+    expect(loaded.meta).toMatchObject({
+      fetchedAt: HUB_SYNCED_AT,
+      fileName: `ADMB Hub - dados de ${STAMP}`,
+      hub: { stamp: STAMP, notices: [] },
+    })
+  })
+
+  it('meta antigo (so lastGoodAsOf) continua funcionando com a carga da madrugada', async () => {
+    const { source } = makeSource({ meta: okMeta({ lastGoodHubSyncedAt: '' }) })
+    const loaded = await source.load()
+    expect(loaded.meta).toMatchObject({ fetchedAt: HUB_AS_OF, hub: { stamp: '15/01/2099 08:57' } })
+  })
+
+  it('so com lastGoodHubSyncedAt (sem lastGoodAsOf) tambem carrega', async () => {
+    const { source } = makeSource({ meta: { lastGoodHubSyncedAt: HUB_SYNCED_AT, hubStatus: 'ok' } })
+    const loaded = await source.load()
+    expect(loaded.meta.fetchedAt).toBe(HUB_SYNCED_AT)
+    expect(loaded.rows).toHaveLength(10)
+  })
+
+  it('o carimbo intradiario e o hubAsOf do merge: item so da planilha mais antiga que a leitura fica de fora', async () => {
+    const planilhaRows = planilhaScenarioRows()
+    const rows = [...planilhaRows, { ...planilhaRows[0], itemId: 'I-EXTRA' }]
+    const planilha = { rows, asOf: '2099-01-15 10:00:00' }
+
+    // Meta antigo: a carga (08:57) e' mais velha que a planilha (10:00) -> o item so da planilha entra com aviso.
+    const legacy = await makeSource({ meta: okMeta(), planilha }).source.load()
+    expect(legacy.warnings.map((warning) => warning.code)).toContain('item_so_na_planilha')
+
+    // Intradiario: a leitura do Hub (12:03) e' mais nova que a planilha -> o item saiu do ERP: ignorado.
+    const fresh = await makeSource({ meta: okMeta({ lastGoodHubSyncedAt: HUB_SYNCED_AT }), planilha }).source.load()
+    expect(fresh.rows.map((row) => row.itemId)).not.toContain('I-EXTRA')
+    expect(fresh.warnings.map((warning) => warning.code)).toContain('itens_planilha_defasados')
+    expect(fresh.warnings.map((warning) => warning.code)).not.toContain('item_so_na_planilha')
+  })
+
+  it('os avisos citam os dados do DBCorp da leitura intradiaria', async () => {
+    const { source } = makeSource({
+      meta: okMeta({ lastGoodHubSyncedAt: HUB_SYNCED_AT, hubStatus: 'erro', hubReason: 'x', outcome: 'abortado:lista_vazia' }),
+    })
+    const { meta } = await source.load()
+    expect(meta.hub.notices).toEqual([
+      `Última rodada do Hub falhou (x): mantendo os dados do DBCorp de ${STAMP}.`,
+      `Última atualização do Hub não foi gravada (o Hub devolveu uma lista vazia): mantendo os dados do DBCorp de ${STAMP}.`,
+    ])
+  })
+})
+
+describe('aviso de dado desatualizado (hub_dados_desatualizados)', () => {
+  // `now` injetado: 2099-01-14 e' uma quarta-feira (2099-01-17 e' sabado). Hora de Brasilia = UTC-3.
+  const at = (day, hhmm) => () => new Date(`2099-01-${day}T${hhmm}:00-03:00`)
+  const LAST_READ = '2099-01-14 10:00:00'
+  const NOTICE_CODE = 'hub_dados_desatualizados'
+
+  async function load(now, lastGoodHubSyncedAt = LAST_READ) {
+    const deps = {
+      loadMeta: vi.fn().mockResolvedValue(okMeta({ lastGoodHubSyncedAt })),
+      loadHubRows: vi.fn().mockResolvedValue(hubScenarioRows()),
+      loadPlanilha: vi.fn().mockResolvedValue({ rows: planilhaScenarioRows(), asOf: PLANILHA_AS_OF }),
+      refresh: vi.fn(),
+      now,
+    }
+    return createFupHubSource(deps).load()
+  }
+
+  it('dentro da janela e com mais de 30 min sem leitura: avisa com a data da ultima leitura', async () => {
+    const loaded = await load(at('14', '10:31'))
+    const warning = loaded.warnings.find((item) => item.code === NOTICE_CODE)
+    expect(warning.message).toBe(
+      'Os dados do DBCorp estão sem atualização há mais de 30 minutos (última leitura: 14/01/2099 10:00).'
+    )
+    expect(loaded.meta.hub.notices).toEqual([warning.message])
+  })
+
+  it('com 30 minutos exatos nao avisa; um segundo a mais avisa', async () => {
+    expect((await load(at('14', '10:30'))).warnings.map((item) => item.code)).not.toContain(NOTICE_CODE)
+    const justOver = () => new Date('2099-01-14T10:30:01-03:00')
+    expect((await load(justOver)).warnings.map((item) => item.code)).toContain(NOTICE_CODE)
+  })
+
+  it('sabado e domingo nao avisam', async () => {
+    for (const day of ['17', '18']) {
+      expect((await load(at(day, '12:00'), '2099-01-16 10:00:00')).warnings.map((item) => item.code)).not.toContain(NOTICE_CODE)
+    }
+  })
+
+  it('fora da janela util (antes das 07:35 e depois das 18:40) nao avisa; nas bordas avisa', async () => {
+    const stale = '2099-01-13 20:00:00'
+    expect((await load(at('14', '07:34'), stale)).warnings.map((item) => item.code)).not.toContain(NOTICE_CODE)
+    expect((await load(at('14', '07:35'), stale)).warnings.map((item) => item.code)).toContain(NOTICE_CODE)
+    expect((await load(at('14', '18:40'), stale)).warnings.map((item) => item.code)).toContain(NOTICE_CODE)
+    expect((await load(at('14', '18:41'), stale)).warnings.map((item) => item.code)).not.toContain(NOTICE_CODE)
+    expect((await load(at('14', '19:00'), stale)).warnings.map((item) => item.code)).not.toContain(NOTICE_CODE)
+  })
+
+  it('usa a hora de Brasilia, nao a do navegador (UTC 13:31 = 10:31 em Brasilia)', async () => {
+    const utc = () => new Date('2099-01-14T13:31:00Z')
+    expect((await load(utc)).warnings.map((item) => item.code)).toContain(NOTICE_CODE)
+    const utcLate = () => new Date('2099-01-14T22:00:00Z')
+    expect((await load(utcLate)).warnings.map((item) => item.code)).not.toContain(NOTICE_CODE)
+  })
+
+  it('meta legado (sem lastGoodHubSyncedAt) nunca avisa, mesmo com a carga velha', async () => {
+    const deps = {
+      loadMeta: vi.fn().mockResolvedValue(okMeta({ lastGoodAsOf: '2098-01-01 08:00:00' })),
+      loadHubRows: vi.fn().mockResolvedValue(hubScenarioRows()),
+      loadPlanilha: vi.fn().mockResolvedValue({ rows: planilhaScenarioRows(), asOf: PLANILHA_AS_OF }),
+      refresh: vi.fn(),
+      now: at('14', '12:00'),
+    }
+    const loaded = await createFupHubSource(deps).load()
+    expect(loaded.warnings.map((item) => item.code)).not.toContain(NOTICE_CODE)
+  })
+
+  it('leitura recente (menos de 30 min) e carimbo ilegivel ou relogio invalido nao avisam', async () => {
+    expect((await load(at('14', '10:20'))).warnings.map((item) => item.code)).not.toContain(NOTICE_CODE)
+    expect((await load(at('14', '12:00'), 'xyz')).warnings.map((item) => item.code)).not.toContain(NOTICE_CODE)
+    expect((await load(() => new Date('invalido'))).warnings.map((item) => item.code)).not.toContain(NOTICE_CODE)
+  })
+
+  it('sem `now` injetado usa o relogio real e nao quebra', async () => {
+    const { source } = makeSource({ meta: okMeta({ lastGoodHubSyncedAt: '2099-12-31 23:00:00' }) })
+    const loaded = await source.load()
+    expect(loaded.warnings.map((item) => item.code)).not.toContain(NOTICE_CODE)
   })
 })
 
@@ -341,9 +477,9 @@ describe('interpretFupRefresh', () => {
   const asOf = HUB_AS_OF
 
   it.each([
-    ['gravado', 'updated', 'ADMB Hub atualizado: carga de 15/01/2099 08:57.'],
-    ['sem_mudanca', 'unchanged', 'O Hub não tem carga nova (última: 15/01/2099 08:57).'],
-    ['hub_falhou', 'hub_failed', 'A última rodada do Hub falhou: mantendo a última carga gravada no Portal.'],
+    ['gravado', 'updated', 'ADMB Hub atualizado: dados do DBCorp de 15/01/2099 08:57.'],
+    ['sem_mudanca', 'unchanged', 'Nada mudou no DBCorp desde a última leitura (dados de 15/01/2099 08:57).'],
+    ['hub_falhou', 'hub_failed', 'A última rodada do Hub falhou: mantendo os últimos dados gravados no Portal.'],
     ['em_andamento', 'busy', 'Outra atualização do Hub está em andamento. Aguarde alguns segundos e tente de novo.'],
   ])('%s -> %s', (outcome, status, message) => {
     expect(interpretFupRefresh({ outcome, asOf, counts: { read: 3 } })).toEqual({
@@ -385,6 +521,23 @@ describe('interpretFupRefresh', () => {
 
   it('carga sem data legivel nao mostra data nem "Invalid Date"', () => {
     expect(interpretFupRefresh({ outcome: 'gravado', asOf: 'xyz' }).message).toBe('ADMB Hub atualizado.')
-    expect(interpretFupRefresh({ outcome: 'sem_mudanca', asOf: '' }).message).toBe('O Hub não tem carga nova.')
+    expect(interpretFupRefresh({ outcome: 'sem_mudanca', asOf: '' }).message).toBe(
+      'Nada mudou no DBCorp desde a última leitura.'
+    )
+  })
+
+  it('usa dataAsOf (a leitura do Hub) e so cai para asOf (a carga) quando ela falta ou e ilegivel', () => {
+    const dataAsOf = '2099-01-15 12:03:10'
+    expect(interpretFupRefresh({ outcome: 'gravado', asOf, dataAsOf }).message).toBe(
+      'ADMB Hub atualizado: dados do DBCorp de 15/01/2099 12:03.'
+    )
+    expect(interpretFupRefresh({ outcome: 'sem_mudanca', asOf, dataAsOf }).message).toBe(
+      'Nada mudou no DBCorp desde a última leitura (dados de 15/01/2099 12:03).'
+    )
+    expect(interpretFupRefresh({ outcome: 'gravado', asOf, dataAsOf: '' }).message).toContain('15/01/2099 08:57')
+    expect(interpretFupRefresh({ outcome: 'gravado', asOf, dataAsOf: 'xyz' }).message).toContain('15/01/2099 08:57')
+    expect(interpretFupRefresh({ outcome: 'gravado', asOf: '', dataAsOf }).message).toContain('15/01/2099 12:03')
+    // O `asOf` devolvido continua sendo o da carga.
+    expect(interpretFupRefresh({ outcome: 'gravado', asOf, dataAsOf }).asOf).toBe(asOf)
   })
 })

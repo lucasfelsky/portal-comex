@@ -1135,7 +1135,7 @@ describe('ProcessesPage — Importar do DBCorp (F1 + PR 3)', () => {
     expect(within(select).getAllByRole('option').map((option) => option.value)).toEqual(['dbcorp-hub', 'dbcorp-xlsx'])
     expect(within(dialog).getByText(/A carga do Hub vira a referência do ERP/)).toBeInTheDocument()
     expect(within(dialog).queryByText(/A planilha vira a referência do ERP/)).not.toBeInTheDocument()
-    expect(within(dialog).getByRole('button', { name: 'Carregar de ADMB Hub (DBCorp D-1)' })).toBeEnabled()
+    expect(within(dialog).getByRole('button', { name: 'Carregar de ADMB Hub (DBCorp)' })).toBeEnabled()
     expect(dialog.querySelector('input[type="file"]')).toBeNull()
     expect(fupHubRepository.loadFupHubMeta).not.toHaveBeenCalled()
     expect(fupHubRepository.loadFupHubRows).not.toHaveBeenCalled()
@@ -1182,7 +1182,7 @@ describe('ProcessesPage — Importar do DBCorp (F1 + PR 3)', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Importar do DBCorp' })
     expect(within(dialog).getByText(EMPTY_PORTAL_MESSAGE)).toBeInTheDocument()
     // Padrao = Hub: o botao "Carregar de ..." tambem fica travado sem processos do Portal.
-    expect(within(dialog).getByRole('button', { name: 'Carregar de ADMB Hub (DBCorp D-1)' })).toBeDisabled()
+    expect(within(dialog).getByRole('button', { name: 'Carregar de ADMB Hub (DBCorp)' })).toBeDisabled()
     await user.selectOptions(within(dialog).getByLabelText('Fonte'), 'dbcorp-xlsx')
     expect(dialog.querySelector('input[type="file"]')).toBeDisabled()
     expect(mockSaveProcess).not.toHaveBeenCalled()
