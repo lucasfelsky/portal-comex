@@ -5,6 +5,11 @@
 //   erpFupItems/{id}    operacional (sobrescreve o doc; `firstSeenAsOf` vem calculado pelo sync)
 //   erpFupFinance/{id}  financeiro (sobrescreve o doc)
 //
+// Escrita incremental: o sync só entrega o que mudou. Cada doc guarda `rowHash` (hash do conteúdo, calculado no sync);
+// `readItemStates`/`readFinanceStates` projetam só `active`, `firstSeenAsOf` e `rowHash`. `asOf`/`lastSeenAsOf` do item
+// = carimbo da última GRAVAÇÃO do doc (item inalterado não é regravado). `inactivate` limpa o `rowHash` (nos dois
+// docs) para que um item que volte com o mesmo conteúdo seja regravado como ativo.
+//
 // Lotes <= 400 escritas. `serverTimestamp` so' em `checkedAt` (toda rodada) e `syncedAt` (rodada que gravou).
 
 import { FieldValue, getFirestore } from 'firebase-admin/firestore'
@@ -55,16 +60,37 @@ export function createFupHubStore({ db, serverTimestamp = () => FieldValue.serve
       return snapshot.exists ? snapshot.data() ?? {} : null
     },
 
-    // id -> { active, firstSeenAsOf } de todos os itens ja' vistos (ativos e inativos).
+    // id -> { active, firstSeenAsOf, rowHash } de todos os itens já vistos (ativos e inativos).
     async readItemStates() {
       const snapshot = await firestore()
         .collection(FUP_HUB_COLLECTIONS.items)
-        .select('active', 'firstSeenAsOf')
+        .select('active', 'firstSeenAsOf', 'rowHash')
         .get()
       const states = new Map()
       for (const entry of snapshot.docs ?? []) {
         const data = entry.data() ?? {}
-        states.set(entry.id, { active: data.active === true, firstSeenAsOf: data.firstSeenAsOf ?? '' })
+        states.set(entry.id, {
+          active: data.active === true,
+          firstSeenAsOf: data.firstSeenAsOf ?? '',
+          rowHash: typeof data.rowHash === 'string' ? data.rowHash : null,
+        })
+      }
+      return states
+    },
+
+    // id -> { active, rowHash } de todos os docs financeiros já vistos.
+    async readFinanceStates() {
+      const snapshot = await firestore()
+        .collection(FUP_HUB_COLLECTIONS.finance)
+        .select('active', 'rowHash')
+        .get()
+      const states = new Map()
+      for (const entry of snapshot.docs ?? []) {
+        const data = entry.data() ?? {}
+        states.set(entry.id, {
+          active: data.active === true,
+          rowHash: typeof data.rowHash === 'string' ? data.rowHash : null,
+        })
       }
       return states
     },
@@ -84,11 +110,11 @@ export function createFupHubStore({ db, serverTimestamp = () => FieldValue.serve
     async inactivate(ids, { asOf }) {
       const items = firestore().collection(FUP_HUB_COLLECTIONS.items)
       const finance = firestore().collection(FUP_HUB_COLLECTIONS.finance)
-      const patch = { active: false, missingSinceAsOf: asOf }
+      const patch = { active: false, missingSinceAsOf: asOf, rowHash: null }
       const operations = []
       for (const id of ids) {
         operations.push((batch) => batch.set(items.doc(id), patch, { merge: true }))
-        operations.push((batch) => batch.set(finance.doc(id), { active: false }, { merge: true }))
+        operations.push((batch) => batch.set(finance.doc(id), { active: false, rowHash: null }, { merge: true }))
       }
       await commitInBatches(operations)
     },

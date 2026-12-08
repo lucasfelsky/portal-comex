@@ -11,7 +11,7 @@ import { logger } from 'firebase-functions/logger'
 import { getFirestore } from 'firebase-admin/firestore'
 import { assertActiveAdmin, getUserDisplayName, recordAuditEvent } from '../core/shared.js'
 import { createFupHubReader } from './fupHubClient.js'
-import { runFupHubSync, FUP_HUB_ID_PATTERN } from './fupHubSync.js'
+import { runFupHubSync, isWithinFupHubWindow, FUP_HUB_ID_PATTERN, FUP_HUB_SCHEDULE } from './fupHubSync.js'
 import { createFupHubStore, FUP_HUB_BATCH_SIZE } from './fupHubStore.js'
 import { FUP_HUB_OPERATIONAL_COLUMNS } from './fupHubMapping.js'
 
@@ -28,14 +28,31 @@ const SAFE_ERROR_CODE = /^[a-z][a-z0-9_]{2,40}$/
 async function runRound({ trigger, force, forceDrop }) {
   const reader = createFupHubReader({ connectionString: FUP_HUB_PG_URL.value() })
   const result = await runFupHubSync({ reader, store: createFupHubStore(), trigger, force, forceDrop })
-  logger.info('FUP do Hub processada.', { trigger, outcome: result.outcome, asOf: result.asOf, counts: result.counts })
+  if (result.outcome === 'sem_mudanca') {
+    // Intradiário: ~100 rodadas por dia, a maioria sem mudança. Uma linha curta, só com o carimbo do dado.
+    logger.info('FUP do Hub sem mudança.', { trigger, dataAsOf: result.dataAsOf })
+  } else {
+    logger.info('FUP do Hub processada.', {
+      trigger,
+      outcome: result.outcome,
+      asOf: result.asOf,
+      dataAsOf: result.dataAsOf,
+      counts: result.counts,
+    })
+  }
   return result
 }
 
 // Dados do log de um aborto: outcome, carga e `abortDetail` ({ driverCode, stage } ja' validado) - nunca host,
 // usuario, URL ou mensagem do driver.
 function abortLogData(trigger, result) {
-  return { trigger, outcome: result.outcome, asOf: result.asOf, abortDetail: result.abortDetail ?? null }
+  return {
+    trigger,
+    outcome: result.outcome,
+    asOf: result.asOf,
+    dataAsOf: result.dataAsOf,
+    abortDetail: result.abortDetail ?? null,
+  }
 }
 
 // Codigo curto de um erro inesperado (para a auditoria): nunca a mensagem.
@@ -43,10 +60,12 @@ function safeErrorCode(error) {
   return typeof error?.code === 'string' && SAFE_ERROR_CODE.test(error.code) ? error.code : 'interno'
 }
 
-// 08:20 e 12:20 (Brasilia), seg-sex: depois das rodadas do Hub (08:05 e 11:45).
+// A cada 5 min (Brasília), seg-sex, das 07:00 às 18:10: acompanha as rodadas do Hub (o Hub sincroniza com o Gateway a cada 5 min, de 07:03, 07:08... até 18:08, seg-sex; cada rodada termina ~30 s depois do horário).
+// O cron cobre 07:00-18:55; `isWithinFupHubWindow` corta depois das 18:10 sem lease, conexão nem log.
+// A rodada só lê os itens quando a impressão digital das views muda (ver `fupHubSync.js`).
 export const syncFupFromHub = onSchedule(
   {
-    schedule: '20 8,12 * * 1-5',
+    schedule: FUP_HUB_SCHEDULE,
     timeZone: 'America/Sao_Paulo',
     region: 'us-central1',
     secrets: [FUP_HUB_PG_URL],
@@ -55,6 +74,7 @@ export const syncFupFromHub = onSchedule(
     retryCount: 1,
   },
   async () => {
+    if (!isWithinFupHubWindow(new Date())) return
     const result = await runRound({ trigger: 'agenda', force: false, forceDrop: false })
     if (!result.outcome.startsWith(ABORT_PREFIX)) return
     const code = result.outcome.slice(ABORT_PREFIX.length)
@@ -112,7 +132,7 @@ export const refreshFupFromHub = onCall(
     }
     await audit(result.outcome)
 
-    return { outcome: result.outcome, asOf: result.asOf, counts: result.counts }
+    return { outcome: result.outcome, asOf: result.asOf, dataAsOf: result.dataAsOf, counts: result.counts }
   }
 )
 

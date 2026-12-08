@@ -1,7 +1,7 @@
 // Leitura da FUP pelo ADMB Hub - S2: leitor Postgres (cliente injetado), orquestracao da rodada e adaptador Firestore.
 // Sem rede e sem `pg`: o leitor recebe `connect`/`importPg` falsos; o store e' em memoria ou um `db` falso.
 import { readFileSync } from 'node:fs'
-import { X509Certificate } from 'node:crypto'
+import { X509Certificate, createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import {
   FUP_HUB_CA_FILE,
@@ -14,27 +14,45 @@ import {
   parseConnectionString,
 } from '../../functions/src/erp/fupHubClient.js'
 import {
+  FUP_HUB_FINGERPRINT_COLUMNS,
   buildFinanceSelect,
+  buildFingerprintSelect,
   buildOperationalSelect,
   buildSyncSelect,
   mapFinanceRow,
   mapOperationalRow,
   mapSyncRow,
 } from '../../functions/src/erp/fupHubMapping.js'
-import { FUP_HUB_LEASE_MS, runFupHubSync } from '../../functions/src/erp/fupHubSync.js'
+import {
+  FUP_HUB_LEASE_MS,
+  FUP_HUB_SCHEDULE,
+  FUP_HUB_WINDOW_END_MINUTES,
+  hashFupDoc,
+  isWithinFupHubWindow,
+  runFupHubSync,
+} from '../../functions/src/erp/fupHubSync.js'
 import { FUP_HUB_BATCH_SIZE, createFupHubStore } from '../../functions/src/erp/fupHubStore.js'
 import {
   HUB_FINANCE_FIELDS,
+  HUB_FINGERPRINT_FIELDS,
   HUB_FINANCIAL_SENTINELS,
   HUB_OPERATIONAL_FIELDS,
   HUB_SYNC_FIELDS,
   makeHubFinanceRaw,
+  makeHubFingerprintRaw,
   makeHubOperationalRaw,
   makeHubSyncRaw,
 } from '../fixtures/erp/fupHubSynthetic.js'
 
 const AS_OF_1 = '2099-01-15 08:57:03'
 const AS_OF_2 = '2099-01-16 08:57:03'
+// `dados_sincronizados_em` da fixture ('2099-01-15 08:58:30.5') já normalizado: é o carimbo do dado (`dataAsOf`).
+const HUB_AT_1 = '2099-01-15 08:58:30'
+const HUB_AT_2 = '2099-01-15 09:03:10'
+const HUB_AT_3 = '2099-01-15 09:08:11'
+const HUB_AT_4 = '2099-01-15 09:13:12'
+// Impressão digital qualquer, diferente de todas as calculadas pelo leitor falso.
+const OTHER_FINGERPRINT = `op:9:${'2'.repeat(32)}|fin:9:${'3'.repeat(32)}`
 
 // ---------- helpers ----------
 
@@ -47,11 +65,20 @@ function makeHubItems(count) {
   return { raws, finances }
 }
 
-function makeFakeReader({ raws, finances, sync = {} } = {}) {
-  const state = { raws, finances, sync }
+// Impressão digital do leitor falso: contagem + md5 do conteúdo (mudou o conteúdo, mudou a impressão), no mesmo
+// formato de `mapFingerprintRow`.
+function fingerprintOf(raws, finances) {
+  const md5 = (rows) => createHash('md5').update(JSON.stringify(rows)).digest('hex')
+  return `op:${raws.length}:${md5(raws)}|fin:${finances.length}:${md5(finances)}`
+}
+
+// `fingerprint` (opcional) força a impressão digital devolvida ('' = desconhecida).
+function makeFakeReader({ raws, finances, sync = {}, fingerprint } = {}) {
+  const state = { raws, finances, sync, fingerprint }
   const reader = {
     state,
     readSync: vi.fn(async () => mapSyncRow(makeHubSyncRaw({ dados_carga_gateway_fim: AS_OF_1, ...state.sync }))),
+    readFingerprint: vi.fn(async () => state.fingerprint ?? fingerprintOf(state.raws, state.finances)),
     readOperational: vi.fn(async () => state.raws.map(mapOperationalRow)),
     readFinance: vi.fn(async () => state.finances.map(mapFinanceRow)),
     end: vi.fn(async () => undefined),
@@ -82,7 +109,14 @@ function makeMemoryStore() {
     readMeta: vi.fn(async () => data.meta),
     readItemStates: vi.fn(async () => {
       const states = new Map()
-      for (const [id, doc] of data.items) states.set(id, { active: doc.active === true, firstSeenAsOf: doc.firstSeenAsOf })
+      for (const [id, doc] of data.items) {
+        states.set(id, { active: doc.active === true, firstSeenAsOf: doc.firstSeenAsOf, rowHash: doc.rowHash ?? null })
+      }
+      return states
+    }),
+    readFinanceStates: vi.fn(async () => {
+      const states = new Map()
+      for (const [id, doc] of data.finance) states.set(id, { active: doc.active === true, rowHash: doc.rowHash ?? null })
       return states
     }),
     writeItems: vi.fn(async (entries) => {
@@ -96,8 +130,8 @@ function makeMemoryStore() {
     inactivate: vi.fn(async (ids, { asOf }) => {
       calls.inactivate += 1
       for (const id of ids) {
-        data.items.set(id, { ...data.items.get(id), active: false, missingSinceAsOf: asOf })
-        data.finance.set(id, { ...(data.finance.get(id) ?? {}), active: false })
+        data.items.set(id, { ...data.items.get(id), active: false, missingSinceAsOf: asOf, rowHash: null })
+        data.finance.set(id, { ...(data.finance.get(id) ?? {}), active: false, rowHash: null })
       }
     }),
     writeMeta: vi.fn(async (patch, options = {}) => {
@@ -125,24 +159,33 @@ describe('runFupHubSync - rodada ok', () => {
 
     expect(result.outcome).toBe('gravado')
     expect(result.asOf).toBe(AS_OF_1)
-    expect(result.counts).toEqual({ read: 3, written: 3, inactivated: 0, discardedInvalid: 0 })
+    expect(result.dataAsOf).toBe(HUB_AT_1)
+    expect(result.counts).toEqual({ read: 3, written: 3, financeWritten: 3, reactivated: 0, inactivated: 0, discardedInvalid: 0 })
     expect([...store.data.items.keys()].sort()).toEqual(raws.map((raw) => raw.item_ped_cp_id).sort())
     expect([...store.data.finance.keys()].sort()).toEqual(raws.map((raw) => raw.item_ped_cp_id).sort())
     const [id] = store.data.items.keys()
     expect(store.data.items.get(id)).toMatchObject({
       active: true,
-      asOf: AS_OF_1,
-      firstSeenAsOf: AS_OF_1,
-      lastSeenAsOf: AS_OF_1,
+      asOf: HUB_AT_1,
+      firstSeenAsOf: HUB_AT_1,
+      lastSeenAsOf: HUB_AT_1,
       missingSinceAsOf: null,
     })
-    expect(store.data.finance.get(id)).toMatchObject({ active: true, asOf: AS_OF_1, payment_term: '30/60 DDL' })
+    expect(store.data.items.get(id).rowHash).toMatch(/^v1:[0-9a-f]{64}$/)
+    expect(store.data.finance.get(id)).toMatchObject({ active: true, asOf: HUB_AT_1, payment_term: '30/60 DDL' })
+    expect(store.data.finance.get(id).rowHash).toMatch(/^v1:[0-9a-f]{64}$/)
+    expect(store.data.meta.lastGoodFingerprint).toMatch(/^op:3:[0-9a-f]{32}\|fin:3:[0-9a-f]{32}$/)
     expect(store.data.meta).toMatchObject({
       asOf: AS_OF_1,
       lastGoodAsOf: AS_OF_1,
+      hubSyncedAt: HUB_AT_1,
+      lastGoodHubSyncedAt: HUB_AT_1,
       hubStatus: 'ok',
       activeCount: 3,
       inactivatedCount: 0,
+      writtenCount: 3,
+      financeWrittenCount: 3,
+      reactivatedCount: 0,
       outcome: 'gravado',
       trigger: 'agenda',
       checkedAt: 'TS',
@@ -215,8 +258,8 @@ describe('runFupHubSync - rodada do Hub falhou', () => {
   })
 })
 
-describe('runFupHubSync - mesma carga', () => {
-  it('asOf igual ao ultimo gravado pula: nao le vw_fup e nao grava itens', async () => {
+describe('runFupHubSync - mesma impressao digital', () => {
+  it('impressao igual a ultima gravada pula: nao le vw_fup nem o Firestore e nao grava itens', async () => {
     const { raws, finances } = makeHubItems(2)
     const store = makeMemoryStore()
     await runFupHubSync({ reader: makeFakeReader({ raws, finances }), store })
@@ -228,6 +271,8 @@ describe('runFupHubSync - mesma carga', () => {
     expect(result.outcome).toBe('sem_mudanca')
     expect(again.readOperational).not.toHaveBeenCalled()
     expect(again.readFinance).not.toHaveBeenCalled()
+    expect(store.readItemStates).toHaveBeenCalledTimes(1)
+    expect(store.readFinanceStates).toHaveBeenCalledTimes(1)
     expect(store.calls.writeItems).toBe(writesBefore.items)
     expect(store.calls.writeFinance).toBe(writesBefore.finance)
     expect(store.data.meta.outcome).toBe('sem_mudanca')
@@ -302,7 +347,7 @@ describe('runFupHubSync - guardas (abortam sem tocar itens)', () => {
 
   it('erro do leitor aborta com codigo curto, sem vazar a mensagem do driver, e fecha a conexao', async () => {
     const { raws, finances, store } = await seeded(3)
-    const broken = makeFakeReader({ raws, finances, sync: { dados_carga_gateway_fim: AS_OF_2 } })
+    const broken = makeFakeReader({ raws, finances, sync: { dados_carga_gateway_fim: AS_OF_2 }, fingerprint: OTHER_FINGERPRINT })
     const driverError = Object.assign(new Error('connect ECONNREFUSED 10.9.8.7:6543 host-secreto.invalid'), {
       code: 'ECONNREFUSED',
     })
@@ -319,7 +364,7 @@ describe('runFupHubSync - guardas (abortam sem tocar itens)', () => {
 
   it('colunas_divergentes do leitor vira outcome abortado:colunas_divergentes', async () => {
     const { raws, finances, store } = await seeded(3)
-    const reader = makeFakeReader({ raws, finances, sync: { dados_carga_gateway_fim: AS_OF_2 } })
+    const reader = makeFakeReader({ raws, finances, sync: { dados_carga_gateway_fim: AS_OF_2 }, fingerprint: OTHER_FINGERPRINT })
     reader.readOperational.mockRejectedValue(Object.assign(new Error('colunas_divergentes: etd_data'), { code: 'colunas_divergentes' }))
     expect((await runFupHubSync({ reader, store })).outcome).toBe('abortado:colunas_divergentes')
   })
@@ -355,13 +400,13 @@ describe('runFupHubSync - item que some fica inativo (sem apagar)', () => {
     const second = makeFakeReader({
       raws: raws.slice(0, 4),
       finances: finances.slice(0, 4),
-      sync: { dados_carga_gateway_fim: AS_OF_2 },
+      sync: { dados_carga_gateway_fim: AS_OF_2, dados_sincronizados_em: HUB_AT_2 },
     })
     const result = await runFupHubSync({ reader: second, store })
 
     expect(result.counts.inactivated).toBe(1)
     expect(store.data.items.size).toBe(5)
-    expect(store.data.items.get(goneId)).toMatchObject({ active: false, missingSinceAsOf: AS_OF_2, row: rowBefore })
+    expect(store.data.items.get(goneId)).toMatchObject({ active: false, missingSinceAsOf: HUB_AT_2, row: rowBefore })
     expect(store.data.finance.get(goneId).active).toBe(false)
     expect(store.data.finance.get(goneId).payment_term).toBe('30/60 DDL')
     expect(store.data.meta).toMatchObject({ activeCount: 4, inactivatedCount: 1, lastGoodAsOf: AS_OF_2 })
@@ -370,19 +415,24 @@ describe('runFupHubSync - item que some fica inativo (sem apagar)', () => {
     const third = makeFakeReader({
       raws: raws.slice(0, 4),
       finances: finances.slice(0, 4),
-      sync: { dados_carga_gateway_fim: '2099-01-17 08:57:03' },
+      sync: { dados_carga_gateway_fim: '2099-01-17 08:57:03', dados_sincronizados_em: HUB_AT_3 },
+      fingerprint: OTHER_FINGERPRINT,
     })
     expect((await runFupHubSync({ reader: third, store })).counts.inactivated).toBe(0)
-    expect(store.data.items.get(goneId).missingSinceAsOf).toBe(AS_OF_2)
+    expect(store.data.items.get(goneId).missingSinceAsOf).toBe(HUB_AT_2)
 
     // Reaparece: volta ativo, limpa missingSinceAsOf, mantem a primeira vez que foi visto.
-    const back = makeFakeReader({ raws, finances, sync: { dados_carga_gateway_fim: '2099-01-18 08:57:03' } })
+    const back = makeFakeReader({
+      raws,
+      finances,
+      sync: { dados_carga_gateway_fim: '2099-01-18 08:57:03', dados_sincronizados_em: HUB_AT_4 },
+    })
     await runFupHubSync({ reader: back, store })
     expect(store.data.items.get(goneId)).toMatchObject({
       active: true,
       missingSinceAsOf: null,
-      firstSeenAsOf: AS_OF_1,
-      lastSeenAsOf: '2099-01-18 08:57:03',
+      firstSeenAsOf: HUB_AT_1,
+      lastSeenAsOf: HUB_AT_4,
     })
     expect(store.data.finance.get(goneId).active).toBe(true)
   })
@@ -616,6 +666,327 @@ describe('runFupHubSync - meta coerente com o estado do Hub (R7)', () => {
   })
 })
 
+describe('runFupHubSync - intradiario (impressao digital e escrita incremental)', () => {
+  async function seeded(count = 3) {
+    const { raws, finances } = makeHubItems(count)
+    const reader = makeFakeReader({ raws, finances })
+    const store = makeMemoryStore()
+    await runFupHubSync({ reader, store })
+    return { raws, finances, reader, store }
+  }
+
+  const syncAt = (stamp, extra = {}) => ({ dados_sincronizados_em: stamp, ...extra })
+
+  it('mudanca so no conteudo (asOf e contagem iguais) grava so o item alterado', async () => {
+    const { raws, finances, store } = await seeded(3)
+    const changedId = raws[1].item_ped_cp_id
+    const changed = raws.map((raw, index) => (index === 1 ? { ...raw, etd_data: '2098-12-05' } : raw))
+
+    const result = await runFupHubSync({
+      reader: makeFakeReader({ raws: changed, finances, sync: syncAt(HUB_AT_2) }),
+      store,
+    })
+
+    expect(result.outcome).toBe('gravado')
+    expect(result.counts).toMatchObject({ read: 3, written: 1, financeWritten: 0, reactivated: 0, inactivated: 0 })
+    const lastWrite = store.writeItems.mock.calls.at(-1)[0]
+    expect(lastWrite.map((entry) => entry.id)).toEqual([changedId])
+    expect(store.calls.writeFinance).toBe(1)
+    expect(store.data.items.get(changedId)).toMatchObject({ asOf: HUB_AT_2, lastSeenAsOf: HUB_AT_2, firstSeenAsOf: HUB_AT_1 })
+    expect(store.data.items.get(changedId).row.etd).toBe('2098-12-05')
+    // Os inalterados ficam como estavam (ativos, sem regravar) e o meta avanca.
+    expect(store.data.items.get(raws[0].item_ped_cp_id)).toMatchObject({ active: true, lastSeenAsOf: HUB_AT_1 })
+    expect(store.data.meta).toMatchObject({ lastGoodHubSyncedAt: HUB_AT_2, writtenCount: 1, financeWrittenCount: 0 })
+  })
+
+  it('rodada sem mudanca nao le itens nem o Firestore e so avanca o carimbo do dado', async () => {
+    const { raws, finances, store } = await seeded(3)
+    const fingerprintBefore = store.data.meta.lastGoodFingerprint
+    const again = makeFakeReader({ raws, finances, sync: syncAt(HUB_AT_2) })
+
+    const result = await runFupHubSync({ reader: again, store, trigger: 'agenda' })
+
+    expect(result).toMatchObject({ outcome: 'sem_mudanca', asOf: AS_OF_1, dataAsOf: HUB_AT_2 })
+    expect(again.readFingerprint).toHaveBeenCalledTimes(1)
+    expect(again.readOperational).not.toHaveBeenCalled()
+    expect(again.readFinance).not.toHaveBeenCalled()
+    expect(store.readItemStates).toHaveBeenCalledTimes(1)
+    expect(store.readFinanceStates).toHaveBeenCalledTimes(1)
+    expect(store.calls.writeItems).toBe(1)
+    expect(store.calls.writeFinance).toBe(1)
+    expect(store.data.meta).toMatchObject({
+      outcome: 'sem_mudanca',
+      hubSyncedAt: HUB_AT_2,
+      lastGoodHubSyncedAt: HUB_AT_2,
+      lastGoodFingerprint: fingerprintBefore,
+      lastGoodAsOf: AS_OF_1,
+    })
+    expect(store.data.meta.runningUntil).toBeNull()
+  })
+
+  it('mudanca so no financeiro regrava so o financeiro daquele id', async () => {
+    const { raws, finances, store } = await seeded(3)
+    const changedId = finances[2].item_ped_cp_id
+    const changed = finances.map((fin, index) => (index === 2 ? { ...fin, total: '2000.5000' } : fin))
+
+    const result = await runFupHubSync({
+      reader: makeFakeReader({ raws, finances: changed, sync: syncAt(HUB_AT_2) }),
+      store,
+    })
+
+    expect(result.outcome).toBe('gravado')
+    expect(result.counts).toMatchObject({ written: 0, financeWritten: 1 })
+    expect(store.calls.writeItems).toBe(1)
+    expect(store.writeFinance.mock.calls.at(-1)[0].map((entry) => entry.id)).toEqual([changedId])
+    expect(store.data.finance.get(changedId)).toMatchObject({ total: 2000.5, asOf: HUB_AT_2, active: true })
+    expect(store.data.finance.get(finances[0].item_ped_cp_id).asOf).toBe(HUB_AT_1)
+  })
+
+  it('inativacao: item some -> inativo, rowHash limpo nos dois docs, inalterados nao sao regravados', async () => {
+    const { raws, finances, store } = await seeded(5)
+    const goneId = raws[4].item_ped_cp_id
+    expect(store.data.items.get(goneId).rowHash).toMatch(/^v1:/)
+    expect(store.data.finance.get(goneId).rowHash).toMatch(/^v1:/)
+
+    const result = await runFupHubSync({
+      reader: makeFakeReader({ raws: raws.slice(0, 4), finances: finances.slice(0, 4), sync: syncAt(HUB_AT_2) }),
+      store,
+    })
+
+    expect(result.counts).toMatchObject({ written: 0, financeWritten: 0, inactivated: 1 })
+    expect(store.data.items.get(goneId)).toMatchObject({ active: false, missingSinceAsOf: HUB_AT_2, rowHash: null })
+    expect(store.data.finance.get(goneId)).toMatchObject({ active: false, rowHash: null })
+    for (const raw of raws.slice(0, 4)) {
+      expect(store.data.items.get(raw.item_ped_cp_id)).toMatchObject({ active: true, lastSeenAsOf: HUB_AT_1 })
+    }
+    expect(store.calls.writeItems).toBe(1)
+    expect(store.calls.writeFinance).toBe(1)
+  })
+
+  it('reativacao com o MESMO conteudo volta item e financeiro a active:true', async () => {
+    const { raws, finances, store } = await seeded(5)
+    const goneId = raws[4].item_ped_cp_id
+    await runFupHubSync({
+      reader: makeFakeReader({ raws: raws.slice(0, 4), finances: finances.slice(0, 4), sync: syncAt(HUB_AT_2) }),
+      store,
+    })
+
+    const result = await runFupHubSync({ reader: makeFakeReader({ raws, finances, sync: syncAt(HUB_AT_3) }), store })
+
+    expect(result.outcome).toBe('gravado')
+    expect(result.counts).toMatchObject({ written: 1, financeWritten: 1, reactivated: 1, inactivated: 0 })
+    expect(store.data.items.get(goneId)).toMatchObject({
+      active: true,
+      missingSinceAsOf: null,
+      firstSeenAsOf: HUB_AT_1,
+      lastSeenAsOf: HUB_AT_3,
+    })
+    expect(store.data.items.get(goneId).rowHash).toMatch(/^v1:/)
+    expect(store.data.finance.get(goneId)).toMatchObject({ active: true, asOf: HUB_AT_3 })
+    expect(store.data.meta).toMatchObject({ reactivatedCount: 1, activeCount: 5 })
+  })
+
+  it('force com impressao digital igual le tudo e regrava todos', async () => {
+    const { raws, finances, store } = await seeded(3)
+    const again = makeFakeReader({ raws, finances, sync: syncAt(HUB_AT_2) })
+
+    const result = await runFupHubSync({ reader: again, store, force: true, trigger: 'manual' })
+
+    expect(result.outcome).toBe('gravado')
+    expect(result.counts).toMatchObject({ read: 3, written: 3, financeWritten: 3, reactivated: 0 })
+    expect(again.readOperational).toHaveBeenCalledTimes(1)
+    expect(store.readItemStates).toHaveBeenCalledTimes(2)
+    expect(store.data.items.get(raws[0].item_ped_cp_id)).toMatchObject({ asOf: HUB_AT_2, lastSeenAsOf: HUB_AT_2, firstSeenAsOf: HUB_AT_1 })
+  })
+
+  it('hub_falhou grava o hubSyncedAt cru mas nao avanca lastGoodHubSyncedAt nem lastGoodFingerprint', async () => {
+    const { raws, finances, store } = await seeded(3)
+    const fingerprintBefore = store.data.meta.lastGoodFingerprint
+    const failing = makeFakeReader({
+      raws,
+      finances,
+      sync: syncAt(HUB_AT_3, { ultima_rodada_status: 'erro', ultima_rodada_motivo: 'queda_20pct' }),
+    })
+
+    const result = await runFupHubSync({ reader: failing, store })
+
+    expect(result).toMatchObject({ outcome: 'hub_falhou', dataAsOf: HUB_AT_3 })
+    expect(failing.readFingerprint).not.toHaveBeenCalled()
+    expect(store.data.meta).toMatchObject({
+      outcome: 'hub_falhou',
+      hubSyncedAt: HUB_AT_3,
+      lastGoodHubSyncedAt: HUB_AT_1,
+      lastGoodFingerprint: fingerprintBefore,
+    })
+  })
+
+  it('falha do readFingerprint aborta com o codigo do erro, sem tocar itens nem avancar a impressao', async () => {
+    const { raws, finances, store } = await seeded(3)
+    const itemsBefore = JSON.stringify([...store.data.items.entries()])
+    const fingerprintBefore = store.data.meta.lastGoodFingerprint
+    const reader = makeFakeReader({ raws, finances, sync: syncAt(HUB_AT_2) })
+    reader.readFingerprint.mockRejectedValue(
+      Object.assign(new Error('relation host-secreto.invalid'), { code: 'consulta_falhou', driverCode: '57014', stage: 'query' })
+    )
+
+    const result = await runFupHubSync({ reader, store })
+
+    expect(result.outcome).toBe('abortado:consulta_falhou')
+    expect(result.abortDetail).toEqual({ driverCode: '57014', stage: 'query' })
+    expect(reader.readOperational).not.toHaveBeenCalled()
+    expect(reader.end).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify([...store.data.items.entries()])).toBe(itemsBefore)
+    expect(store.data.meta).toMatchObject({ outcome: 'abortado:consulta_falhou', lastGoodFingerprint: fingerprintBefore, lastGoodHubSyncedAt: HUB_AT_1 })
+    expect(JSON.stringify(store.data.meta)).not.toContain('host-secreto')
+  })
+
+  it('impressao digital desconhecida ("") conta como mudou: le tudo, grava so o que difere e nunca vira sem_mudanca', async () => {
+    const { raws, finances, store } = await seeded(3)
+    for (const stamp of [HUB_AT_2, HUB_AT_3]) {
+      const reader = makeFakeReader({ raws, finances, sync: syncAt(stamp), fingerprint: '' })
+      const result = await runFupHubSync({ reader, store })
+      expect(result.outcome).toBe('gravado')
+      expect(result.counts).toMatchObject({ read: 3, written: 0, financeWritten: 0 })
+      expect(reader.readOperational).toHaveBeenCalledTimes(1)
+      expect(store.data.meta).toMatchObject({ lastGoodFingerprint: '', lastGoodHubSyncedAt: stamp })
+    }
+  })
+
+  it('rodada pulada: o Hub passa por B e C sem o Portal ler e o Portal grava o estado de C', async () => {
+    const { raws, finances, reader, store } = await seeded(3)
+    const fingerprintA = store.data.meta.lastGoodFingerprint
+
+    reader.state.raws = raws.map((raw, index) => (index === 0 ? { ...raw, etd_data: '2098-12-10' } : raw))
+    reader.state.raws = reader.state.raws.map((raw, index) => (index === 1 ? { ...raw, eta_data: '2099-02-02' } : raw))
+    reader.state.sync = syncAt(HUB_AT_3)
+
+    const result = await runFupHubSync({ reader, store })
+
+    expect(result.outcome).toBe('gravado')
+    expect(result.counts).toMatchObject({ written: 2, financeWritten: 0 })
+    expect(store.data.items.get(raws[0].item_ped_cp_id).row.etd).toBe('2098-12-10')
+    expect(store.data.items.get(raws[1].item_ped_cp_id).row.eta).toBe('2099-02-02')
+    expect(store.data.meta.lastGoodFingerprint).not.toBe(fingerprintA)
+    expect(store.data.meta.lastGoodHubSyncedAt).toBe(HUB_AT_3)
+    expect(finances).toHaveLength(3)
+  })
+
+  it('aborto (queda_itens) nao avanca lastGoodFingerprint: a rodada seguinte com a mesma impressao rele', async () => {
+    const { raws, finances, store } = await seeded(10)
+    const fingerprintBefore = store.data.meta.lastGoodFingerprint
+    const reader = makeFakeReader({ raws: raws.slice(0, 7), finances: finances.slice(0, 7), sync: syncAt(HUB_AT_2) })
+
+    expect((await runFupHubSync({ reader, store })).outcome).toBe('abortado:queda_itens')
+    expect(store.data.meta.lastGoodFingerprint).toBe(fingerprintBefore)
+
+    const again = makeFakeReader({ raws: raws.slice(0, 7), finances: finances.slice(0, 7), sync: syncAt(HUB_AT_3) })
+    expect((await runFupHubSync({ reader: again, store })).outcome).toBe('abortado:queda_itens')
+    expect(again.readOperational).toHaveBeenCalledTimes(1)
+    expect(store.data.meta.lastGoodHubSyncedAt).toBe(HUB_AT_1)
+  })
+
+  it('o Hub muda entre a impressao digital e a leitura completa: a proxima rodada rele (falso-positivo, nunca falso-negativo)', async () => {
+    const { raws, finances } = makeHubItems(2)
+    const store = makeMemoryStore()
+    const reader = makeFakeReader({ raws, finances })
+    const fingerprintA = fingerprintOf(raws, finances)
+    reader.readFingerprint.mockImplementationOnce(async () => {
+      // O Hub muda logo depois de a impressao ser calculada e antes da leitura completa.
+      reader.state.raws = raws.map((raw, index) => (index === 0 ? { ...raw, etd_data: '2098-12-24' } : raw))
+      return fingerprintA
+    })
+
+    expect((await runFupHubSync({ reader, store })).outcome).toBe('gravado')
+    expect(store.data.items.get(raws[0].item_ped_cp_id).row.etd).toBe('2098-12-24')
+    expect(store.data.meta.lastGoodFingerprint).toBe(fingerprintA)
+
+    const next = await runFupHubSync({ reader, store })
+    expect(next.outcome).toBe('gravado')
+    expect(next.counts).toMatchObject({ read: 2, written: 0, financeWritten: 0 })
+    expect(reader.readOperational).toHaveBeenCalledTimes(2)
+    expect(store.data.meta.lastGoodFingerprint).not.toBe(fingerprintA)
+  })
+
+  it('docs sem rowHash (gravados antes desta versao) sao regravados uma vez', async () => {
+    const { raws, finances } = makeHubItems(2)
+    const store = makeMemoryStore()
+    for (const raw of raws) {
+      store.data.items.set(raw.item_ped_cp_id, { row: {}, active: true, asOf: AS_OF_1, firstSeenAsOf: AS_OF_1, lastSeenAsOf: AS_OF_1 })
+    }
+    for (const fin of finances) store.data.finance.set(fin.item_ped_cp_id, { active: true, asOf: AS_OF_1 })
+    store.data.meta = { lastGoodAsOf: AS_OF_1, activeCount: 2 }
+
+    const result = await runFupHubSync({ reader: makeFakeReader({ raws, finances }), store })
+
+    expect(result.counts).toMatchObject({ written: 2, financeWritten: 2, reactivated: 0 })
+    expect(store.data.items.get(raws[0].item_ped_cp_id).firstSeenAsOf).toBe(AS_OF_1)
+    expect(store.data.items.get(raws[0].item_ped_cp_id).rowHash).toMatch(/^v1:/)
+  })
+
+  it('hubSyncedAt vazio: o carimbo do dado cai para o asOf da carga', async () => {
+    const { raws, finances } = makeHubItems(2)
+    const store = makeMemoryStore()
+    const result = await runFupHubSync({
+      reader: makeFakeReader({ raws, finances, sync: { dados_sincronizados_em: null } }),
+      store,
+    })
+
+    expect(result).toMatchObject({ outcome: 'gravado', dataAsOf: AS_OF_1 })
+    expect(store.data.items.get(raws[0].item_ped_cp_id)).toMatchObject({ asOf: AS_OF_1, lastSeenAsOf: AS_OF_1 })
+    expect(store.data.meta.lastGoodHubSyncedAt).toBe(AS_OF_1)
+    expect(store.data.meta).not.toHaveProperty('hubSyncedAt')
+  })
+
+  it('log e meta so carregam contagens e carimbos: nenhum valor de item nem hash de item', async () => {
+    const { raws, finances } = makeHubItems(2)
+    const store = makeMemoryStore()
+    const result = await runFupHubSync({ reader: makeFakeReader({ raws, finances }), store })
+    const exposed = JSON.stringify([store.data.meta, result])
+    expect(exposed).not.toContain(raws[0].nome_comercial)
+    expect(exposed).not.toContain(raws[0].item_ped_cp_id)
+    expect(exposed).not.toMatch(/v1:[0-9a-f]{64}/)
+  })
+})
+
+describe('hashFupDoc', () => {
+  it('e deterministico, independe da ordem das chaves e tem prefixo de versao', () => {
+    const a = hashFupDoc({ b: 1, a: { y: [1, 2], x: 'z' } })
+    const b = hashFupDoc({ a: { x: 'z', y: [1, 2] }, b: 1 })
+    expect(a).toBe(b)
+    expect(a).toMatch(/^v1:[0-9a-f]{64}$/)
+    expect(hashFupDoc({ a: 1 })).not.toBe(hashFupDoc({ a: 2 }))
+    expect(hashFupDoc({ a: '1' })).not.toBe(hashFupDoc({ a: 1 }))
+  })
+})
+
+describe('janela da agenda do intradiario', () => {
+  // Brasília = UTC-3 (sem horário de verão): offset explícito nas datas.
+  const at = (hhmm, seconds = '00') => new Date(`2099-01-15T${hhmm}:${seconds}-03:00`)
+
+  it('07:00 e 18:10 estao dentro; 06:59, 18:11 e 18:15 estao fora', () => {
+    expect(isWithinFupHubWindow(at('07:00'))).toBe(true)
+    expect(isWithinFupHubWindow(at('12:35'))).toBe(true)
+    expect(isWithinFupHubWindow(at('18:10'))).toBe(true)
+    expect(isWithinFupHubWindow(at('18:10', '59'))).toBe(true)
+    expect(isWithinFupHubWindow(at('06:59', '59'))).toBe(false)
+    expect(isWithinFupHubWindow(at('18:11'))).toBe(false)
+    expect(isWithinFupHubWindow(at('18:15'))).toBe(false)
+    expect(isWithinFupHubWindow(at('23:55'))).toBe(false)
+    expect(isWithinFupHubWindow(at('00:00'))).toBe(false)
+  })
+
+  it('usa a hora de Brasilia, nao a do servidor (UTC)', () => {
+    expect(isWithinFupHubWindow(new Date('2099-01-15T10:00:00Z'))).toBe(true)
+    expect(isWithinFupHubWindow(new Date('2099-01-15T21:11:00Z'))).toBe(false)
+    expect(isWithinFupHubWindow(new Date('invalido'))).toBe(false)
+  })
+
+  it('o cron cobre 07-18h a cada 5 min em dias uteis', () => {
+    expect(FUP_HUB_SCHEDULE).toBe('*/5 7-18 * * 1-5')
+    expect(FUP_HUB_WINDOW_END_MINUTES).toBe(18 * 60 + 10)
+  })
+})
+
 // ---------- leitor Postgres ----------
 
 function makeFakeClient({ rowsByText = {}, fieldsByText = {}, queryError, onQuery } = {}) {
@@ -639,11 +1010,13 @@ function makeHappyClient() {
   return makeFakeClient({
     rowsByText: {
       [buildSyncSelect()]: [makeHubSyncRaw()],
+      [buildFingerprintSelect()]: [makeHubFingerprintRaw()],
       [buildOperationalSelect()]: [op],
       [buildFinanceSelect()]: [fin],
     },
     fieldsByText: {
       [buildSyncSelect()]: HUB_SYNC_FIELDS,
+      [buildFingerprintSelect()]: HUB_FINGERPRINT_FIELDS,
       [buildOperationalSelect()]: HUB_OPERATIONAL_FIELDS,
       [buildFinanceSelect()]: HUB_FINANCE_FIELDS,
     },
@@ -687,6 +1060,63 @@ describe('createFupHubReader', () => {
       const reader = createFupHubReader({ connect: async () => client })
       await expect(reader[method]()).rejects.toMatchObject({ code: 'colunas_divergentes', missing: [missing] })
     }
+  })
+
+  it('readFingerprint: 1 linha, texto puro, impressao no formato op:|fin:', async () => {
+    const text = buildFingerprintSelect()
+    const client = makeFakeClient({
+      rowsByText: { [text]: [makeHubFingerprintRaw()] },
+      fieldsByText: { [text]: HUB_FINGERPRINT_FIELDS },
+    })
+    const reader = createFupHubReader({ connect: async () => client })
+
+    expect(await reader.readFingerprint()).toBe(`op:12:${'0'.repeat(32)}|fin:12:${'1'.repeat(32)}`)
+    expect(client.queries).toEqual([{ text }])
+    expect(text).not.toMatch(/\bSET\b|\$\d/i)
+  })
+
+  it('readFingerprint: formato invalido vira "" (desconhecida)', async () => {
+    const text = buildFingerprintSelect()
+    const client = makeFakeClient({
+      rowsByText: { [text]: [makeHubFingerprintRaw({ op_hash: 'nao-e-md5' })] },
+      fieldsByText: { [text]: HUB_FINGERPRINT_FIELDS },
+    })
+    expect(await createFupHubReader({ connect: async () => client }).readFingerprint()).toBe('')
+  })
+
+  it('readFingerprint com 0 ou 2 linhas e sync_invalido', async () => {
+    for (const rows of [[], [makeHubFingerprintRaw(), makeHubFingerprintRaw()]]) {
+      const text = buildFingerprintSelect()
+      const client = makeFakeClient({ rowsByText: { [text]: rows }, fieldsByText: { [text]: HUB_FINGERPRINT_FIELDS } })
+      await expect(createFupHubReader({ connect: async () => client }).readFingerprint()).rejects.toMatchObject({
+        code: 'sync_invalido',
+      })
+    }
+  })
+
+  it('readFingerprint com coluna faltando e colunas_divergentes', async () => {
+    const text = buildFingerprintSelect()
+    const client = makeFakeClient({
+      rowsByText: { [text]: [makeHubFingerprintRaw()] },
+      fieldsByText: { [text]: HUB_FINGERPRINT_FIELDS.filter((name) => name !== 'fin_hash') },
+    })
+    await expect(createFupHubReader({ connect: async () => client }).readFingerprint()).rejects.toMatchObject({
+      code: 'colunas_divergentes',
+      missing: ['fin_hash'],
+    })
+    expect(FUP_HUB_FINGERPRINT_COLUMNS).toEqual(HUB_FINGERPRINT_FIELDS)
+  })
+
+  it('readFingerprint: erro do driver sai sanitizado, sem host nem mensagem', async () => {
+    const client = makeFakeClient({
+      queryError: Object.assign(new Error('timeout em host-secreto.invalid password=hunter2'), { code: '57014' }),
+    })
+    const error = await createFupHubReader({ connect: async () => client }).readFingerprint().catch((caught) => caught)
+    expect(error.code).toBe('consulta_falhou')
+    expect(error.driverCode).toBe('57014')
+    expect(error.stage).toBe('query')
+    expect(error.message).not.toContain('host-secreto')
+    expect(error.message).not.toContain('hunter2')
   })
 
   it('vw_fup_sync com 0 ou 2 linhas e invalida', async () => {
@@ -970,16 +1400,29 @@ describe('createFupHubStore (Admin SDK, db falso)', () => {
     expect([...financeDb.docs.keys()]).toEqual(['erpFupFinance/990000', 'erpFupFinance/990001', 'erpFupFinance/990002'])
   })
 
-  it('readItemStates devolve active e firstSeenAsOf de ativos e inativos', async () => {
+  it('readItemStates devolve active, firstSeenAsOf e rowHash de ativos e inativos (sem rowHash vira null)', async () => {
     const db = makeFakeDb({
-      'erpFupItems/990001': { active: true, firstSeenAsOf: AS_OF_1 },
+      'erpFupItems/990001': { active: true, firstSeenAsOf: AS_OF_1, rowHash: 'v1:aaa' },
       'erpFupItems/990002': { active: false, firstSeenAsOf: AS_OF_1 },
-      'erpFupFinance/990001': { active: true },
+      'erpFupFinance/990001': { active: true, rowHash: 'v1:bbb' },
     })
     const states = await createFupHubStore({ db }).readItemStates()
     expect([...states.entries()]).toEqual([
-      ['990001', { active: true, firstSeenAsOf: AS_OF_1 }],
-      ['990002', { active: false, firstSeenAsOf: AS_OF_1 }],
+      ['990001', { active: true, firstSeenAsOf: AS_OF_1, rowHash: 'v1:aaa' }],
+      ['990002', { active: false, firstSeenAsOf: AS_OF_1, rowHash: null }],
+    ])
+  })
+
+  it('readFinanceStates devolve active e rowHash so do financeiro', async () => {
+    const db = makeFakeDb({
+      'erpFupItems/990001': { active: true, firstSeenAsOf: AS_OF_1, rowHash: 'v1:aaa' },
+      'erpFupFinance/990001': { active: true, rowHash: 'v1:bbb' },
+      'erpFupFinance/990002': { active: false },
+    })
+    const states = await createFupHubStore({ db }).readFinanceStates()
+    expect([...states.entries()]).toEqual([
+      ['990001', { active: true, rowHash: 'v1:bbb' }],
+      ['990002', { active: false, rowHash: null }],
     ])
   })
 
@@ -1020,8 +1463,14 @@ describe('createFupHubStore (Admin SDK, db falso)', () => {
       'erpFupFinance/990001': { total: 10, active: true },
     })
     await createFupHubStore({ db }).inactivate(['990001'], { asOf: AS_OF_2 })
-    expect(db.docs.get('erpFupItems/990001')).toEqual({ row: { itemId: '990001' }, active: false, missingSinceAsOf: AS_OF_2 })
-    expect(db.docs.get('erpFupFinance/990001')).toEqual({ total: 10, active: false })
+    // `rowHash: null` nos dois docs: item que volta com o mesmo conteudo precisa ser regravado como ativo.
+    expect(db.docs.get('erpFupItems/990001')).toEqual({
+      row: { itemId: '990001' },
+      active: false,
+      missingSinceAsOf: AS_OF_2,
+      rowHash: null,
+    })
+    expect(db.docs.get('erpFupFinance/990001')).toEqual({ total: 10, active: false, rowHash: null })
     for (const operation of db.batches.flat()) expect(operation.options).toEqual({ merge: true })
   })
 })

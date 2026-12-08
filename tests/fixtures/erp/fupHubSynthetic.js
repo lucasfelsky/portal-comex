@@ -127,7 +127,19 @@ export function makeHubSyncRaw(overrides = {}) {
   }
 }
 
+// Linha crua da consulta de impressao digital (1 linha): contagem como texto e md5 FICTICIOS (nao sao hash de dado real).
+export function makeHubFingerprintRaw(overrides = {}) {
+  return {
+    op_count: '12',
+    op_hash: '0'.repeat(32),
+    fin_count: '12',
+    fin_hash: '1'.repeat(32),
+    ...overrides,
+  }
+}
+
 // Nomes das 55 colunas da `vw_fup` e das 19 de `vw_fup_financeiro` na fixture (para a checagem de colunas).
 export const HUB_OPERATIONAL_FIELDS = Object.keys(makeHubOperationalRaw())
 export const HUB_FINANCE_FIELDS = Object.keys(makeHubFinanceRaw())
 export const HUB_SYNC_FIELDS = Object.keys(makeHubSyncRaw())
+export const HUB_FINGERPRINT_FIELDS = Object.keys(makeHubFingerprintRaw())
