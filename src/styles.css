@@ -14505,6 +14505,25 @@ body {
   margin-top: 12px;
 }
 
+/* Sugestao da Next Shipping (admin): aplicar ou ignorar. So tokens, sem @media (herda .process-transit__actions). */
+.next-shipping-proposal {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--primary-50);
+}
+
+.next-shipping-proposal__title {
+  margin: 0 0 6px;
+  font-weight: 600;
+}
+
+.next-shipping-proposal__changes {
+  margin: 0;
+  padding-left: 18px;
+}
+
 .vessel-tracking__frame iframe {
   display: block;
   width: 100%;

@@ -129,6 +129,10 @@ export default function ProcessDetailView({
   onDeleteProcess,
   onSendMessage,
   onDeleteMessage,
+  onRefreshNextShipping,
+  nextShippingProposal,
+  onApplyNextShippingProposal,
+  onDismissNextShippingProposal,
 }) {
   const [isConfirmDeleteOpen, setIsConfirmDeleteOpen] = useState(false)
   const [isMoreOpen, setIsMoreOpen] = useState(false)
@@ -551,6 +555,10 @@ export default function ProcessDetailView({
           erpHints={erpHints}
           step={isDesktop ? desktopSteps.transit : 2}
           placeholderStep={isDesktop ? desktopSteps.transit : undefined}
+          onRefreshNextShipping={isAdmin ? onRefreshNextShipping : undefined}
+          nextShippingProposal={isAdmin ? nextShippingProposal : undefined}
+          onApplyNextShippingProposal={isAdmin ? onApplyNextShippingProposal : undefined}
+          onDismissNextShippingProposal={isAdmin ? onDismissNextShippingProposal : undefined}
         />
         <ProcessArrivalDetails
           process={selectedProcess}
