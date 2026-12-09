@@ -591,6 +591,24 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    // Aviso "Atualizacoes" das integracoes: log por processo gravado SO' pelas
+    // Cloud Functions (Admin SDK ignora as rules). Cliente nunca cria nem apaga.
+    // O admin so' pode "marcar como visto": hasOnly nos 5 campos do visto,
+    // `pending` vira false e `seenUpTo == lastAt` (trava otimista: um aviso novo
+    // gravado no meio muda `lastAt` e invalida o visto).
+    match /integrationUpdates/{processId} {
+      allow read: if isAdmin();
+      allow create, delete: if false;
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['pending', 'seenUpTo', 'seenAt', 'seenById', 'seenByName'])
+        && request.resource.data.pending == false
+        && request.resource.data.seenUpTo == resource.data.lastAt
+        && request.resource.data.seenAt == request.time
+        && request.resource.data.seenById == request.auth.uid
+        && request.resource.data.seenByName == myName();
+    }
+
     match /announcements/{docId} {
       allow read: if isApprovedUser();
       allow create, update: if isAdmin() && isAdminAnnouncementUpdate();

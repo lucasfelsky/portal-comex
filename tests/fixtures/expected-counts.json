@@ -115,7 +115,7 @@
     ]
   },
   "firestore": {
-    "topLevelCollections": 23,
+    "topLevelCollections": 24,
     "subcollections": 4,
     "_topLevel_list": [
       "announcements",
@@ -135,6 +135,7 @@
       "externalNews",
       "externalNewsDlq",
       "forecastSettings",
+      "integrationUpdates",
       "news",
       "notifications",
       "processes",
