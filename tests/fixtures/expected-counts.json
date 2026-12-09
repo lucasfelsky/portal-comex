@@ -46,11 +46,12 @@
     ]
   },
   "srcFeatures": {
-    "directories": 4,
+    "directories": 5,
     "_directories_list": [
       "admin",
       "controle",
       "erp",
+      "integrationUpdates",
       "processes"
     ]
   },
