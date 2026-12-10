@@ -309,6 +309,31 @@ describe('CSS da fatia 7c (bloco no fim do styles.css)', () => {
     expect(css).toMatch(/\.upd-ibtn \.upd-mini span \{[^}]*line-height: inherit[^}]*\}/)
   })
 
+  it('tablet: o balão da linha (.process-item) ancora à direita e, só na última linha da lista, abre para cima (a lista corta com overflow hidden)', () => {
+    const row = '.process-item .upd-ibtn:not(.upd-ibtn--card) .upd-mini'
+    const last = '.process-list > .process-swipe-row:last-child .upd-ibtn:not(.upd-ibtn--card) .upd-mini'
+    // o corte que motivou a regra segue no CSS do tablet (não se mexe nele): a lista tem overflow hidden
+    const mobileCss = readFileSync(resolve(process.cwd(), 'src/mobile-redesign.css'), 'utf8').split(String.fromCharCode(13)).join('')
+    expect(mobileCss).toMatch(/\.process-list-card \.process-list \{[^}]*overflow: hidden/)
+    // todas as linhas: à direita do botão, nunca passa da borda direita da linha
+    const base = declarations(row)
+    expect(base).toContain('right: 0')
+    expect(base).toContain('left: auto')
+    expect(declarations(`${row}::before`)).toMatch(/right: 15px/)
+    expect(declarations(row.replace(' .upd-mini', '.upd-ibtn--open .upd-mini'))).toContain('transform: none')
+    // última linha: para cima, com a seta embaixo do balão
+    const up = declarations(last)
+    expect(up).toContain('top: auto')
+    expect(up).toContain('bottom: calc(100% + 10px)')
+    expect(declarations(`${last}::before`)).toMatch(/top: auto; bottom: -4px/)
+    expect(declarations(last.replace(' .upd-mini', '.upd-ibtn--open .upd-mini'))).toContain('transform: none')
+    // escopo: nada disso vale para o cartão do celular (--card) nem para o computador (.chg-row)
+    expect(block.replace(/\/\*[\s\S]*?\*\//g, '')).not.toMatch(/\.chg-row[^{]*\.upd-mini/)
+    expect(row).toContain(':not(.upd-ibtn--card)')
+    // mais específico que as regras-base do balão (centrado), que vêm antes
+    expect(block.indexOf(row)).toBeGreaterThan(block.indexOf('.upd-ibtn--card .upd-mini {'))
+  })
+
   it('o balão da lista abre pela classe upd-ibtn--open (JS), não mais só por :hover/:focus (o :hover do celular é pegajoso)', () => {
     expect(css).toMatch(/\.upd-ibtn--open \.upd-mini \{[^}]*visibility: visible/)
     expect(css).not.toMatch(/\.upd-ibtn:hover \.upd-mini/)

@@ -29650,3 +29650,37 @@ body.ccf-kbd .mobile-bottom-nav {
   min-height: 44px;
   padding: 0 16px;
 }
+
+/* Linha do tablet (arvore legada, .process-item): a lista (.process-list) tem overflow hidden no tablet (cantos arredondados do grupo), que cortava o balao centrado sob o botao (~5 px na direita; na ultima linha, ~45 px embaixo). O overflow fica como esta e o balao muda de lado: ancorado a direita do botao (cresce para a esquerda, nunca passa da borda direita da linha) e, so na ultima linha da lista, abre PARA CIMA, onde ha espaco (o botao fica na metade de baixo da coluna de datas). A seta acompanha (direita; embaixo na ultima linha). Fora do escopo: o cartao do celular (upd-ibtn--card) e a Fila de chegadas do computador (.chg-row), que nao usam .process-item/.upd-ibtn sem --card nesta arvore. */
+.process-item .upd-ibtn:not(.upd-ibtn--card) .upd-mini {
+  right: 0;
+  left: auto;
+  transform: translateY(-4px) scale(0.96);
+  transform-origin: calc(100% - 19px) 0;
+}
+
+.process-item .upd-ibtn:not(.upd-ibtn--card) .upd-mini::before {
+  right: 15px;
+  left: auto;
+  transform: rotate(45deg);
+}
+
+.process-item .upd-ibtn:not(.upd-ibtn--card).upd-ibtn--open .upd-mini {
+  transform: none;
+}
+
+.process-list > .process-swipe-row:last-child .upd-ibtn:not(.upd-ibtn--card) .upd-mini {
+  top: auto;
+  bottom: calc(100% + 10px);
+  transform: translateY(4px) scale(0.96);
+  transform-origin: calc(100% - 19px) 100%;
+}
+
+.process-list > .process-swipe-row:last-child .upd-ibtn:not(.upd-ibtn--card) .upd-mini::before {
+  top: auto;
+  bottom: -4px;
+}
+
+.process-list > .process-swipe-row:last-child .upd-ibtn:not(.upd-ibtn--card).upd-ibtn--open .upd-mini {
+  transform: none;
+}
