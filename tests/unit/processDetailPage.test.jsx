@@ -60,6 +60,7 @@ vi.mock('../../src/services/postReceiptImagesStorage', () => ({
 }))
 
 import ProcessesPage from '../../src/pages/ProcessesPage'
+import * as integrationUpdatesRepository from '../../src/services/integrationUpdatesRepository'
 
 function installMatchMedia({ desktop = true, mobile = false, reduced = false } = {}) {
   const state = { desktop, mobile, reduced }
@@ -142,6 +143,8 @@ async function openDetail(container, user) {
 
 beforeEach(() => {
   installMatchMedia({ desktop: true, mobile: false })
+  // Aviso 'Atualizações': o admin consulta integrationUpdates ao montar; espiado (sem vi.mock novo) para nao falar com o Firestore de verdade.
+  vi.spyOn(integrationUpdatesRepository, 'loadPendingIntegrationUpdates').mockResolvedValue(new Map())
   mockUseAuth.mockReset()
   mockListProcesses.mockReset()
   mockUseAuth.mockReturnValue({

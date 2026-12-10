@@ -28882,3 +28882,202 @@ body.ccf-kbd .mobile-bottom-nav {
 .ccf-total .ccf-note b {
   white-space: nowrap;
 }
+
+
+/* Aviso "Atualizações" das integrações na Fila de chegadas (variante A do mock aprovado): botão redondo de 38 px no grupo de ações, junto de favoritar e arquivar. Bloco escopado em upd-ibtn, upd-mini e upd-row--fresh, só tokens existentes, sem media query: o movimento reduzido é tratado no JS (a página não marca "fresh" e o botão ganha upd-ibtn--still). A animação (gira + pulso) só roda com upd-ibtn--fresh. */
+
+.upd-ibtn {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-self: center;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  margin-right: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 99px;
+  background: var(--primary-50);
+  color: var(--primary-700);
+  font-family: inherit;
+  text-align: left;
+  letter-spacing: normal;
+  text-transform: none;
+  cursor: pointer;
+  transition: background-color 150ms;
+}
+
+.upd-ibtn--still .upd-mini {
+  transition: none;
+}
+
+.upd-ibtn:hover {
+  background: color-mix(in srgb, var(--primary) 12%, var(--primary-50));
+  color: var(--primary-700);
+}
+
+.upd-ibtn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.upd-ibtn svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+.upd-ibtn__dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--primary);
+  border: 2px solid var(--surface);
+  box-sizing: border-box;
+}
+
+.upd-src-dot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--c, currentColor);
+}
+
+/* Tooltip leve: fontes + contagem (hover e foco por teclado). */
+.upd-mini {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 10px);
+  z-index: 20;
+  display: grid;
+  gap: 3px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: var(--ink);
+  color: var(--surface);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate(-50%, -4px) scale(0.96);
+  transform-origin: 50% 0;
+  transition:
+    opacity 0.16s,
+    transform 0.24s var(--ease-spring),
+    visibility 0s 0.24s;
+}
+
+.upd-mini::before {
+  content: "";
+  position: absolute;
+  top: -4px;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--ink);
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.upd-ibtn .upd-mini span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: inherit;
+  line-height: inherit;
+}
+
+.upd-ibtn .upd-mini .upd-mini__count {
+  opacity: 0.75;
+  font-weight: 500;
+}
+
+.upd-ibtn:hover .upd-mini,
+.upd-ibtn:focus-visible .upd-mini,
+.upd-ibtn:focus-within .upd-mini {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0) scale(1);
+  transition-delay: 0s;
+}
+
+/* Entrada: só quando o processo passou a pendente entre duas leituras. */
+.upd-ibtn--fresh {
+  animation: upd-flag-in 0.7s var(--ease-spring) both;
+}
+
+.upd-ibtn--fresh::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 2px solid var(--primary);
+  opacity: 0;
+  animation: upd-ring 2.4s ease-out 2;
+}
+
+.upd-ibtn--fresh svg {
+  animation: upd-spin 0.9s var(--ease-spring) 0.1s 1 both;
+}
+
+.upd-row--fresh {
+  animation: upd-row-in 1.6s ease;
+}
+
+@keyframes upd-flag-in {
+  from {
+    transform: scale(0) rotate(-120deg);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes upd-ring {
+  0% {
+    opacity: 0.7;
+    transform: scale(0.7);
+  }
+  80%,
+  100% {
+    opacity: 0;
+    transform: scale(1.35);
+  }
+}
+
+@keyframes upd-spin {
+  from {
+    transform: rotate(-200deg) scale(0.6);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes upd-row-in {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 70%, transparent);
+    background-color: var(--primary-50);
+  }
+  40% {
+    box-shadow: 0 0 0 10px transparent;
+  }
+  100% {
+    box-shadow: none;
+  }
+}

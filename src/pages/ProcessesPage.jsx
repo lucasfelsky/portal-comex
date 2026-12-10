@@ -22,6 +22,7 @@ import {
   pickErpDraftProcess,
 } from '../features/erp/erpProcessDraft'
 import { loadErpReference, saveErpReferenceSnapshot } from '../services/erpReferenceRepository'
+import { loadPendingIntegrationUpdates } from '../services/integrationUpdatesRepository'
 import {
   loadFupHubMeta,
   loadFupHubRows,
@@ -143,6 +144,11 @@ const ERP_AUDIT_FAILURE_NOTE = 'falha só no registro de auditoria'
 // Detalhe empilhado (remake mobile, F5): duracao da saida da camada (igual ao
 // `m-push-out` de styles.css) e a camada de baixo (lista) que fica montada.
 const DETAIL_LEAVE_MS = 420
+// Aviso "Atualizações": por quanto tempo o botão de um processo que ACABOU de passar a pendente
+// fica marcado como "novo" (gira + pulso; o anel do CSS dura 2 x 2,4 s).
+const INTEGRATION_FRESH_MS = 5200
+const NO_INTEGRATION_UPDATES = new Map()
+const NO_FRESH_IDS = new Set()
 
 function prefersReducedMotion() {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
@@ -719,6 +725,10 @@ export default function ProcessesPage() {
   const [isCreatingErpProcesses, setIsCreatingErpProcesses] = useState(false)
   const erpSaveInFlightRef = useRef(false)
   const erpReferenceSeqRef = useRef(0)
+  // Aviso "Atualizações" das integrações (so' admin): Map<processId, aviso> lido ao montar e ao voltar o foco
+  // da janela, e o Set dos que passaram a pendente entre duas leituras (anima so' esses).
+  const [integrationUpdates, setIntegrationUpdates] = useState(NO_INTEGRATION_UPDATES)
+  const [integrationFreshIds, setIntegrationFreshIds] = useState(NO_FRESH_IDS)
   const isPageMountedRef = useRef(true)
 
   // Filtros ativos: usado pra renderizar pills de filtros com X
@@ -807,6 +817,62 @@ export default function ProcessesPage() {
 
     return () => {
       isMounted = false
+    }
+  }, [isAdmin])
+
+  // Aviso "Atualizações": le os avisos pendentes (so' admin; os demais perfis nao fazem consulta alguma) ao
+  // montar e quando a aba volta a ficar visivel. Falha de leitura (ex.: regras ainda nao publicadas) nao usa o
+  // `error` da pagina: so' o console, e a lista segue com o que ja tinha. A 1a leitura nao anima nada;
+  // depois, so' o processo que PASSOU a pendente ganha gira + pulso.
+  useEffect(() => {
+    if (!isAdmin) return undefined
+    let isMounted = true
+    let isLoadingUpdates = false
+    let previousIds = null
+    let freshTimer = null
+
+    async function loadUpdates() {
+      if (isLoadingUpdates) return
+      isLoadingUpdates = true
+      try {
+        const loaded = await loadPendingIntegrationUpdates()
+        if (!isMounted) return
+        const fresh = new Set()
+        // Movimento reduzido: nenhum botão é marcado como "novo" (sem gira + pulso).
+        if (previousIds && !prefersReducedMotion()) {
+          for (const processId of loaded.keys()) {
+            if (!previousIds.has(processId)) fresh.add(processId)
+          }
+        }
+        previousIds = new Set(loaded.keys())
+        setIntegrationUpdates(loaded)
+        setIntegrationFreshIds(fresh.size > 0 ? fresh : NO_FRESH_IDS)
+        window.clearTimeout(freshTimer)
+        if (fresh.size > 0) {
+          freshTimer = window.setTimeout(() => {
+            if (isMounted) setIntegrationFreshIds(NO_FRESH_IDS)
+          }, INTEGRATION_FRESH_MS)
+        }
+      } catch (loadError) {
+        console.warn(
+          buildActionErrorMessage('Não foi possível carregar as atualizações das integrações.', loadError)
+        )
+      } finally {
+        isLoadingUpdates = false
+      }
+    }
+
+    function handleVisibility() {
+      if (document.visibilityState === 'visible') loadUpdates()
+    }
+
+    loadUpdates()
+    document.addEventListener('visibilitychange', handleVisibility)
+
+    return () => {
+      isMounted = false
+      window.clearTimeout(freshTimer)
+      document.removeEventListener('visibilitychange', handleVisibility)
     }
   }, [isAdmin])
 
@@ -2157,6 +2223,8 @@ export default function ProcessesPage() {
           onArchiveProcess={isAdmin ? handleArchiveProcess : undefined}
           onNewProcess={isAdmin ? handleCreateMode : undefined}
           onReconcileErp={isAdmin ? () => setIsErpReconcileOpen(true) : undefined}
+          integrationUpdatesByProcessId={isAdmin ? integrationUpdates : undefined}
+          integrationFreshIds={isAdmin ? integrationFreshIds : undefined}
           onExport={async (rows, exportOptions) => {
             setIsExporting(true)
             try {

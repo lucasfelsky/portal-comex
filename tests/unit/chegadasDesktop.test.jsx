@@ -64,6 +64,7 @@ vi.mock('../../src/services/postReceiptImagesStorage', () => ({
 
 import ProcessListView from '../../src/features/processes/ProcessListView'
 import ProcessesPage from '../../src/pages/ProcessesPage'
+import * as integrationUpdatesRepository from '../../src/services/integrationUpdatesRepository'
 
 // --- matchMedia controlavel (desktop >= 1041px | mobile <= 720px) -----------
 function installMatchMedia({ desktop = true, mobile = false } = {}) {
@@ -209,6 +210,8 @@ const rowOf = (container, name) => {
 
 beforeEach(() => {
   installMatchMedia({ desktop: true, mobile: false })
+  // Aviso 'Atualizações': o admin consulta integrationUpdates ao montar; espiado (sem vi.mock novo) para nao falar com o Firestore de verdade.
+  vi.spyOn(integrationUpdatesRepository, 'loadPendingIntegrationUpdates').mockResolvedValue(new Map())
 })
 
 afterEach(() => {
@@ -743,5 +746,61 @@ describe('F4b - ProcessesPage (cabecalho e troca ao vivo)', () => {
     expect(screen.queryByRole('button', { name: 'Importar do DBCorp' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Arquivados/ })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Exportar/ })).toBeInTheDocument()
+  })
+})
+
+// Aviso "Atualizações" das integrações (fatia 5, variante A) na arvore DESKTOP: botao redondo como 1o item de
+// chg-row__actions, so' para admin e so' com aviso visivel. Mesmo componente da lista legada.
+describe('Aviso "Atualizações" das integrações - fila desktop', () => {
+  const entry = (overrides = {}) => ({
+    processId: 'p-1',
+    lastAt: '2026-12-09 14:18',
+    groups: [],
+    rowCount: 2,
+    sourceIds: ['dbcorp-hub'],
+    allApplied: true,
+    ...overrides,
+  })
+
+  it('admin: o botao e o 1o item de chg-row__actions (antes de favoritar e arquivar) so na linha com aviso', () => {
+    const { container } = renderView({ integrationUpdatesByProcessId: new Map([['p-1', entry()]]) })
+    expect(container.querySelectorAll('.upd-ibtn')).toHaveLength(1)
+    const actions = rowOf(container, 'Resina epóxi líquida').querySelector('.chg-row__actions')
+    expect(actions.firstElementChild).toHaveClass('upd-ibtn')
+    expect(actions.firstElementChild).toHaveAttribute('aria-label', '2 atualizações de integrações')
+    expect(actions.children[1]).toHaveAttribute('aria-label', 'Favoritar processo')
+    expect(rowOf(container, 'Dióxido de titânio').querySelector('.upd-ibtn')).toBeNull()
+    expect(actions.querySelector('.upd-mini')).toHaveTextContent('2 atualizações aplicadas · abra o processo')
+  })
+
+  it('o clique no botao nao abre o processo (como no mock); o clique na linha abre', async () => {
+    const user = userEvent.setup()
+    const { container, props } = renderView({ integrationUpdatesByProcessId: new Map([['p-1', entry()]]) })
+    await user.click(container.querySelector('.upd-ibtn'))
+    expect(props.onSelectProcess).not.toHaveBeenCalled()
+    await user.click(rowOf(container, 'Resina epóxi líquida'))
+    expect(props.onSelectProcess).toHaveBeenCalledWith('p-1')
+  })
+
+  it('nao-admin: nao renderiza o botao mesmo recebendo o Map', () => {
+    const { container } = renderView({
+      isAdmin: false,
+      integrationUpdatesByProcessId: new Map([['p-1', entry()]]),
+    })
+    expect(container.querySelectorAll('.upd-ibtn')).toHaveLength(0)
+  })
+
+  it('"fresh" anima so a linha e o botao marcados', () => {
+    const { container } = renderView({
+      integrationUpdatesByProcessId: new Map([
+        ['p-1', entry()],
+        ['p-2', entry({ processId: 'p-2', rowCount: 1 })],
+      ]),
+      integrationFreshIds: new Set(['p-2']),
+    })
+    expect(rowOf(container, 'Resina epóxi líquida')).not.toHaveClass('upd-row--fresh')
+    expect(rowOf(container, 'Resina epóxi líquida').querySelector('.upd-ibtn')).not.toHaveClass('upd-ibtn--fresh')
+    expect(rowOf(container, 'Dióxido de titânio')).toHaveClass('upd-row--fresh')
+    expect(rowOf(container, 'Dióxido de titânio').querySelector('.upd-ibtn')).toHaveClass('upd-ibtn--fresh')
   })
 })

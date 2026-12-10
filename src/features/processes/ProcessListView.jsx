@@ -20,6 +20,7 @@ import useMediaQuery from '../../hooks/useMediaQuery'
 import ProcessListDesktop from './ProcessListDesktop'
 import ProcessMobileCard from './ProcessMobileCard'
 import ChegadasFilterSheet from './ChegadasFilterSheet'
+import IntegrationRowFlag from '../integrationUpdates/IntegrationRowFlag'
 import { getProcessStage, PROCESS_STAGES } from './processStage'
 import {
   buildProcessAlerts,
@@ -91,7 +92,11 @@ function ProcessRow({
   onToggleFavorite,
   onArchiveProcess,
   isArchivedRow = false,
+  integrationUpdate = null,
+  isIntegrationFresh = false,
 }) {
+  // Aviso "Atualizações" das integrações: só admin, só com pelo menos 1 linha visível (o repositório já filtra).
+  const showIntegrationFlag = Boolean(isAdmin && integrationUpdate && integrationUpdate.rowCount > 0)
   // Arquivado automatico (recebido ha 7+ dias) nao tem "Restaurar": a leitura o arquivaria de novo.
   const canArchive = isAdmin && typeof onArchiveProcess === 'function' && !item.autoArchived
   // Estrela de favorito: entra com mola (scale 0 -> 1) so ao ativar.
@@ -178,7 +183,7 @@ function ProcessRow({
       <div
         role="button"
         tabIndex={0}
-        className={`process-item process-item--button process-swipe-row__content${isSelected ? ' process-item--selected' : ''}`}
+        className={`process-item process-item--button process-swipe-row__content${isSelected ? ' process-item--selected' : ''}${showIntegrationFlag && isIntegrationFresh ? ' upd-row--fresh' : ''}`}
         style={
           isMobile
             ? { transform: `translateX(${swipe.translateX}px)`, transition: swipe.isDragging ? 'none' : undefined }
@@ -270,6 +275,9 @@ function ProcessRow({
             </div>
           ) : null}
           <div className="process-item__inline-actions" onClick={(e) => e.stopPropagation()}>
+            {showIntegrationFlag ? (
+              <IntegrationRowFlag entry={integrationUpdate} isFresh={isIntegrationFresh} />
+            ) : null}
             {onToggleFavorite ? (
               <button
                 type="button"
@@ -353,6 +361,10 @@ export default function ProcessListView({
   // alimenta a contagem "Ver N processos" da folha. Sem ele a contagem usa a
   // lista ja filtrada.
   applyListFilters,
+  // Aviso "Atualizações" (só admin): Map<processId, aviso> de getVisibleIntegrationUpdate e o Set dos ids
+  // que PASSARAM a pendente na última leitura (animam gira + pulso).
+  integrationUpdatesByProcessId,
+  integrationFreshIds,
 }) {
   // F16.8: swipe-to-favoritar — só uma linha revelada por vez.
   const [openSwipeId, setOpenSwipeId] = useState(null)
@@ -539,6 +551,8 @@ export default function ProcessListView({
       isFavorite={Boolean(favoriteProcessIds?.includes(item.id))}
       onToggleFavorite={onToggleFavorite}
       onArchiveProcess={onArchiveProcess}
+      integrationUpdate={isAdmin ? (integrationUpdatesByProcessId?.get(item.id) ?? null) : null}
+      isIntegrationFresh={Boolean(integrationFreshIds?.has(item.id))}
     />
   )
 
@@ -619,6 +633,8 @@ export default function ProcessListView({
         archivedProcesses={archivedProcesses}
         onArchiveProcess={onArchiveProcess}
         onNewProcess={onNewProcess}
+        integrationUpdatesByProcessId={integrationUpdatesByProcessId}
+        integrationFreshIds={integrationFreshIds}
         canViewArchived={canViewArchived}
         isShowingArchived={isShowingArchived}
         onToggleArchived={() => setShowArchived((v) => !v)}
