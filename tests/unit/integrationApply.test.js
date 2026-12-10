@@ -16,6 +16,7 @@ import {
   dayDeltaBetween,
   diffProcessFields,
 } from '../../functions/src/integrations/applyIntegrationChanges.js'
+import { hasUpdatedEta } from '../../src/features/processes/processListShared.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -491,6 +492,48 @@ describe('primeiro contato (protectFirstContact) - respeita o valor do Portal e 
     expect(rows[0].note).toBe('')
   })
 
+  describe('par atomico fora do primeiro contato (meia edicao manual trava o par inteiro)', () => {
+    const applied = { vesselName: 'OMEGA STAR', voyage: 'V.123', duimpNumber: '99/000001-0', duimpRegisteredAt: '2099-01-20T10:00' }
+    const lastApplied = { ...applied }
+    const held = (rows) => rows.map((row) => [row.field, row.status, row.note])
+
+    it('viagem editada a mao: o navio novo tambem nao aplica (MANUAL_EDIT_NOTE), patch vazio, base intacta', () => {
+      const process = baseProcess({ ...applied, voyage: 'V.HUMANA' })
+      const { rows, patch, baseline } = diffProcessFields(process, { vesselName: 'ALFA STAR', voyage: 'V.9' }, { protectFirstContact: true, lastApplied })
+      expect(patch).toEqual({})
+      expect(baseline).toEqual({})
+      expect(held(rows)).toEqual([
+        ['vesselName', 'editado_a_mao', MANUAL_EDIT_NOTE],
+        ['voyage', 'editado_a_mao', MANUAL_EDIT_NOTE],
+      ])
+    })
+
+    it('par incompleto: so o nº da DUIMP vem e a data esta editada a mao -> o nº nao aplica; sem edicao -> aplica', () => {
+      const locked = diffProcessFields(baseProcess({ ...applied, duimpRegisteredAt: '2099-01-21T08:00' }), { duimpNumber: '99/000002-0' }, { protectFirstContact: true, lastApplied })
+      expect(locked.patch).toEqual({})
+      expect(held(locked.rows)).toEqual([['duimpNumber', 'editado_a_mao', MANUAL_EDIT_NOTE]])
+
+      const free = diffProcessFields(baseProcess(applied), { duimpNumber: '99/000002-0' }, { protectFirstContact: true, lastApplied })
+      expect(free.patch).toEqual({ duimpNumber: '99/000002-0' })
+    })
+
+    it('sem protectFirstContact (sombra) nada muda: so a metade editada fica como editado_a_mao, a outra segue "aplicar"', () => {
+      const process = baseProcess({ ...applied, voyage: 'V.HUMANA' })
+      const { rows, patch } = diffProcessFields(process, { vesselName: 'ALFA STAR', voyage: 'V.9' }, { lastApplied })
+      expect(patch).toEqual({ vesselName: 'ALFA STAR' })
+      expect(held(rows)).toEqual([
+        ['vesselName', 'aplicar', ''],
+        ['voyage', 'editado_a_mao', MANUAL_EDIT_NOTE],
+      ])
+    })
+
+    it('metade sem edicao nao trava; o outro par continua independente', () => {
+      const process = baseProcess({ ...applied, duimpNumber: '99/000009-0' }) // so' a DUIMP editada
+      const { patch } = diffProcessFields(process, { vesselName: 'ALFA STAR', voyage: 'V.9', duimpNumber: '99/000002-0', duimpRegisteredAt: '2099-02-01' }, { protectFirstContact: true, lastApplied })
+      expect(patch).toEqual({ vesselName: 'ALFA STAR', voyage: 'V.9' })
+    })
+  })
+
   it('transacao: grava so o que o Portal tinha vazio, mantem o diferente com linha e nota, e grava a base de todos', async () => {
     const db = createFakeDb({ [processPath]: baseProcess() })
     const result = await runProtected(db, { values: HUB })
@@ -704,6 +747,7 @@ describe('applyIntegrationChanges - teto do log e guardas', () => {
     await expect(run(db, { processId: '' })).rejects.toThrow('processo_invalido')
     await expect(run(db, { at: '2099-01-15T08:58:00.000Z' })).rejects.toThrow('data_invalida')
     await expect(run(db, { at: '2099-02-31 08:58' })).rejects.toThrow('data_invalida')
+    await expect(run(db, { at: '2099-01-15 08:58:3' })).rejects.toThrow('data_invalida')
     await expect(run({}, {})).rejects.toThrow('db_invalido')
     expect(db.writes).toEqual([])
   })
@@ -711,5 +755,144 @@ describe('applyIntegrationChanges - teto do log e guardas', () => {
   it('não usa toISOString', () => {
     const text = readFileSync(join(here, '../../functions/src/integrations/applyIntegrationChanges.js'), 'utf8')
     expect(text).not.toMatch(/toISOString/)
+  })
+})
+
+// Mesma convencao do save humano e da Next Shipping: o Portal le `etaOriginal ?? eta`; ETA que muda num processo sem
+// original guarda o ETA anterior em `etaOriginal`. Nunca sobrescreve, nunca na sombra, nunca em `lastApplied`.
+describe('etaOriginal - preenchido pelo aplicador quando a ETA e aplicada', () => {
+  const withoutOriginal = (overrides = {}) => {
+    const process = baseProcess(overrides)
+    if (process.etaOriginal === undefined || !('etaOriginal' in overrides)) delete process.etaOriginal
+    return process
+  }
+
+  it('(a) ETA aplicada em processo sem etaOriginal grava etaOriginal = ETA anterior, no mesmo update do processo', async () => {
+    for (const absent of [undefined, '', '   ']) {
+      const db = createFakeDb({ [processPath]: withoutOriginal({ etaOriginal: absent }) })
+      const result = await run(db, { values: { eta: '2099-02-17' } })
+      expect(result).toEqual({ outcome: 'aplicado', changes: 1, notApplied: 0 })
+      expect(db.store.get(processPath)).toMatchObject({
+        eta: '2099-02-17',
+        etaOriginal: '2099-02-10',
+        updatedById: 'integracao:dbcorp-hub',
+        updatedByName: 'ADMB Hub',
+        updatedAt: 'SERVER_TS',
+      })
+      // um unico commit em processes (etaOriginal vai junto com a ETA) + o log
+      expect(db.writes.filter((write) => write.path === processPath)).toHaveLength(1)
+      // etaOriginal nao e campo da integracao: fora de lastApplied, do log e da whitelist
+      const log = db.store.get(updatePath)
+      expect(log.lastApplied).toEqual({ eta: '2099-02-17' })
+      expect(JSON.stringify(log)).not.toContain('etaOriginal')
+      expect(log.groups[0].rows.map((row) => row.field)).toEqual(['eta'])
+    }
+    expect(INTEGRATION_FIELDS).not.toContain('etaOriginal')
+  })
+
+  it('(a) com a protecao do primeiro contato ligada e base em lastApplied, a ETA aplicada tambem preenche etaOriginal', async () => {
+    const db = createFakeDb({
+      [processPath]: withoutOriginal(),
+      [updatePath]: { processId: PROCESS_ID, pending: false, lastApplied: { eta: '2099-02-10' }, groups: [], diffSignatures: {} },
+    })
+    await runProtected(db, { values: { eta: '2099-02-17' } })
+    expect(db.store.get(processPath)).toMatchObject({ eta: '2099-02-17', etaOriginal: '2099-02-10' })
+  })
+
+  it('(b) etaOriginal ja preenchido nunca e sobrescrito, nem em ETAs sucessivas', async () => {
+    const db = createFakeDb({ [processPath]: baseProcess({ etaOriginal: '2099-02-01' }) })
+    await run(db, { values: { eta: '2099-02-17' } })
+    expect(db.store.get(processPath)).toMatchObject({ eta: '2099-02-17', etaOriginal: '2099-02-01' })
+    await run(db, { values: { eta: '2099-03-05' }, at: '2099-01-16 08:58' })
+    expect(db.store.get(processPath)).toMatchObject({ eta: '2099-03-05', etaOriginal: '2099-02-01' })
+  })
+
+  it('ETAs sucessivas em processo sem original guardam so a PRIMEIRA ETA anterior', async () => {
+    const db = createFakeDb({ [processPath]: withoutOriginal() })
+    await run(db, { values: { eta: '2099-02-17' } })
+    await run(db, { values: { eta: '2099-03-05' }, at: '2099-01-16 08:58' })
+    expect(db.store.get(processPath)).toMatchObject({ eta: '2099-03-05', etaOriginal: '2099-02-10' })
+  })
+
+  it('(c) processo sem ETA anterior nao grava etaOriginal (o front cai em etaOriginal ?? eta)', async () => {
+    const db = createFakeDb({ [processPath]: withoutOriginal({ eta: '' }) })
+    const result = await run(db, { values: { eta: '2099-02-17' } })
+    expect(result.outcome).toBe('aplicado')
+    const process = db.store.get(processPath)
+    expect(process.eta).toBe('2099-02-17')
+    expect(process).not.toHaveProperty('etaOriginal')
+  })
+
+  it('(d) sombra: so log, etaOriginal nunca e gravado', async () => {
+    const db = createFakeDb({ [processPath]: withoutOriginal() })
+    const before = structuredClone(db.store.get(processPath))
+    const result = await run(db, { mode: 'sombra', values: { eta: '2099-02-17' } })
+    expect(result.outcome).toBe('sombra')
+    expect(db.store.get(processPath)).toEqual(before)
+    expect(db.writes.map((write) => write.path)).toEqual([updatePath])
+  })
+
+  it('(d) primeiro contato: ETA mantida (Portal diferente) ou igual (so base) nao grava etaOriginal', async () => {
+    const kept = createFakeDb({ [processPath]: withoutOriginal() })
+    await runProtected(kept, { values: { eta: '2099-02-17' } })
+    expect(kept.store.get(processPath)).toEqual(withoutOriginal())
+    expect(kept.writes.map((write) => write.path)).toEqual([updatePath])
+
+    const same = createFakeDb({ [processPath]: withoutOriginal() })
+    await runProtected(same, { values: { eta: '2099-02-10' } })
+    expect(same.store.get(processPath)).toEqual(withoutOriginal())
+  })
+
+  it('(d) primeiro contato com ETA do Portal vazia: aplica a ETA, mas sem ETA anterior nao ha etaOriginal', async () => {
+    const db = createFakeDb({ [processPath]: withoutOriginal({ eta: '' }) })
+    await runProtected(db, { values: { eta: '2099-02-17' } })
+    const process = db.store.get(processPath)
+    expect(process.eta).toBe('2099-02-17')
+    expect(process).not.toHaveProperty('etaOriginal')
+  })
+
+  it('(d) ETA editada a mao depois da ultima aplicacao e mantida: nao grava etaOriginal', async () => {
+    const db = createFakeDb({
+      [processPath]: withoutOriginal({ eta: '2099-02-12' }),
+      [updatePath]: { processId: PROCESS_ID, pending: false, lastApplied: { eta: '2099-02-10' }, groups: [], diffSignatures: {} },
+    })
+    await run(db, { values: { eta: '2099-02-17', etd: '2099-01-02' } })
+    const process = db.store.get(processPath)
+    expect(process).toMatchObject({ eta: '2099-02-12', etd: '2099-01-02' })
+    expect(process).not.toHaveProperty('etaOriginal')
+  })
+
+  it('(e) outros campos aplicados (etd, navio) sozinhos nao gravam etaOriginal', async () => {
+    const db = createFakeDb({ [processPath]: withoutOriginal() })
+    await run(db, { values: { etd: '2099-01-02', vesselName: 'ALFA WAVE', voyage: 'V.9', eta: '2099-02-10' } })
+    const process = db.store.get(processPath)
+    expect(process).toMatchObject({ etd: '2099-01-02', vesselName: 'ALFA WAVE', voyage: 'V.9', eta: '2099-02-10' })
+    expect(process).not.toHaveProperty('etaOriginal')
+  })
+
+  it('ETA junto com outros campos: etaOriginal sai no mesmo update e o dual schema fica intacto', async () => {
+    const db = createFakeDb({ [processPath]: withoutOriginal() })
+    await run(db, { values: { eta: '2099-02-17', etd: '2099-01-02', vesselName: 'ALFA WAVE' } })
+    const process = db.store.get(processPath)
+    expect(process).toMatchObject({ eta: '2099-02-17', etd: '2099-01-02', vesselName: 'ALFA WAVE', etaOriginal: '2099-02-10' })
+    expect(process.collectionScheduledAt).toBe('2099-03-01T09:00')
+    expect(process.collectionWindows).toEqual([{ start: '2099-03-01T09:00' }])
+  })
+
+  it('(f) o front le etaOriginal ?? eta: antes do fix a ETA "atualizada" sumia; agora o helper acende', async () => {
+    // Normalizacao do Portal (processesRepository.normalizeProcess): etaOriginal ?? eta.
+    const asFrontSees = (doc) => ({ ...doc, etaOriginal: doc.etaOriginal ?? doc.eta })
+
+    const db = createFakeDb({ [processPath]: withoutOriginal() })
+    expect(hasUpdatedEta(asFrontSees(db.store.get(processPath)))).toBe(false)
+    await run(db, { values: { eta: '2099-02-17' } })
+    const after = asFrontSees(db.store.get(processPath))
+    expect(after.etaOriginal).toBe('2099-02-10')
+    expect(hasUpdatedEta(after)).toBe(true)
+
+    // Sem o preenchimento (processo sem ETA anterior), o front nao acusa atualizacao.
+    const blank = createFakeDb({ [processPath]: withoutOriginal({ eta: '' }) })
+    await run(blank, { values: { eta: '2099-02-17' } })
+    expect(hasUpdatedEta(asFrontSees(blank.store.get(processPath)))).toBe(false)
   })
 })

@@ -36,7 +36,8 @@ function buildActionErrorMessage(prefix, error) {
   return details ? `${prefix} (${details})` : prefix
 }
 
-// 'YYYY-MM-DD' | 'YYYY-MM-DDTHH:mm' | 'YYYY-MM-DD HH:mm' -> 'dd/mm/aaaa' [+ ' hh:mm']; outro texto passa como está.
+// 'YYYY-MM-DD' | 'YYYY-MM-DDTHH:mm' | 'YYYY-MM-DD HH:mm' | 'YYYY-MM-DD HH:mm:ss' -> 'dd/mm/aaaa' [+ ' hh:mm'] (segundos não
+// aparecem: o regex não é ancorado no fim); outro texto passa como está.
 // Formatação manual do texto (sem objeto Date nem conversão para UTC): não muda de dia em BRT.
 export function formatIntegrationValue(value) {
   const text = typeof value === 'string' ? value.trim() : ''

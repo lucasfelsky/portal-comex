@@ -337,6 +337,22 @@ describe('markIntegrationUpdatesSeen (único update permitido pelas rules)', () 
     expect(Object.keys(payload).sort()).toEqual(['pending', 'seenAt', 'seenById', 'seenByName', 'seenUpTo'])
   })
 
+  it('lastAt com segundos passa intacto (a rule compara igualdade exata); HH:mm de documentos antigos também', async () => {
+    mockUpdateDoc.mockResolvedValue(undefined)
+    await markIntegrationUpdatesSeen('p-1', '2026-12-09 14:18:42')
+    await markIntegrationUpdatesSeen('p-1', '2026-12-09 14:18')
+    expect(mockUpdateDoc.mock.calls[0][1].seenUpTo).toBe('2026-12-09 14:18:42')
+    expect(mockUpdateDoc.mock.calls[1][1].seenUpTo).toBe('2026-12-09 14:18')
+    for (const stamp of ['2026-12-09 14:18:42', '2026-12-09 14:18']) {
+      expect(normalizeIntegrationUpdate('p-1', { lastAt: stamp, groups: [{ source: 'dbcorp-hub', at: stamp, mode: 'aplicar', rows: [] }] })).toMatchObject({
+        lastAt: stamp,
+        groups: [{ at: stamp }],
+      })
+    }
+    // Ordenaveis como texto: o grupo gravado depois no mesmo minuto fica acima do visto antigo.
+    expect('2026-12-09 14:18:42' > '2026-12-09 14:18').toBe(true)
+  })
+
   it('sem nome usa o e-mail; sem ator manda texto vazio (nunca undefined, que o Firestore recusa)', async () => {
     mockUpdateDoc.mockResolvedValue(undefined)
     await markIntegrationUpdatesSeen('p-1', '2026-12-09 14:18', { actor: { uid: 'u-1', email: 'a@exemplo.test' } })

@@ -16,12 +16,15 @@
 // Idempotente por construcao: rodar 2x com os mesmos valores nao acha diff na 2a (em 'aplicar' o processo ja esta igual;
 // em 'sombra' e para "nao aplicado", o diff completo da rodada e' comparado com `diffSignatures` da rodada anterior e
 // so' o que e' novo vira grupo; diff identico ao anterior nao grava nada, nem `pending`).
-// `updatedById` = 'integracao:<sourceId>' (nunca um uid real): `createProcessUpdateNotifications` sai sem achar o ator,
-// entao nao ha notificacao nem e-mail em massa. Nao toca `etaOriginal`, `collectionScheduledAt` nem `collectionWindows`.
+// `updatedById` = 'integracao:<sourceId>' (nunca um uid real): `createProcessUpdateNotifications` trata o prefixo como um
+// ator Admin sintetico (sem consultar perfil) e avisa os FAVORITOS como se um Admin tivesse editado; o marco de
+// `recordProcessMilestoneEvents` segue ignorando esse ator. Nao toca `collectionScheduledAt` nem `collectionWindows`.
+// `etaOriginal` so' e' preenchido (com o ETA anterior) quando a ETA e' APLICADA e o processo ainda nao tem original;
+// nunca sobrescreve.
 // Nada aqui loga valor: quem chama so' recebe contagens e o codigo do resultado.
 //
 // Schema de `integrationUpdates/{processId}` (so' admin le; escrita so' Admin SDK, exceto o "visto"):
-//   { processId, pending, lastAt: 'YYYY-MM-DD HH:mm' (Brasilia, texto), seenUpTo, seenAt, seenById, seenByName,
+//   { processId, pending, lastAt: 'YYYY-MM-DD HH:mm:ss' (Brasilia, texto; docs antigos tem 'HH:mm'), seenUpTo, seenAt, seenById, seenByName,
 //     sources: [sourceId], lastApplied: { <campo>: <valor> },
 //     diffSignatures: { <sourceId>: [assinatura] } (todas as linhas pendentes nao aplicadas do ultimo diff da fonte),
 //     groups: [{ source, at, mode, rows: [{ field, label, before, after, deltaDays|null, cardKey, status, note }] }] }
@@ -45,7 +48,9 @@ const FIELD_PAIRS = Object.freeze([
   ['duimpNumber', 'duimpRegisteredAt'],
 ])
 
-const AT_PATTERN = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/
+// 'YYYY-MM-DD HH:mm:ss' (o que `fupHubSync` grava desde a correcao da corrida do "visto"); 'HH:mm' (documentos e chamadas
+// antigas) continua aceito. Os dois formatos sao texto ordenavel entre si ('09:30' < '09:30:15').
+const AT_PATTERN = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?$/
 
 // Campos do processo que a integracao pode tocar (whitelist P3 do plano), na ordem das linhas do log.
 const FIELD_SPECS = Object.freeze([
@@ -158,8 +163,14 @@ function isPortalFieldEmpty(field, process, before) {
 //   - Portal VAZIO no campo: aplica (nao ha o que perder) e vira `aplicado`;
 //   - Portal com valor DIFERENTE: NAO sobrescreve; linha `editado_a_mao` com FIRST_CONTACT_NOTE (before = Portal, after =
 //     Hub) e `baseline[campo]` = valor do Hub. Na rodada seguinte vale a regra normal (processo !== lastApplied = a mao).
-// Pares navio/viagem e DUIMP numero/data andam juntos: se um e' mantido, o outro sem base tambem (nada de navio novo com
-// viagem velha, nem data de uma DUIMP com o numero de outra).
+// Pares navio/viagem e DUIMP numero/data andam juntos (so' com `protectFirstContact`, isto e', em 'aplicar'):
+//   - primeiro contato: se um e' mantido, o outro sem base tambem (nada de navio novo com viagem velha, nem data de uma
+//     DUIMP com o numero de outra);
+//   - SEMPRE: se QUALQUER metade esta editada a mao (campo com base e processo !== base), nenhuma das duas e' aplicada; as
+//     linhas do par saem `editado_a_mao` (MANUAL_EDIT_NOTE), sem escrita e com `lastApplied` intacto. Vale tambem para par
+//     INCOMPLETO (fonte so' envia uma metade): a enviada nao aplica se a outra esta travada; se a outra nao foi enviada e nao
+//     esta editada (ou nao tem base), a enviada aplica normalmente. A trava dura enquanto a edicao manual existir (ate' o
+//     humano desfazer ou a base ser realinhada, ex.: rebaseline da proposta aplicada).
 export function diffProcessFields(process, values, { lastApplied, protectFirstContact = false } = {}) {
   const current = isRecord(process) ? process : {}
   const incoming = isRecord(values) ? values : {}
@@ -198,6 +209,21 @@ export function diffProcessFields(process, values, { lastApplied, protectFirstCo
   }
 
   if (protectFirstContact) {
+    // Par atomico SEMPRE (nao so' no primeiro contato): se QUALQUER metade esta "editada a mao" (campo com base e processo
+    // !== base), a outra metade nao e' aplicada tambem, nem que a fonte so' tenha enviado uma delas. Vale ate' a edicao
+    // manual ser desfeita ou a base ser realinhada. Metade sem base e sem linha de primeiro contato NAO conta como editada.
+    for (const pair of FIELD_PAIRS) {
+      const manuallyLocked = pair.some(
+        (field) => Object.prototype.hasOwnProperty.call(baseline, field) && (current[field] ?? '') !== (baseline[field] ?? '')
+      )
+      if (!manuallyLocked) continue
+      for (const row of rows) {
+        if (!pair.includes(row.field) || row.status !== 'aplicar') continue
+        row.status = 'editado_a_mao'
+        row.note = MANUAL_EDIT_NOTE
+        delete patch[row.field]
+      }
+    }
     for (const pair of FIELD_PAIRS) {
       const pairRows = rows.filter((row) => pair.includes(row.field))
       if (!pairRows.some((row) => row.note === FIRST_CONTACT_NOTE)) continue
@@ -226,7 +252,9 @@ function rowSignature(row) {
   return [row.field, row.before, row.after, row.status].join('\u0001')
 }
 
-// Transacional. `values` = saida de `fupHubProcessValues` para este processo; `at` = 'YYYY-MM-DD HH:mm' (Brasilia).
+// Transacional. `values` = saida de `fupHubProcessValues` para este processo; `at` = 'YYYY-MM-DD HH:mm:ss' (Brasilia; 'HH:mm'
+// continua aceito). `lastAt` ganha segundos para a trava do "visto" (`seenUpTo == lastAt` nas rules) separar gravacoes do mesmo
+// minuto. Limite residual: duas gravacoes no MESMO segundo ainda colidem.
 // -> { outcome, changes, notApplied }
 //   outcome  'aplicado' | 'sombra' | 'sem_mudanca' | 'processo_inexistente' | 'fonte_inelegivel'
 //   changes  linhas do grupo gravadas como aplicadas (modo aplicar) ou previstas (modo sombra);
@@ -321,9 +349,17 @@ export async function applyIntegrationChanges({
     const nextLastApplied = { ...lastApplied, ...baseline }
     for (const row of appliedRows) nextLastApplied[row.field] = row.after
 
+    // Mesma convencao do save humano (`ProcessesPage`): o Portal le `etaOriginal ?? eta`; se a ETA muda e o processo ainda
+    // nao guardou o original, guarda o ETA anterior. So' quando a ETA foi de fato APLICADA (nunca em sombra, nem no
+    // primeiro contato mantido) e nunca sobrescreve um `etaOriginal` ja preenchido. Nao entra em `lastApplied`.
+    const etaRow = appliedRows.find((row) => row.field === 'eta')
+    const fillEtaOriginal =
+      etaRow !== undefined && cleanCell(process.etaOriginal) === '' && etaRow.before !== '' && etaRow.before !== etaRow.after
+
     if (appliedRows.length > 0) {
       transaction.update(processRef, {
         ...Object.fromEntries(appliedRows.map((row) => [row.field, row.after])),
+        ...(fillEtaOriginal ? { etaOriginal: etaRow.before } : {}),
         updatedById: `${INTEGRATION_ACTOR_PREFIX}${source.id}`,
         updatedByName: source.short,
         updatedAt: serverTimestamp(),

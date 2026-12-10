@@ -108,6 +108,9 @@ describe('formatIntegrationValue', () => {
     expect(formatIntegrationValue('2027-01-09')).toBe('09/01/2027')
     expect(formatIntegrationValue('2026-12-09 14:18')).toBe('09/12/2026 14:18')
     expect(formatIntegrationValue('2026-12-09T08:30')).toBe('09/12/2026 08:30')
+    // Carimbo gravado com segundos ('YYYY-MM-DD HH:mm:ss'): exibe dd/mm/aaaa HH:mm, sem os segundos; os dois formatos convivem.
+    expect(formatIntegrationValue('2026-12-09 14:18:42')).toBe('09/12/2026 14:18')
+    expect(formatIntegrationValue('2026-12-09 14:18:00')).toBe(formatIntegrationValue('2026-12-09 14:18'))
     expect(formatIntegrationValue('')).toBe('—')
     expect(formatIntegrationValue(undefined)).toBe('—')
     expect(formatIntegrationValue('Navio Exemplo II')).toBe('Navio Exemplo II')

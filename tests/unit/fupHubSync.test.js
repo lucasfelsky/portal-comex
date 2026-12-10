@@ -46,6 +46,7 @@ import {
   FUP_HUB_WINDOW_END_MINUTES,
   createFupHubRoundCache,
   hashFupDoc,
+  integrationAt,
   isWithinFupHubWindow,
   runFupHubSync,
   shouldRunFullRound,
@@ -1864,7 +1865,7 @@ describe('runFupHubSync - gancho do aviso Atualizacoes (modo aplicar em producao
     }
   })
 
-  it('gravado com vinculo: chama o aplicador por processo, em sombra, com `at` em Brasilia (YYYY-MM-DD HH:mm)', async () => {
+  it('gravado com vinculo: chama o aplicador por processo, em sombra, com `at` em Brasilia com segundos (YYYY-MM-DD HH:mm:ss)', async () => {
     const { raws, finances, ids } = makeLinkedItems()
     const store = makeIntegrationStore(new Map([['proc-a', [ids[0], ids[1]]]]))
 
@@ -1884,7 +1885,7 @@ describe('runFupHubSync - gancho do aviso Atualizacoes (modo aplicar em producao
         duimpNumber: '99/123456-0',
         duimpRegisteredAt: '2099-01-22T00:00',
       },
-      at: '2099-01-15 08:58',
+      at: '2099-01-15 08:58:30',
       mode: 'sombra',
     })
     expect(result.counts).toMatchObject({ processesLinked: 1, processesUpdated: 1, processesConflicted: 0, processErrors: 0 })
@@ -2138,7 +2139,7 @@ describe('runFupHubSync + createFupHubStore - modo sombra com db falso', () => {
     expect(db.updates).toEqual([])
     expect(db.docs.get('processes/proc-a')).toEqual(PROCESS)
     const log = db.docs.get('integrationUpdates/proc-a')
-    expect(log).toMatchObject({ processId: 'proc-a', pending: true, lastAt: '2099-01-15 08:58', sources: ['dbcorp-hub'] })
+    expect(log).toMatchObject({ processId: 'proc-a', pending: true, lastAt: '2099-01-15 08:58:30', sources: ['dbcorp-hub'] })
     expect(typeof log.lastAt).toBe('string')
     expect(log.groups[0]).toMatchObject({ source: 'dbcorp-hub', mode: 'sombra' })
     expect(log.groups[0].rows.map((row) => row.field)).toEqual(['etd', 'eta', 'duimpNumber', 'duimpRegisteredAt'])
@@ -2551,7 +2552,7 @@ describe('runFupHubSync + createFupHubStore - modo aplicar com db falso (opcao i
     expect(after.collectionWindows).toEqual([{ scheduledAt: '2099-03-01T09:00' }])
 
     const log = db.docs.get('integrationUpdates/proc-a')
-    expect(log).toMatchObject({ processId: 'proc-a', pending: true, lastAt: '2099-01-15 08:58', sources: ['dbcorp-hub'] })
+    expect(log).toMatchObject({ processId: 'proc-a', pending: true, lastAt: '2099-01-15 08:58:30', sources: ['dbcorp-hub'] })
     expect(log.groups).toHaveLength(1)
     expect(log.groups[0]).toMatchObject({ source: 'dbcorp-hub', mode: 'aplicar' })
     expect(log.groups[0].rows.map((row) => [row.field, row.status])).toEqual(WHITELIST.map((field) => [field, 'aplicado']))
@@ -2623,6 +2624,26 @@ describe('runFupHubSync + createFupHubStore - modo aplicar com db falso (opcao i
     }
     expect(db.docs.get('processes/proc-a').etaOriginal).toBe(PROCESS.etaOriginal)
     expectOnlyWhitelistWrites(db)
+  })
+
+  it('processo SEM etaOriginal: a ETA aplicada guarda o ETA anterior em etaOriginal (so na 1a mudanca) e o log nao registra o campo', async () => {
+    const { etaOriginal: _omitted, ...withoutOriginal } = PROCESS
+    const { db, store, reader, raws } = setup({ process: withoutOriginal })
+    await runAplicar({ reader, store })
+
+    expect(db.updates).toHaveLength(1)
+    expect(db.updates[0].data).toMatchObject({ eta: '2099-01-20', etaOriginal: '2099-02-10', updatedById: HUB_ACTOR })
+    expect(db.docs.get('processes/proc-a')).toMatchObject({ eta: '2099-01-20', etaOriginal: '2099-02-10' })
+    const log = db.docs.get('integrationUpdates/proc-a')
+    expect(log.lastApplied).not.toHaveProperty('etaOriginal')
+    expect(JSON.stringify(log.groups)).not.toContain('etaOriginal')
+
+    // 2a mudanca de ETA: o original ja existe e nao e tocado.
+    changeHub(reader, raws, { eta_data: '2099-06-30' })
+    await runAplicar({ reader, store })
+    expect(db.updates).toHaveLength(2)
+    expect(db.updates[1].data).not.toHaveProperty('etaOriginal')
+    expect(db.docs.get('processes/proc-a')).toMatchObject({ eta: '2099-06-30', etaOriginal: '2099-02-10' })
   })
 
   it('reprocesso com hookPending e idempotente em aplicar: nao reaplica nem duplica grupo no log', async () => {
@@ -3067,5 +3088,21 @@ describe('runFupHubSync - processErrorsTotal / lastProcessErrorAt / processError
     expect(store.data.meta).not.toHaveProperty('lastProcessErrorAt')
     expect(store.data.meta).not.toHaveProperty('processErrorsSince')
     expect(store.data.meta.hookPending).toBe(true)
+  })
+})
+
+describe('integrationAt - carimbo `at` do aviso com segundos', () => {
+  it.each([
+    ['2099-01-15 08:58:30', '2099-01-15 08:58:30'],
+    ['2099-01-15 08:58:30.123', '2099-01-15 08:58:30'],
+    ['2099-01-15 08:58', '2099-01-15 08:58'],
+  ])('%s -> %s (Brasilia, sem Date nem fuso)', (input, expected) => {
+    expect(integrationAt(input)).toBe(expected)
+  })
+
+  it('fora do formato devolve o corte antigo (o aplicador rejeita com data_invalida) e nunca lanca', () => {
+    expect(integrationAt('2099-01-15T08:58:30')).toBe('2099-01-15T08:58')
+    expect(integrationAt('')).toBe('')
+    expect(integrationAt(undefined)).toBe('')
   })
 })
