@@ -254,22 +254,39 @@ async function reprocessFromReader({ reader, store, at, counts }) {
   return applyProcessUpdates({ store, changedIds: [], currentRows, at, counts, reprocessAll: true })
 }
 
+// Carimbo de texto livre do Firestore/Hub só entra no meta se tiver o formato de data (como `abortDetail`): nunca texto livre.
+const STAMP_PATTERN = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?$/
+function safeStamp(value) {
+  return typeof value === 'string' && STAMP_PATTERN.test(value) ? value : ''
+}
+
 // Trecho do meta que fecha (ou mantém) o marcador. Gancho sem erro -> `hookPending: false`. Com erro, o marcador
 // continua e guarda o `dataAsOf` da PRIMEIRA rodada que ficou pendente (desde quando o processo está sem o aviso).
+// Histórico de falhas (o meta só guarda a última rodada): `processErrorsTotal` cumulativo (soma por rodada; só há um
+// escritor por vez, o lease), `lastProcessErrorAt` (carimbo do dado do Hub da última rodada com erro, 'YYYY-MM-DD HH:mm',
+// Brasília) e `processErrorsSince` (quando o contador passou a existir; gravado uma vez). Só contagens, códigos e carimbos.
 function hookMetaPatch({ counts, processErrorCodeValue, previousMeta, dataAsOf }) {
   const pending = counts.processErrors > 0
-  const since =
-    isHookPending(previousMeta) && typeof previousMeta?.hookPendingDataAsOf === 'string' && previousMeta.hookPendingDataAsOf
-      ? previousMeta.hookPendingDataAsOf
-      : dataAsOf
+  const stamp = safeStamp(dataAsOf)
+  const since = isHookPending(previousMeta) ? safeStamp(previousMeta?.hookPendingDataAsOf) || stamp : stamp
+  const previousTotal = Number(previousMeta?.processErrorsTotal)
+  const code =
+    typeof processErrorCodeValue === 'string' && SAFE_PROCESS_ERROR.test(processErrorCodeValue)
+      ? processErrorCodeValue
+      : pending
+        ? 'processo_falhou'
+        : null
   return {
     processesLinked: counts.processesLinked,
     processesUpdated: counts.processesUpdated,
     processesConflicted: counts.processesConflicted,
     processErrors: counts.processErrors,
-    processErrorCode: processErrorCodeValue,
+    processErrorCode: code,
+    processErrorsTotal: (Number.isFinite(previousTotal) && previousTotal > 0 ? previousTotal : 0) + counts.processErrors,
+    ...(safeStamp(previousMeta?.processErrorsSince) || !stamp ? {} : { processErrorsSince: stamp.slice(0, 16) }),
+    ...(pending && stamp ? { lastProcessErrorAt: stamp.slice(0, 16) } : {}),
     hookPending: pending,
-    hookPendingDataAsOf: pending ? since : null,
+    hookPendingDataAsOf: pending && since ? since : null,
   }
 }
 
@@ -371,6 +388,11 @@ export function updateFupHubRoundCache(cache, decision, result, now = Date.now) 
     cache.hookPending = pending
     cache.hookRetryAt = pending ? now() + FUP_HUB_HOOK_RETRY_MS : 0
   }
+  // Aborto (Hub/consulta fora do ar) também adia a próxima retentativa do gancho: sem isso, o marcador pendente
+  // puxaria uma rodada completa por minuto enquanto o Hub não volta.
+  if (cache.hookPending === true && String(result?.outcome ?? '').startsWith('abortado:')) {
+    cache.hookRetryAt = now() + FUP_HUB_HOOK_RETRY_MS
+  }
   if (!decision?.hubSyncedAt || !CACHE_ADVANCE_OUTCOMES.has(result?.outcome)) return false
   cache.hubSyncedAt = decision.hubSyncedAt
   cache.metaLoaded = true
@@ -448,6 +470,11 @@ export async function runFupHubSync({ reader, store, trigger = 'agenda', force =
       if (hookWasPending && hasProcessHook(store)) {
         const codeValue = await reprocessFromReader({ reader, store, at: dataAsOf.slice(0, 16), counts })
         hookPatch = hookMetaPatch({ counts, processErrorCodeValue: codeValue, previousMeta: meta, dataAsOf })
+      } else if (meta.processErrorsTotal === undefined && hasProcessHook(store)) {
+        // Primeira rodada depois do deploy do contador: cria `processErrorsTotal`/`processErrorsSince` já aqui (o relatório
+        // trata meta sem esses campos como indeterminado).
+        const { processErrorsTotal, processErrorsSince } = hookMetaPatch({ counts, processErrorCodeValue: null, previousMeta: meta, dataAsOf })
+        hookPatch = { processErrorsTotal, ...(processErrorsSince ? { processErrorsSince } : {}) }
       }
       await store.writeMeta({
         ...hookPatch,
@@ -542,7 +569,8 @@ export async function runFupHubSync({ reader, store, trigger = 'agenda', force =
     if (hookCanRun && itemEntries.length > 0) {
       await store.writeMeta({
         hookPending: true,
-        hookPendingDataAsOf: hookWasPending && meta.hookPendingDataAsOf ? meta.hookPendingDataAsOf : dataAsOf,
+        hookPendingDataAsOf:
+          (hookWasPending ? safeStamp(meta.hookPendingDataAsOf) : '') || safeStamp(dataAsOf) || null,
       })
     }
 

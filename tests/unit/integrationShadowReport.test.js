@@ -10,6 +10,7 @@ vi.mock('../../src/lib/firebase', () => ({ firestore: null, isFirebaseConfigured
 
 import {
   DEFAULT_OPTIONS,
+  analyzeConflictSnapshot,
   analyzeShadowLog,
   formatReportMarkdown,
   isRejectedByFrontNormalizer,
@@ -69,6 +70,8 @@ const healthyMeta = (extra = {}) => ({
   hubStatus: 'ok',
   processErrors: 0,
   processErrorCode: null,
+  processErrorsTotal: 0,
+  processErrorsSince: '2026-12-01 08:03',
   hookPending: false,
   hookPendingDataAsOf: null,
   processesLinked: 3,
@@ -247,12 +250,71 @@ describe('analyzeShadowLog - NAO PRONTO por cada criterio', () => {
     expect(analysis.malformed[0].reasons).toEqual(expect.arrayContaining(['groups_acima_do_teto', 'process_id_diferente']))
   })
 
-  it('processErrors no meta, hookPending e soma informada dos logs', () => {
-    expect(criterionOf(analyze({ syncMeta: healthyMeta({ processErrors: 2, processErrorCode: 'unavailable' }) }), 'process_errors').status).toBe('FAIL')
-    expect(criterionOf(analyze({ syncMeta: healthyMeta({ hookPending: true }) }), 'process_errors')).toMatchObject({ status: 'FAIL' })
-    expect(criterionOf(analyze({ options: { processErrorsInPeriod: 1 } }), 'process_errors').status).toBe('FAIL')
-    expect(criterionOf(analyze({ options: { processErrorsInPeriod: 0 } }), 'process_errors').status).toBe('PASS')
-    expect(criterionOf(analyze({ syncMeta: null }), 'process_errors').status).toBe('FAIL')
+  describe('processErrors no periodo (historico do meta)', () => {
+    const errors = (meta, options) => criterionOf(analyze({ syncMeta: healthyMeta(meta), options }), 'process_errors')
+
+    it('janela de 3 dias uteis (seg 07 a qua 09) sem erro, contador cobrindo a janela: PASS', () => {
+      expect(errors({})).toMatchObject({ status: 'PASS', indeterminate: false, value: 'total=0' })
+    })
+
+    it('erro na ultima rodada ou hookPending: FAIL definitivo', () => {
+      expect(errors({ processErrors: 2, processErrorCode: 'unavailable' })).toMatchObject({ status: 'FAIL', indeterminate: false })
+      expect(errors({ hookPending: true })).toMatchObject({ status: 'FAIL', indeterminate: false })
+    })
+
+    it('erro RECENTE (dentro da janela): FAIL, mesmo com a ultima rodada limpa', () => {
+      const result = errors({ processErrorsTotal: 2, lastProcessErrorAt: '2026-12-08 10:03' })
+      expect(result).toMatchObject({ status: 'FAIL', indeterminate: false })
+      expect(result.detail).toContain('2026-12-07')
+      const sameDayAsStart = errors({ processErrorsTotal: 1, lastProcessErrorAt: '2026-12-07 07:03' })
+      expect(sameDayAsStart.status).toBe('FAIL')
+    })
+
+    it('erro ANTIGO, fora da janela: PASS', () => {
+      const result = errors({ processErrorsTotal: 2, lastProcessErrorAt: '2026-12-04 10:03' })
+      expect(result).toMatchObject({ status: 'PASS', indeterminate: false })
+      expect(result.value).toContain('fora da janela')
+    })
+
+    it('a janela segue o --days: com 5 dias uteis o mesmo erro de 12-04 entra na janela', () => {
+      const result = errors({ processErrorsTotal: 2, lastProcessErrorAt: '2026-12-04 10:03' }, { minBusinessDays: 5 })
+      expect(result).toMatchObject({ status: 'FAIL', indeterminate: false })
+    })
+
+    it('meta SEM os campos novos (funcao antiga no ar): indeterminado = FAIL, veredito NAO PRONTO com o motivo', () => {
+      const meta = healthyMeta()
+      delete meta.processErrorsTotal
+      delete meta.processErrorsSince
+      const analysis = analyze({ syncMeta: meta })
+      const result = criterionOf(analysis, 'process_errors')
+      expect(result).toMatchObject({ status: 'FAIL', indeterminate: true, value: 'indeterminado' })
+      expect(analysis.verdict).toBe('NAO_PRONTO')
+      expect(analysis.verdictReasons.join('\n')).toMatch(/INDETERMINADO.*processErrorsTotal/)
+      expect(formatReportMarkdown(analysis)).toContain('FAIL (indeterminado)')
+      // --process-errors 0 so' complementa: nao transforma indeterminado em PASS.
+      const complemented = analyze({ syncMeta: meta, options: { processErrorsInPeriod: 0 } })
+      expect(criterionOf(complemented, 'process_errors')).toMatchObject({ status: 'FAIL', indeterminate: true })
+    })
+
+    it('contador iniciado depois do comeco da janela: indeterminado', () => {
+      expect(errors({ processErrorsSince: '2026-12-09 08:03' })).toMatchObject({ status: 'FAIL', indeterminate: true })
+      expect(errors({ processErrorsSince: null })).toMatchObject({ status: 'FAIL', indeterminate: true })
+    })
+
+    it('contador > 0 sem lastProcessErrorAt: indeterminado', () => {
+      expect(errors({ processErrorsTotal: 3 })).toMatchObject({ status: 'FAIL', indeterminate: true })
+    })
+
+    it('soma informada dos logs complementa: > 0 reprova, 0 mantem PASS; sem meta: indeterminado', () => {
+      expect(errors({}, { processErrorsInPeriod: 1 })).toMatchObject({ status: 'FAIL', indeterminate: false })
+      expect(errors({}, { processErrorsInPeriod: 0 }).status).toBe('PASS')
+      expect(criterionOf(analyze({ syncMeta: null }), 'process_errors')).toMatchObject({ status: 'FAIL', indeterminate: true })
+    })
+
+    it('valores do meta fora do formato (contador negativo, carimbo livre) nao passam', () => {
+      expect(errors({ processErrorsTotal: -1 })).toMatchObject({ status: 'FAIL', indeterminate: true })
+      expect(errors({ processErrorsTotal: 1, lastProcessErrorAt: 'NAVIO SINTETICO' })).toMatchObject({ status: 'FAIL', indeterminate: true })
+    })
   })
 
   it('delta implausivel (> 60 dias), ETA antes do ETD, data fora de 2020-2030: FAIL; explicada por hash: PASS', () => {
@@ -483,6 +545,13 @@ describe('CLI: argumentos, --out fora do repo e somente leitura', () => {
     expect(() => resolveOutputPath('', ROOT)).toThrow()
   })
 
+  it('resolveOutputPath: pasta chamada `..foo` DENTRO do repositorio e recusada; `..foo` FORA dele e aceita', () => {
+    expect(() => resolveOutputPath(path.join(ROOT, '..foo', 'r.md'), ROOT)).toThrow(/repositório/)
+    expect(() => resolveOutputPath(path.join(ROOT, '..', 'x.md').replace(/x\.md$/, '') + path.basename(ROOT) + path.sep + '..bar' + path.sep + 'r.md', ROOT)).toThrow(/repositório/)
+    const outsideDotted = path.join(path.dirname(ROOT), '..foo', 'r.md')
+    expect(resolveOutputPath(outsideDotted, ROOT)).toBe(path.resolve(outsideDotted))
+  })
+
   it('resolveOutputPath aceita caminho fora do repositorio', () => {
     const outside = path.join(os.tmpdir(), 'sombra-relatorio-teste', 'r.md')
     expect(resolveOutputPath(outside, ROOT)).toBe(path.resolve(outside))
@@ -499,13 +568,117 @@ describe('CLI: argumentos, --out fora do repo e somente leitura', () => {
     error.mockRestore()
   })
 
+  describe('main: codigos de saida e falhas inesperadas', () => {
+    const quiet = () => ({
+      log: vi.spyOn(console, 'log').mockImplementation(() => {}),
+      error: vi.spyOn(console, 'error').mockImplementation(() => {}),
+    })
+    const readHealthy = async () => ({ updates: healthyUpdates(), syncMeta: healthyMeta(), linkedProcesses: 40, conflicts: null })
+
+    it('PRONTO sai 0 e NAO PRONTO sai 1', async () => {
+      const spies = quiet()
+      expect(await main([], { read: readHealthy, now: () => NOW })).toBe(0)
+      expect(await main(['--days', '9'], { read: readHealthy, now: () => NOW })).toBe(1)
+      spies.log.mockRestore()
+      spies.error.mockRestore()
+    })
+
+    it('falha na leitura sai 3 com mensagem curta (sem objeto de erro)', async () => {
+      const spies = quiet()
+      const read = async () => {
+        throw Object.assign(new Error('credencial ausente em C:\\segredo\\chave.json'), { code: 'sem-credencial' })
+      }
+      expect(await main([], { read, now: () => NOW })).toBe(3)
+      expect(spies.error.mock.calls[0][0]).toContain('sem-credencial')
+      expect(spies.log).not.toHaveBeenCalled()
+      spies.log.mockRestore()
+      spies.error.mockRestore()
+    })
+
+    it('crash inesperado depois da leitura sai 3, sem stack e sem mensagem (que pode ter dado)', async () => {
+      const spies = quiet()
+      const now = () => {
+        throw new Error('quebrou com NAVIO SINTETICO ALFA 4321')
+      }
+      expect(await main([], { read: readHealthy, now })).toBe(3)
+      const printed = JSON.stringify([...spies.error.mock.calls, ...spies.log.mock.calls])
+      expect(printed).not.toContain('NAVIO SINTETICO')
+      expect(printed).not.toContain('at ')
+      spies.log.mockRestore()
+      spies.error.mockRestore()
+    })
+
+    it('--out fora do repo grava o arquivo; falha ao gravar tambem sai 3', async () => {
+      const spies = quiet()
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sombra-'))
+      const target = path.join(dir, 'sub', 'r.md')
+      expect(await main(['--out', target], { read: readHealthy, now: () => NOW })).toBe(0)
+      expect(fs.readFileSync(target, 'utf8')).toContain("PRONTO PARA 'aplicar'")
+      // destino que e' um diretorio existente: a gravacao falha
+      expect(await main(['--out', dir], { read: readHealthy, now: () => NOW })).toBe(3)
+      fs.rmSync(dir, { recursive: true, force: true })
+      spies.log.mockRestore()
+      spies.error.mockRestore()
+    })
+  })
+
+  describe('analyzeConflictSnapshot (snapshot de conflito, so contagens)', () => {
+    const hint = (id, itemIds) => ({ id, data: { shipment: { items: itemIds.map((itemId) => ({ itemId })) } } })
+    const item = (id, row, active = true) => ({ id, data: { row: { itemId: id, ...row }, active } })
+
+    it('conta processos com conflito, por campo e com 2+ campos; ignora item inativo e vinculo sem item', () => {
+      const result = analyzeConflictSnapshot({
+        hints: [
+          hint('proc-sintetico-1', ['990001', 990002]), // conflito de ETA
+          hint('proc-sintetico-2', ['990003', '990004']), // ETD e ETA em conflito
+          hint('proc-sintetico-3', ['990005', '990006']), // consistentes
+          hint('proc-sintetico-4', ['990007', '990008']), // o 2o item esta inativo: sem conflito
+          hint('proc-sintetico-5', ['990009', '990010']), // navio e DUIMP diferentes
+          { id: 'proc-sintetico-6', data: { shipment: { items: [] } } },
+        ],
+        items: [
+          item('990001', { eta: '2026-12-20', etd: '2026-12-01' }),
+          item('990002', { eta: '2026-12-22', etd: '2026-12-01' }),
+          item('990003', { eta: '2026-12-20', etd: '2026-12-01' }),
+          item('990004', { eta: '2026-12-25', etd: '2026-12-03' }),
+          item('990005', { eta: '2026-12-20' }),
+          item('990006', { eta: '2026-12-20' }),
+          item('990007', { eta: '2026-12-20' }),
+          item('990008', { eta: '2027-01-30' }, false),
+          item('990009', { vesselRaw: 'NAVIO SINTETICO ALFA (V1)', diNumber: 'DUIMP-SINT-0001', diDate: '2026-12-05' }),
+          item('990010', { vesselRaw: 'NAVIO SINTETICO BETA (V2)', diNumber: 'DUIMP-SINT-0002', diDate: '2026-12-05' }),
+        ],
+      })
+      expect(result).toEqual({
+        linkedProcesses: 5,
+        processesWithConflict: 3,
+        processesWithTwoOrMoreConflicts: 2,
+        byGroup: { etd: 1, eta: 2, vessel: 1, di: 1 },
+      })
+      expect(JSON.stringify(result)).not.toMatch(/NAVIO|DUIMP|proc-sintetico|99000/)
+    })
+
+    it('entrada vazia ou lixo nao lanca; o relatorio mostra o snapshot ou "indisponivel"', () => {
+      expect(analyzeConflictSnapshot()).toMatchObject({ linkedProcesses: 0, processesWithConflict: 0 })
+      expect(() => analyzeConflictSnapshot({ hints: [null, { id: 1 }], items: [undefined, { id: 'x', data: 3 }] })).not.toThrow()
+      const withSnapshot = formatReportMarkdown(analyze({ conflicts: { linkedProcesses: 5, processesWithConflict: 3, processesWithTwoOrMoreConflicts: 2, byGroup: { etd: 1, eta: 2, vessel: 1, di: 1 } } }))
+      expect(withSnapshot).toContain('com algum campo em conflito: 3')
+      expect(withSnapshot).toContain('ETA 2')
+      expect(formatReportMarkdown(analyze())).toContain('Indisponível')
+    })
+  })
+
   const stripComments = (source) => source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/[^\n]*/g, '$1')
   const source = stripComments(fs.readFileSync(path.join(ROOT, 'scripts', 'integrationShadowReport.mjs'), 'utf8'))
 
   it('o script nunca escreve no Firestore: so .get()/.count().get(), nenhuma API de escrita', () => {
     // (o unico `.update(` e' o do hash sha256 do id.)
     const withoutHash = source.replace("createHash('sha256').update(", '')
-    expect(withoutHash).not.toMatch(/\.(?:update|delete|create|set|batch|bulkWriter|recursiveDelete|runTransaction)\s*\(/)
+    expect(withoutHash).not.toMatch(/\.(?:update|delete|create|batch|bulkWriter|recursiveDelete|runTransaction)\s*\(/)
+    // `.set(` so' nos Map locais do snapshot de conflito (nunca em referencia do Firestore).
+    for (const match of source.matchAll(/([\w.]+)\.set\(/g)) expect(['links', 'itemMap']).toContain(match[1])
+    // Colecoes lidas: so' `.get()` (com `.select(...)` ou `.count()`), nunca `.doc(...).set` etc.
+    for (const match of source.matchAll(/\.collection\(([A-Z_]+)\)([^\n]*)/g)) expect(match[2]).toMatch(/^\s*(\.doc\(\w+\)\.get\(\)|\.get\(\)|\.count\(\)\.get\(\)|\.select\([^)]*\)\.get\(\))/)
     expect(source).not.toMatch(/FieldValue|WriteBatch|serverTimestamp/)
     // `.add(` so' em Set local (nunca em colecao do Firestore).
     for (const match of source.matchAll(/([\w.]+)\.add\(/g)) expect(['day.processes', 'day.rounds', 'allRounds', 'manualFields']).toContain(match[1])

@@ -2476,17 +2476,138 @@ describe('shouldRunFullRound / updateFupHubRoundCache - hookPending', () => {
     expect(cache).toMatchObject({ hookPending: false, hookRetryAt: 0 })
   })
 
-  it('updateFupHubRoundCache: abortos, em_andamento e hub_falhou nao mexem no estado do gancho', () => {
+  it('updateFupHubRoundCache: em_andamento e hub_falhou nao mexem no estado do gancho', () => {
     const cache = { hubSyncedAt: HUB_AT_1, metaLoaded: true, hookPending: true, hookRetryAt: 7 }
-    for (const outcome of ['abortado:consulta_falhou', 'em_andamento', 'hub_falhou']) {
+    for (const outcome of ['em_andamento', 'hub_falhou']) {
       updateFupHubRoundCache(cache, { hubSyncedAt: HUB_AT_2 }, { outcome, counts: { processErrors: 0 } }, () => 99)
       expect(cache).toMatchObject({ hookPending: true, hookRetryAt: 7 })
     }
+  })
+
+  it('updateFupHubRoundCache: aborto (Hub fora do ar) adia a retentativa do gancho em 5 min, sem avancar o carimbo nem limpar o marcador', () => {
+    const cache = { hubSyncedAt: HUB_AT_1, metaLoaded: true, hookPending: true, hookRetryAt: 7 }
+    for (const outcome of ['abortado:consulta_falhou', 'abortado:queda_itens']) {
+      cache.hookRetryAt = 7
+      expect(updateFupHubRoundCache(cache, { hubSyncedAt: HUB_AT_2 }, { outcome, counts: { processErrors: 0 } }, () => 1000)).toBe(false)
+      expect(cache).toMatchObject({ hubSyncedAt: HUB_AT_1, hookPending: true, hookRetryAt: 1000 + FUP_HUB_HOOK_RETRY_MS })
+    }
+    // Sem gancho pendente o aborto nao cria estado de gancho.
+    const clean = { hubSyncedAt: HUB_AT_1, metaLoaded: true, hookPending: false, hookRetryAt: 0 }
+    updateFupHubRoundCache(clean, { hubSyncedAt: HUB_AT_2 }, { outcome: 'abortado:consulta_falhou' }, () => 1000)
+    expect(clean).toMatchObject({ hookPending: false, hookRetryAt: 0 })
   })
 
   it('rodada sem result.counts (ex.: resultado simplificado) nao quebra e limpa o marcador', () => {
     const cache = { hubSyncedAt: '', metaLoaded: false, hookPending: true, hookRetryAt: 5 }
     updateFupHubRoundCache(cache, { hubSyncedAt: HUB_AT_1 }, { outcome: 'gravado' })
     expect(cache).toMatchObject({ hubSyncedAt: HUB_AT_1, hookPending: false, hookRetryAt: 0 })
+  })
+})
+
+// ---------- aviso "Atualizacoes" (3b, rodada 2): historico de processErrors no meta e carimbos validados ----------
+
+describe('runFupHubSync - processErrorsTotal / lastProcessErrorAt / processErrorsSince', () => {
+  const failing = (store) => store.applyProcessUpdate.mockRejectedValue(Object.assign(new Error('x'), { code: 'unavailable' }))
+
+  it('rodada limpa cria o contador em 0 e o inicio dele, sem lastProcessErrorAt', async () => {
+    const { raws, finances, ids } = makeLinkedItems()
+    const store = makeIntegrationStore(new Map([['proc-a', [ids[0]]]]))
+    await runFupHubSync({ reader: makeFakeReader({ raws, finances }), store })
+    expect(store.data.meta).toMatchObject({ processErrorsTotal: 0, processErrorsSince: '2099-01-15 08:58', hookPending: false })
+    expect(store.data.meta).not.toHaveProperty('lastProcessErrorAt')
+  })
+
+  it('soma por rodada (gravado e sem_mudanca reprocessado), guarda o ultimo carimbo com erro e o inicio uma vez so', async () => {
+    const { raws, finances, ids } = makeLinkedItems()
+    const store = makeIntegrationStore(new Map([['proc-a', [ids[0]]]]))
+    const reader = makeFakeReader({ raws, finances })
+    failing(store)
+
+    await runFupHubSync({ reader, store })
+    expect(store.data.meta).toMatchObject({ processErrorsTotal: 1, lastProcessErrorAt: '2099-01-15 08:58', processErrorsSince: '2099-01-15 08:58' })
+
+    reader.state.sync = { dados_sincronizados_em: '2099-01-15 09:03:10.0' }
+    const again = await runFupHubSync({ reader, store })
+    expect(again.outcome).toBe('sem_mudanca')
+    expect(store.data.meta).toMatchObject({ processErrorsTotal: 2, lastProcessErrorAt: '2099-01-15 09:03', processErrorsSince: '2099-01-15 08:58', hookPending: true })
+
+    // Gancho volta a funcionar: o total e o ultimo carimbo ficam (historico), o marcador cai.
+    store.applyProcessUpdate.mockResolvedValue({ outcome: 'sombra', changes: 1, notApplied: 0 })
+    reader.state.sync = { dados_sincronizados_em: '2099-01-15 09:08:11.0' }
+    await runFupHubSync({ reader, store })
+    expect(store.data.meta).toMatchObject({ processErrorsTotal: 2, lastProcessErrorAt: '2099-01-15 09:03', hookPending: false, processErrors: 0 })
+  })
+
+  it('acumula a partir do total ja gravado', async () => {
+    const { raws, finances, ids } = makeLinkedItems()
+    const store = makeIntegrationStore(new Map([['proc-a', [ids[0]]]]))
+    store.data.meta = { processErrorsTotal: 5, processErrorsSince: '2099-01-10 08:00' }
+    failing(store)
+    await runFupHubSync({ reader: makeFakeReader({ raws, finances }), store })
+    expect(store.data.meta).toMatchObject({ processErrorsTotal: 6, processErrorsSince: '2099-01-10 08:00' })
+  })
+
+  it('1a rodada apos o deploy sendo sem_mudanca: o meta antigo ganha o contador (e nao e reescrito depois)', async () => {
+    const { raws, finances, ids } = makeLinkedItems()
+    const store = makeIntegrationStore(new Map([['proc-a', [ids[0]]]]))
+    const reader = makeFakeReader({ raws, finances })
+    await runFupHubSync({ reader, store })
+    delete store.data.meta.processErrorsTotal
+    delete store.data.meta.processErrorsSince
+
+    const result = await runFupHubSync({ reader, store })
+
+    expect(result.outcome).toBe('sem_mudanca')
+    expect(store.data.meta).toMatchObject({ processErrorsTotal: 0, processErrorsSince: '2099-01-15 08:58' })
+    expect(store.readProcessLinks).toHaveBeenCalledTimes(1) // so' o da 1a rodada: nada reprocessado
+  })
+
+  it('so contagens, codigos e carimbos: nenhum valor de item no meta', async () => {
+    const { raws, finances, ids } = makeLinkedItems()
+    const store = makeIntegrationStore(new Map([['proc-a', [ids[0]]]]))
+    store.applyProcessUpdate.mockRejectedValue(new Error(`falha com item ${ids[0]} valor 4321.99`))
+    await runFupHubSync({ reader: makeFakeReader({ raws, finances }), store })
+    const text = JSON.stringify(store.data.meta)
+    expect(text).not.toContain('4321.99')
+    expect(text).not.toContain(ids[0])
+    expect(store.data.meta.processErrorCode).toBe('processo_falhou')
+  })
+
+  it('carimbo e codigo do meta anterior em texto livre nunca sao copiados', async () => {
+    const { raws, finances, ids } = makeLinkedItems()
+    const store = makeIntegrationStore(new Map([['proc-a', [ids[0]]]]))
+    store.data.meta = {
+      hookPending: true,
+      hookPendingDataAsOf: 'NAVIO REAL 4321',
+      processErrorsSince: 'valor livre',
+      processErrorsTotal: 1,
+      processErrorCode: 'Texto Livre Com Espaco',
+    }
+    store.applyProcessUpdate.mockRejectedValue(new Error('data_invalida'))
+
+    await runFupHubSync({ reader: makeFakeReader({ raws, finances }), store })
+
+    // O marcador pre-escrito (1a escrita) e o meta final so' carregam carimbos no formato de data.
+    expect(store.writeMeta.mock.calls[0][0]).toEqual({ hookPending: true, hookPendingDataAsOf: HUB_AT_1 })
+    expect(store.data.meta).toMatchObject({ hookPendingDataAsOf: HUB_AT_1, processErrorsSince: '2099-01-15 08:58', processErrorCode: 'data_invalida' })
+    const text = JSON.stringify(store.data.meta)
+    expect(text).not.toContain('NAVIO REAL')
+    expect(text).not.toContain('valor livre')
+    expect(text).not.toContain('Texto Livre')
+  })
+
+  it('dataAsOf fora do formato de data nao vira carimbo do meta', async () => {
+    const { raws, finances, ids } = makeLinkedItems()
+    const store = makeIntegrationStore(new Map([['proc-a', [ids[0]]]]))
+    store.applyProcessUpdate.mockRejectedValue(new Error('x'))
+    const reader = makeFakeReader({ raws, finances })
+    reader.readSync.mockResolvedValue({ ...(await reader.readSync()), hubSyncedAt: 'texto livre do hub', asOf: 'tambem livre' })
+
+    await runFupHubSync({ reader, store })
+
+    expect(store.data.meta.hookPendingDataAsOf).toBeNull()
+    expect(store.data.meta).not.toHaveProperty('lastProcessErrorAt')
+    expect(store.data.meta).not.toHaveProperty('processErrorsSince')
+    expect(store.data.meta.hookPending).toBe(true)
   })
 })

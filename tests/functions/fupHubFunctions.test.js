@@ -342,6 +342,22 @@ describe('syncFupFromHub - cadencia de 1 min com consulta leve', () => {
     expect(mockLogger.info).toHaveBeenCalledWith('FUP do Hub processada.', expect.objectContaining({ outcome: 'gravado' }))
   })
 
+  it('sem_mudanca com o gancho reprocessado e falhando loga processErrors (so a contagem); sem erro o log segue como antes', async () => {
+    runFupHubSyncMock.mockResolvedValueOnce({ ...RESULT_OK, outcome: 'sem_mudanca', counts: { ...RESULT_OK.counts, processErrors: 2 } })
+    await syncFupFromHub.run({})
+    expect(mockLogger.info).toHaveBeenCalledWith('FUP do Hub sem mudança.', {
+      trigger: 'agenda',
+      dataAsOf: RESULT_OK.dataAsOf,
+      processErrors: 2,
+    })
+
+    mockLogger.info.mockClear()
+    fakeReader.readSync.mockResolvedValue(syncOk(HUB_AT_2))
+    runFupHubSyncMock.mockResolvedValueOnce({ ...RESULT_OK, outcome: 'sem_mudanca', counts: { ...RESULT_OK.counts, processErrors: 0 } })
+    await syncFupFromHub.run({})
+    expect(mockLogger.info).toHaveBeenCalledWith('FUP do Hub sem mudança.', { trigger: 'agenda', dataAsOf: RESULT_OK.dataAsOf })
+  })
+
   it('cold start le o meta exatamente 1 vez: meta igual ao Hub -> sem rodada; as proximas usam o cache', async () => {
     fakeStore.readMeta.mockResolvedValue(okMeta(HUB_AT_1))
 
