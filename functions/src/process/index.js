@@ -158,11 +158,19 @@ export const createProcessUpdateNotifications = onDocumentUpdated(
     const actorUserId = normalizeString(after.updatedById)
     if (!processId || !actorUserId) return
 
-    const actorProfile = await getUserProfile(actorUserId)
+    // Aviso "Atualizacoes": a escrita do aplicador das integracoes (ator sentinela `integracao:*`, ex.: ADMB Hub) avisa os
+    // favoritos exatamente como se um Admin tivesse editado (mesmas regras, mesmo resumo, mesma projecao restrita, mesmos
+    // canais por preferencia). Ator sintetico: sem consulta de perfil e sem deixar um doc `users/integracao:*` mudar o
+    // resultado - o prefixo vale mesmo que exista perfil. A whitelist da integracao (etd, eta, vesselName, voyage,
+    // duimpNumber, duimpRegisteredAt) nao dispara os ramos de divergencia/anuencia.
+    const isIntegrationActor = actorUserId.startsWith(INTEGRATION_ACTOR_PREFIX)
+    const actorProfile = isIntegrationActor ? { role: 'admin', status: 'ativo' } : await getUserProfile(actorUserId)
     if (!actorProfile || !isActiveStatus(actorProfile.status)) return
 
     const actorRole = normalizeString(actorProfile.role)
-    const actorName = getUserDisplayName(actorProfile, normalizeString(after.updatedByName || 'Usuário'))
+    const actorName = isIntegrationActor
+      ? repairTextEncoding(normalizeString(after.updatedByName) || 'ADMB Hub')
+      : getUserDisplayName(actorProfile, normalizeString(after.updatedByName || 'Usuário'))
     const process = {
       id: processId,
       ...after,

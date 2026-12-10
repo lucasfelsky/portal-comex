@@ -30,7 +30,7 @@ vi.mock('firebase-functions/logger', () => mocks.firebaseLogger())
 vi.mock('nodemailer', () => mocks.nodemailer())
 
 const { createProcessUpdateNotifications } = await import('../../functions/index.js')
-const { applyIntegrationChanges, INTEGRATION_ACTOR_PREFIX } = await import(
+const { applyIntegrationChanges, INTEGRATION_ACTOR_PREFIX, INTEGRATION_FIELDS } = await import(
   '../../functions/src/integrations/applyIntegrationChanges.js'
 )
 
@@ -1880,8 +1880,9 @@ describe('rotulo do processo por destinatario (categorias restritas)', () => {
 })
 
 // Virada da fatia 3b (aviso "Atualizacoes"): o aplicador do Hub grava `processes/{id}` com o ator sentinela
-// `integracao:dbcorp-hub` (Admin SDK). Este trigger sai sem notificar porque nao existe perfil para esse id
-// (`getUserProfile` -> null): sem notificacao in-app, e-mail ou push "favorito atualizado" em nome de um humano.
+// `integracao:dbcorp-hub` (Admin SDK). Decisao do Lucas (2026-12-10): o prefixo `integracao:` vira um ator Admin sintetico
+// (sem `getUserProfile`) e os FAVORITOS sao avisados exatamente como se um Admin tivesse editado (mesmas regras, mesmo
+// resumo, mesma projecao restrita da DUIMP, mesmos canais por preferencia). Admin nao-favorito nao recebe.
 describe('createProcessUpdateNotifications - ator sentinela do Hub (aplicador da fatia 3b)', () => {
   const HUB_PROCESS = {
     ...PROCESS_BASE,
@@ -1897,9 +1898,9 @@ describe('createProcessUpdateNotifications - ator sentinela do Hub (aplicador da
   }
 
   // Roda o aplicador REAL (db falso em memoria) e devolve { before, after } como o Firestore entregaria ao trigger.
-  async function applyHubValues(values) {
+  async function applyHubValues(values, base = HUB_PROCESS) {
     const path = `processes/${PROCESS_ID}`
-    const store = new Map([[path, structuredClone(HUB_PROCESS)]])
+    const store = new Map([[path, structuredClone(base)]])
     const db = {
       collection: (name) => ({ doc: (id) => ({ path: `${name}/${id}` }) }),
       async runTransaction(callback) {
@@ -1924,7 +1925,7 @@ describe('createProcessUpdateNotifications - ator sentinela do Hub (aplicador da
       protectFirstContact: false, // aqui interessa a reacao do trigger a uma escrita da sentinela, nao a protecao
       serverTimestamp: () => 'SERVER_TS',
     })
-    return { before: HUB_PROCESS, after: store.get(path) }
+    return { before: base, after: store.get(path) }
   }
 
   const HUB_VALUES = {
@@ -1944,34 +1945,239 @@ describe('createProcessUpdateNotifications - ator sentinela do Hub (aplicador da
     expect(after.updatedByName).toBe('ADMB Hub')
   })
 
-  it('update do Hub (ETA/ETD/navio/DUIMP aplicados) NAO notifica ninguem, nem admins nem favoritos', async () => {
+  // Mesmo processo "sob aguas" do bloco da DUIMP: embarcado, ETA futura, sem atracacao (o favorito restrito nao ve DUIMP).
+  const HUB_UNDER_WATER = { ...HUB_PROCESS, shippedAt: '2026-09-01', processStatus: 'Embarcou' }
+  const HUB_ACTOR_ID = 'integracao:dbcorp-hub'
+
+  const ADMIN_FAV = {
+    id: 'admin-fav',
+    name: 'Admin Favorito',
+    email: 'admin-fav@sqquimica.com',
+    role: 'admin',
+    status: 'Ativo',
+    favoriteProcessIds: [PROCESS_ID],
+  }
+  const USER_FAV = {
+    id: 'user-fav',
+    name: 'Usuario Comum',
+    email: 'user@sqquimica.com',
+    role: 'user',
+    status: 'Ativo',
+    favoriteProcessIds: [PROCESS_ID],
+  }
+  const LOGISTICA_FAV = { ...FAVORITER_USER }
+
+  function setupHubUsers(extra = []) {
     setupFirestoreChain({
       users: [
         { id: 'admin-1', data: ADMIN_USER },
-        { id: 'fan-1', data: FAVORITER_USER },
+        { id: ADMIN_FAV.id, data: ADMIN_FAV },
+        { id: USER_FAV.id, data: USER_FAV },
+        { id: LOGISTICA_FAV.id, data: LOGISTICA_FAV },
+        ...extra,
       ],
     })
+  }
+
+  function payloads() {
+    return mockBatch.set.mock.calls.map(([, payload]) => payload).sort((a, b) => a.recipientUserId.localeCompare(b.recipientUserId))
+  }
+
+  function payloadFor(userId) {
+    return payloads().find((payload) => payload.recipientUserId === userId)
+  }
+
+  // Roda o trigger com o mesmo before/after e devolve os payloads gravados (limpando os mocks antes).
+  async function runAndCollect(before, after) {
+    mockBatch.set.mockClear()
+    mockBatch.commit.mockClear()
+    await handler(makeEvent(before, after))
+    return payloads()
+  }
+
+  // Remove o ator para comparar o que e' do destinatario/conteudo: so' ator (id/nome) pode mudar entre Hub e admin humano.
+  const withoutActor = ({ actorUserId, actorName, ...rest }) => rest
+
+  it('o Hub notifica os FAVORITOS (nao admins nao-favoritos) com o mesmo resumo de um admin humano', async () => {
+    setupHubUsers()
     const { before, after } = await applyHubValues(HUB_VALUES)
+
+    const hub = await runAndCollect(before, after)
+    const human = await runAndCollect(before, { ...after, updatedById: 'admin-1', updatedByName: 'Admin Root' })
+
+    expect(hub.length).toBeGreaterThan(0)
+    expect(hub.map((payload) => payload.recipientUserId)).toEqual(['admin-fav', 'fan-1', 'user-fav'])
+    expect(hub.every((payload) => payload.type === 'favorite_process_updated')).toBe(true)
+    // admin-1 nao e' favorito: nao recebe pelo ramo de favoritos.
+    expect(hub.some((payload) => payload.recipientUserId === 'admin-1')).toBe(false)
+    // Mesma lista, titulo, corpo, tipo e aba: so' o ator muda.
+    expect(hub.map(withoutActor)).toEqual(human.map(withoutActor))
+    expect(payloadFor('fan-1').body).toContain('DUIMP')
+    hub.forEach((payload) => {
+      expect(payload.actorUserId).toBe(HUB_ACTOR_ID)
+      expect(payload.actorName).toBe('ADMB Hub')
+    })
+    human.forEach((payload) => {
+      expect(payload.actorUserId).toBe('admin-1')
+      expect(payload.actorName).toBe('Admin Root')
+    })
+  })
+
+  it('o aviso do Hub e gravado num unico batch (commit 1x), um aviso por favorito', async () => {
+    setupHubUsers()
+    const { before, after } = await applyHubValues({ eta: '2099-02-17', etd: '2099-01-02' })
 
     await handler(makeEvent(before, after))
 
-    expect(mockBatch.set).not.toHaveBeenCalled()
+    expect(mockBatch.commit).toHaveBeenCalledTimes(1)
+    expect(mockBatch.set).toHaveBeenCalledTimes(3)
+  })
+
+  it('(a) projecao restrita: DUIMP sob aguas so chega a logistica/admin favoritos; user nao recebe - igual ao admin humano', async () => {
+    setupHubUsers()
+    const { before, after } = await applyHubValues(
+      { duimpNumber: '99/123456-0', duimpRegisteredAt: '2099-01-22T00:00' },
+      HUB_UNDER_WATER
+    )
+
+    const hub = await runAndCollect(before, after)
+    const human = await runAndCollect(before, { ...after, updatedById: 'admin-1', updatedByName: 'Admin Root' })
+
+    expect(hub.map((payload) => payload.recipientUserId)).toEqual(['admin-fav', 'fan-1'])
+    expect(hub.map(withoutActor)).toEqual(human.map(withoutActor))
+    expect(payloadFor('user-fav')).toBeUndefined()
+  })
+
+  it('(a2) DUIMP + ETA no mesmo write: user recebe so a ETA, sem "DUIMP" no texto - igual ao admin humano', async () => {
+    setupHubUsers()
+    const { before, after } = await applyHubValues(
+      { eta: '2099-02-17', duimpNumber: '99/123456-0', duimpRegisteredAt: '2099-01-22T00:00' },
+      HUB_UNDER_WATER
+    )
+
+    const hub = await runAndCollect(before, after)
+    const hubUserBody = payloadFor('user-fav').body
+    const humanUserBody = (await runAndCollect(before, { ...after, updatedById: 'admin-1', updatedByName: 'Admin Root' })).find(
+      (payload) => payload.recipientUserId === 'user-fav'
+    ).body
+
+    expect(hubUserBody).toBe(humanUserBody)
+    expect(hubUserBody).toContain('ETA')
+    expect(hubUserBody).not.toContain('DUIMP')
+    expect(hub.find((payload) => payload.recipientUserId === 'fan-1').body).toContain('DUIMP')
+  })
+
+  it('(b) o ator nunca e destinatario: favorito com o id da sentinela e excluido, os demais seguem avisados', async () => {
+    setupHubUsers([
+      {
+        id: HUB_ACTOR_ID,
+        data: { ...ADMIN_USER, id: HUB_ACTOR_ID, name: 'Perfil Fantasma', favoriteProcessIds: [PROCESS_ID] },
+      },
+    ])
+    const { before, after } = await applyHubValues(HUB_VALUES)
+
+    const hub = await runAndCollect(before, after)
+
+    expect(hub.some((payload) => payload.recipientUserId === HUB_ACTOR_ID)).toBe(false)
+    expect(hub.map((payload) => payload.recipientUserId)).toEqual(['admin-fav', 'fan-1', 'user-fav'])
+  })
+
+  it.each([
+    ['logistica ativo', { role: 'logistica', status: 'Ativo' }],
+    ['user bloqueado', { role: 'user', status: 'Bloqueado' }],
+    ['sem role', { role: '', status: 'Ativo' }],
+  ])('(c) perfil existente com o id da sentinela (%s) NAO muda o resultado: o prefixo vence', async (_label, profile) => {
+    setupHubUsers()
+    const { before, after } = await applyHubValues(HUB_VALUES)
+    const reference = await runAndCollect(before, after)
+
+    setupHubUsers([
+      {
+        id: HUB_ACTOR_ID,
+        data: { id: HUB_ACTOR_ID, name: 'Perfil Fantasma', email: 'fantasma@sqquimica.com', ...profile },
+      },
+    ])
+    const withProfile = await runAndCollect(before, after)
+
+    expect(reference.length).toBeGreaterThan(0)
+    expect(withProfile).toEqual(reference)
+    withProfile.forEach((payload) => expect(payload.actorName).toBe('ADMB Hub'))
+  })
+
+  it('o nome do ator vem de updatedByName; vazio cai em "ADMB Hub" (nunca "Usuario")', async () => {
+    setupHubUsers()
+    const { before, after } = await applyHubValues({ eta: '2099-02-17' })
+
+    const named = await runAndCollect(before, { ...after, updatedByName: 'Agente Exemplo' })
+    expect(named.length).toBeGreaterThan(0)
+    named.forEach((payload) => expect(payload.actorName).toBe('Agente Exemplo'))
+
+    const unnamed = await runAndCollect(before, { ...after, updatedByName: '' })
+    expect(unnamed.length).toBeGreaterThan(0)
+    unnamed.forEach((payload) => expect(payload.actorName).toBe('ADMB Hub'))
+  })
+
+  it('qualquer prefixo integracao:* (fontes futuras) tem o mesmo tratamento do Hub', async () => {
+    setupHubUsers()
+    const { before, after } = await applyHubValues({ eta: '2099-02-17' })
+
+    const hub = await runAndCollect(before, after)
+    const other = await runAndCollect(before, { ...after, updatedById: 'integracao:agente-exemplo', updatedByName: 'Agente Exemplo' })
+
+    expect(other.map(withoutActor)).toEqual(hub.map(withoutActor))
+    expect(other.length).toBeGreaterThan(0)
+  })
+
+  it('(d) ramos admin-only de divergencia e anuencia ficam inertes: a whitelist do aplicador nao toca esses campos', async () => {
+    setupHubUsers()
+    const { before, after } = await applyHubValues(HUB_VALUES)
+
+    // O que o aplicador escreve em `processes` e' so' whitelist + updatedAt/updatedBy*.
+    const changedKeys = Object.keys(after).filter(
+      (key) => JSON.stringify(after[key]) !== JSON.stringify(before[key])
+    )
+    const ownMeta = new Set(['updatedAt', 'updatedById', 'updatedByName'])
+    expect(changedKeys.filter((key) => !ownMeta.has(key)).every((key) => INTEGRATION_FIELDS.includes(key))).toBe(true)
+    expect(INTEGRATION_FIELDS).toEqual(['etd', 'eta', 'vesselName', 'voyage', 'duimpNumber', 'duimpRegisteredAt'])
+
+    const hub = await runAndCollect(before, after)
+
+    expect(hub.length).toBeGreaterThan(0)
+    expect(hub.map((payload) => payload.type)).not.toContain('receipt_divergence_reported')
+    expect(hub.map((payload) => payload.type)).not.toContain('license_rejected')
+    expect(hub.map((payload) => payload.type)).not.toContain('collection_status_updated')
+    expect(hub.map((payload) => payload.type)).not.toContain('post_receipt_notes_updated')
+    // Sem admin nao-favorito avisado (license_rejected/divergencia vao para admins; aqui nao ha disparo).
+    expect(hub.some((payload) => payload.recipientUserId === 'admin-1')).toBe(false)
+  })
+
+  it('so updatedAt/updatedBy* mudam (sem campo de negocio): nenhum falso positivo de mudanca significativa', async () => {
+    setupHubUsers()
+    const before = { ...HUB_PROCESS }
+    const after = { ...HUB_PROCESS, updatedById: HUB_ACTOR_ID, updatedByName: 'ADMB Hub', updatedAt: 'SERVER_TS' }
+
+    const hub = await runAndCollect(before, after)
+
+    expect(hub).toEqual([])
     expect(mockBatch.commit).not.toHaveBeenCalled()
     expect(mockFirestoreApi.add).not.toHaveBeenCalled()
   })
 
-  it('controle: a MESMA mudanca feita por um admin humano notifica o favorito (so a sentinela silencia)', async () => {
-    setupFirestoreChain({
-      users: [
-        { id: 'admin-1', data: ADMIN_USER },
-        { id: 'fan-1', data: FAVORITER_USER },
-      ],
-    })
+  it('escrita da integracao que so toca documentIndex (campo fora da whitelist) -> nada', async () => {
+    setupHubUsers()
+    const before = { ...HUB_PROCESS, documentIndex: [] }
+    const after = { ...before, documentIndex: [{ id: 'doc-1', name: 'a.pdf' }], updatedById: HUB_ACTOR_ID, updatedByName: 'ADMB Hub' }
+
+    expect(await runAndCollect(before, after)).toEqual([])
+  })
+
+  it('controle: a MESMA mudanca feita por um admin humano continua notificando os favoritos', async () => {
+    setupHubUsers()
     const { before, after } = await applyHubValues({ eta: '2099-02-17', etd: '2099-01-02' })
 
     await handler(makeEvent(before, { ...after, updatedById: 'admin-1', updatedByName: 'Admin Root' }))
 
-    expect(mockBatch.set).toHaveBeenCalledTimes(1)
-    expect(mockBatch.set.mock.calls[0][1]).toMatchObject({ type: 'favorite_process_updated', recipientUserId: 'fan-1' })
+    expect(mockBatch.set.mock.calls.map(([, payload]) => payload.recipientUserId).sort()).toEqual(['admin-fav', 'fan-1', 'user-fav'])
+    expect(mockBatch.set.mock.calls.every(([, payload]) => payload.type === 'favorite_process_updated')).toBe(true)
   })
 })
