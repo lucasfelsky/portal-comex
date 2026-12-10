@@ -16,9 +16,11 @@
 // Idempotente por construcao: rodar 2x com os mesmos valores nao acha diff na 2a (em 'aplicar' o processo ja esta igual;
 // em 'sombra' e para "nao aplicado", o diff completo da rodada e' comparado com `diffSignatures` da rodada anterior e
 // so' o que e' novo vira grupo; diff identico ao anterior nao grava nada, nem `pending`).
-// `updatedById` = 'integracao:<sourceId>' (nunca um uid real): `createProcessUpdateNotifications` sai sem achar o ator,
-// entao nao ha notificacao nem e-mail em massa. Nao toca `collectionScheduledAt` nem `collectionWindows`. `etaOriginal` so' e'
-// preenchido (com o ETA anterior) quando a ETA e' APLICADA e o processo ainda nao tem original; nunca sobrescreve.
+// `updatedById` = 'integracao:<sourceId>' (nunca um uid real): `createProcessUpdateNotifications` trata o prefixo como um
+// ator Admin sintetico (sem consultar perfil) e avisa os FAVORITOS como se um Admin tivesse editado; o marco de
+// `recordProcessMilestoneEvents` segue ignorando esse ator. Nao toca `collectionScheduledAt` nem `collectionWindows`.
+// `etaOriginal` so' e' preenchido (com o ETA anterior) quando a ETA e' APLICADA e o processo ainda nao tem original;
+// nunca sobrescreve.
 // Nada aqui loga valor: quem chama so' recebe contagens e o codigo do resultado.
 //
 // Schema de `integrationUpdates/{processId}` (so' admin le; escrita so' Admin SDK, exceto o "visto"):
