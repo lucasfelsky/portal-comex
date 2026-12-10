@@ -65,7 +65,9 @@ export const DEFAULT_OPTIONS = Object.freeze({
 const DATE_FIELDS = new Set(['etd', 'eta', 'duimpRegisteredAt'])
 const KNOWN_STATUSES = ['sombra', 'aplicado', 'editado_a_mao']
 const KNOWN_FIELDS = new Set(INTEGRATION_FIELDS)
-const AT_PATTERN = /^(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2})$/
+// `at`/`lastAt` gravados: 'YYYY-MM-DD HH:mm:ss' (atual) ou 'YYYY-MM-DD HH:mm' (documentos antigos). O relatorio trabalha em
+// resolucao de MINUTO (rodada = minuto; o Hub sincroniza a cada ~5 min): os segundos so' sao validados e descartados.
+const AT_PATTERN = /^(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2})(?::(\d{2}))?$/
 const HUB_AT_PATTERN = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2})(?::\d{2})?/
 const SAFE_CODE = /^[a-z][a-z0-9_-]{2,40}$/
 const MAX_LISTED = 20
@@ -95,7 +97,7 @@ function parseAt(text, pattern = AT_PATTERN) {
   if (!match || !isValidIsoDate(match[1])) return null
   const hour = Number(match[2])
   const minute = Number(match[3])
-  if (hour > 23 || minute > 59) return null
+  if (hour > 23 || minute > 59 || (match[4] !== undefined && Number(match[4]) > 59)) return null
   return { date: match[1], hour, minute, minutes: hour * 60 + minute }
 }
 

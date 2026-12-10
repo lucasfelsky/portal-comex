@@ -121,12 +121,12 @@ function createFakeDb(initial = {}) {
 const serverTimestamp = () => 'SERVER_TS'
 
 let tick = 0
-// Relogio sintetico: cada chamada e' 1 minuto depois (formato do aplicador: 'YYYY-MM-DD HH:mm').
+// Relogio sintetico: cada chamada e' 1 minuto depois (formato do aplicador: 'YYYY-MM-DD HH:mm:ss', com segundos).
 function nextAt() {
   const minutes = 8 * 60 + tick++
   const hh = String(Math.floor(minutes / 60)).padStart(2, '0')
   const mm = String(minutes % 60).padStart(2, '0')
-  return `2099-01-15 ${hh}:${mm}`
+  return `2099-01-15 ${hh}:${mm}:07`
 }
 
 function apply(db, sourceId, values, overrides = {}) {
@@ -340,7 +340,9 @@ describe('(2) divergência automática x automática (A diz X, B diz Y no mesmo 
       expectProtectedFieldsIntact(db)
     })
 
-    // DEFEITO (flip-flop): hoje cada rodada "A,B,A,B" regrava o campo e cria grupo no aviso, indefinidamente, SEM mudanca
+    // DEFEITO 1 (flip-flop) - ADIADO por decisao do Lucas (2026-12-10): "prioridade por fonte", a implementar quando existir o
+    // 1o agente com aplicacao automatica (hoje so' o Hub aplica sozinho, entao nao ha flip-flop em producao). O `it.fails`
+    // abaixo PERMANECE ate la'. Hoje cada rodada "A,B,A,B" regrava o campo e cria grupo no aviso, indefinidamente, SEM mudanca
     // de dado em nenhuma fonte. Causa: a regra e' por ESTADO ("processo === lastApplied, entao aplica"), e depois que B
     // aplica Y o `lastApplied` vira Y, liberando A para aplicar X de novo (e assim por diante).
     // Regra sugerida (nao implementada): decidir por MUDANCA DA PROPRIA FONTE, nao por estado - guardar por fonte o ultimo
@@ -631,11 +633,12 @@ describe('(6) pares (navio/viagem; número/data da DUIMP) com fontes divergentes
       expect(proc(db).duimpRegisteredAt).toBe('2099-03-01T10:00')
     })
 
-    // DEFEITO (candidato; a regra do par so' vale no PRIMEIRO CONTATO): em regime normal, se um humano edita UMA metade do par
-    // (ex.: a viagem), a fonte seguinte aplica a OUTRA metade (navio novo) e o processo fica com navio da fonte + viagem do
-    // humano. Regra sugerida: o par e' atomico tambem fora do primeiro contato - se qualquer metade esta "editada a mao",
-    // a outra metade tambem vira `editado_a_mao` (mesma nota, sem escrita), como ja' acontece com FIELD_PAIRS no 1o contato.
-    it.fails('DESEJADO: metade do par editada à mão trava o par inteiro (navio novo + viagem do humano é mistura)', async () => {
+    // DEFEITO 2 CORRIGIDO (decisao do Lucas, 2026-12-10: "meia edicao manual TRAVA o par inteiro"): o par e' atomico tambem
+    // fora do primeiro contato - se qualquer metade esta "editada a mao", a outra tambem vira `editado_a_mao`
+    // (MANUAL_EDIT_NOTE, sem escrita, `lastApplied` intacto). Antes, a fonte seguinte aplicava a OUTRA metade (navio novo) e o
+    // processo ficava com navio da fonte + viagem do humano. Mais cenarios (par incompleto, depois de aplicado, sombra) em
+    // `describe('(6b) ...')`.
+    it('metade do par editada à mão trava o par inteiro (navio novo + viagem do humano é mistura)', async () => {
       const db = await baselinedDb(s1)
       await apply(db, s1, { vesselName: 'NAVIO TESTE B', voyage: 'V.2' })
       humanEdit(db, { voyage: 'V.HUMANA' })
@@ -643,7 +646,7 @@ describe('(6) pares (navio/viagem; número/data da DUIMP) com fontes divergentes
       expect(`${proc(db).vesselName}|${proc(db).voyage}`).toBe('NAVIO TESTE B|V.HUMANA')
     })
 
-    it.fails('DESEJADO: metade da DUIMP editada à mão trava o par inteiro (nº novo + data do humano é mistura)', async () => {
+    it('metade da DUIMP editada à mão trava o par inteiro (nº novo + data do humano é mistura)', async () => {
       const db = await baselinedDb(s1, portalDuimp)
       await apply(db, s1, { duimpNumber: pair1.duimpNumber, duimpRegisteredAt: pair1.duimpRegisteredAt })
       humanEdit(db, { duimpRegisteredAt: '2099-03-02T08:00' })
@@ -661,6 +664,185 @@ describe('(6) pares (navio/viagem; número/data da DUIMP) com fontes divergentes
       expect(proc(db)).toEqual(original)
       expect(log(db).groups[0].rows.every((row) => row.note === FIRST_CONTACT_NOTE)).toBe(true)
     }
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Defeito 2 (corrigido): o par e' atomico SEMPRE em 'aplicar'. Meia edicao manual (em qualquer metade) trava o par inteiro.
+describe('(6b) par atômico fora do primeiro contato: meia edição manual trava o par inteiro', () => {
+  const portalDuimp = { duimpNumber: '99/000000-0', duimpRegisteredAt: '2099-02-27T10:00' }
+  const vesselOf = (db) => `${proc(db).vesselName}|${proc(db).voyage}`
+  const duimpOf = (db) => `${normalizeDocNumber(proc(db).duimpNumber)}|${proc(db).duimpRegisteredAt}`
+  const lastRowsOf = (db) => log(db).groups.at(-1).rows
+  const held = (rows) => rows.map((row) => [row.field, row.status, row.note])
+
+  // A fonte ja' aplicou o par (lastApplied de AMBAS as metades existe).
+  async function vesselAppliedDb(sourceId) {
+    const db = await baselinedDb(sourceId)
+    await apply(db, sourceId, { vesselName: 'NAVIO TESTE B', voyage: 'V.2' })
+    expect(vesselOf(db)).toBe('NAVIO TESTE B|V.2')
+    expect(log(db).lastApplied).toMatchObject({ vesselName: 'NAVIO TESTE B', voyage: 'V.2' })
+    return db
+  }
+
+  async function duimpAppliedDb(sourceId) {
+    const db = await baselinedDb(sourceId, portalDuimp)
+    await apply(db, sourceId, { duimpNumber: '99/111111-1', duimpRegisteredAt: '2099-03-01' })
+    expect(duimpOf(db)).toBe(normalizeDocNumber('99/111111-1') + '|2099-03-01T10:00')
+    return db
+  }
+
+  describe.each(PAIRS)('%s x %s', (s1, s2) => {
+    it('humano edita a VIAGEM depois de a fonte já ter aplicado o par: nenhuma metade é aplicada, base intacta, sem escrita no processo', async () => {
+      const db = await vesselAppliedDb(s1)
+      humanEdit(db, { voyage: 'V.HUMANA' })
+      const writes = processWrites(db)
+      const processBefore = structuredClone(proc(db))
+      const lastAppliedBefore = structuredClone(log(db).lastApplied)
+
+      const result = await apply(db, s2, { vesselName: 'NAVIO TESTE C', voyage: 'V.9' })
+
+      expect(result).toEqual({ outcome: 'aplicado', changes: 0, notApplied: 2 })
+      expect(held(lastRowsOf(db))).toEqual([
+        ['vesselName', 'editado_a_mao', MANUAL_EDIT_NOTE],
+        ['voyage', 'editado_a_mao', MANUAL_EDIT_NOTE],
+      ])
+      expect(processWrites(db)).toBe(writes)
+      expect(proc(db)).toEqual(processBefore)
+      expect(log(db).lastApplied).toEqual(lastAppliedBefore)
+      expectProtectedFieldsIntact(db)
+    })
+
+    it('humano edita o NAVIO depois de a fonte já ter aplicado o par: a viagem nova também não entra', async () => {
+      const db = await vesselAppliedDb(s1)
+      humanEdit(db, { vesselName: 'NAVIO HUMANO' })
+
+      expect(await apply(db, s2, { vesselName: 'NAVIO TESTE C', voyage: 'V.9' })).toEqual({ outcome: 'aplicado', changes: 0, notApplied: 2 })
+      expect(vesselOf(db)).toBe('NAVIO HUMANO|V.2')
+      expect(held(lastRowsOf(db)).every(([, status, note]) => status === 'editado_a_mao' && note === MANUAL_EDIT_NOTE)).toBe(true)
+    })
+
+    it('DUIMP: edição à mão do nº OU da data (depois de aplicado) trava os dois; as duas fontes respeitam', async () => {
+      for (const edit of [{ duimpNumber: '99/333333-3' }, { duimpRegisteredAt: '2099-03-02T08:00' }]) {
+        const db = await duimpAppliedDb(s1)
+        humanEdit(db, edit)
+        const edited = duimpOf(db)
+        for (const id of [s1, s2]) {
+          await apply(db, id, { duimpNumber: '99/444444-4', duimpRegisteredAt: '2099-03-09' })
+          expect(duimpOf(db)).toBe(edited)
+        }
+        expect(held(lastRowsOf(db))).toEqual([
+          ['duimpNumber', 'editado_a_mao', MANUAL_EDIT_NOTE],
+          ['duimpRegisteredAt', 'editado_a_mao', MANUAL_EDIT_NOTE],
+        ])
+      }
+    })
+
+    it('idempotência e dedupe: a mesma rodada travada repetida não grava nada nem cria grupo; a 1ª linha entra 1x por fonte', async () => {
+      const db = await vesselAppliedDb(s1)
+      humanEdit(db, { voyage: 'V.HUMANA' })
+      await apply(db, s2, { vesselName: 'NAVIO TESTE C', voyage: 'V.9' })
+      const state = snapshotOf(db)
+      const writes = db.writes.length
+
+      for (let round = 0; round < 3; round += 1) {
+        expect(await apply(db, s2, { vesselName: 'NAVIO TESTE C', voyage: 'V.9' })).toEqual({ outcome: 'sem_mudanca', changes: 0, notApplied: 0 })
+      }
+      expect(db.writes).toHaveLength(writes)
+      expect(snapshotOf(db)).toEqual(state)
+      expect(log(db).diffSignatures[s2]).toHaveLength(2)
+    })
+
+    it('humano desfaz a edição (volta ao valor da base): o par destrava e a fonte aplica as duas metades juntas', async () => {
+      const db = await vesselAppliedDb(s1)
+      humanEdit(db, { voyage: 'V.HUMANA' })
+      await apply(db, s2, { vesselName: 'NAVIO TESTE C', voyage: 'V.9' })
+      humanEdit(db, { voyage: 'V.2' })
+
+      expect(await apply(db, s2, { vesselName: 'NAVIO TESTE C', voyage: 'V.9' })).toMatchObject({ outcome: 'aplicado', changes: 2, notApplied: 0 })
+      expect(vesselOf(db)).toBe('NAVIO TESTE C|V.9')
+    })
+  })
+
+  describe('par incompleto (a fonte envia só uma metade)', () => {
+    it('só a viagem vem do Hub e o NAVIO está editado à mão: a viagem não aplica (MANUAL_EDIT_NOTE)', async () => {
+      const db = await vesselAppliedDb(HUB)
+      humanEdit(db, { vesselName: 'NAVIO HUMANO' })
+      const writes = processWrites(db)
+
+      expect(await apply(db, HUB, { voyage: 'V.9' })).toEqual({ outcome: 'aplicado', changes: 0, notApplied: 1 })
+      expect(held(lastRowsOf(db))).toEqual([['voyage', 'editado_a_mao', MANUAL_EDIT_NOTE]])
+      expect(vesselOf(db)).toBe('NAVIO HUMANO|V.2')
+      expect(processWrites(db)).toBe(writes)
+    })
+
+    it('só o nº da DUIMP vem do Hub e a DATA está editada à mão: o nº não aplica', async () => {
+      const db = await duimpAppliedDb(HUB)
+      humanEdit(db, { duimpRegisteredAt: '2099-03-02T08:00' })
+
+      expect(await apply(db, HUB, { duimpNumber: '99/555555-5' })).toEqual({ outcome: 'aplicado', changes: 0, notApplied: 1 })
+      expect(proc(db).duimpNumber).toBe('99/111111-1')
+    })
+
+    it('a outra metade NÃO foi enviada e NÃO está editada: a enviada aplica normalmente e a ausente fica como está', async () => {
+      const db = await vesselAppliedDb(HUB)
+
+      expect(await apply(db, HUB, { voyage: 'V.9' })).toMatchObject({ outcome: 'aplicado', changes: 1, notApplied: 0 })
+      expect(vesselOf(db)).toBe('NAVIO TESTE B|V.9')
+      expect(log(db).lastApplied).toMatchObject({ vesselName: 'NAVIO TESTE B', voyage: 'V.9' })
+
+      expect(await apply(db, HUB, { vesselName: 'NAVIO TESTE C' })).toMatchObject({ outcome: 'aplicado', changes: 1, notApplied: 0 })
+      expect(vesselOf(db)).toBe('NAVIO TESTE C|V.9')
+    })
+
+    it('a metade ausente sem base (nunca vista pela fonte) não conta como editada: a enviada aplica', async () => {
+      const db = newDb()
+      await apply(db, HUB, { vesselName: 'NAVIO TESTE A' }) // 1o contato so' do navio: base so' do navio
+      expect(log(db).lastApplied).toEqual({ vesselName: 'NAVIO TESTE A' })
+
+      expect(await apply(db, HUB, { vesselName: 'NAVIO TESTE C' })).toMatchObject({ outcome: 'aplicado', changes: 1, notApplied: 0 })
+      expect(vesselOf(db)).toBe('NAVIO TESTE C|V.1')
+    })
+  })
+
+  it('metade com base editada à mão + outra metade só no primeiro contato: nenhuma entra (uma com cada nota)', async () => {
+    const db = newDb()
+    await apply(db, HUB, { vesselName: 'NAVIO TESTE A' }) // base so' do navio; a viagem nao tem base
+    humanEdit(db, { vesselName: 'NAVIO HUMANO' })
+
+    expect(await apply(db, HUB, { vesselName: 'NAVIO TESTE C', voyage: 'V.9' })).toEqual({ outcome: 'aplicado', changes: 0, notApplied: 2 })
+    expect(held(lastRowsOf(db))).toEqual([
+      ['vesselName', 'editado_a_mao', MANUAL_EDIT_NOTE],
+      ['voyage', 'editado_a_mao', FIRST_CONTACT_NOTE],
+    ])
+    expect(vesselOf(db)).toBe('NAVIO HUMANO|V.1')
+  })
+
+  it('primeiro contato continua igual: par diferente fica inteiro no Portal com FIRST_CONTACT_NOTE e a base vira o valor do Hub', async () => {
+    const db = newDb(portalDuimp)
+    const original = structuredClone(proc(db))
+    const result = await apply(db, HUB, { vesselName: 'NAVIO TESTE B', voyage: 'V.2', duimpNumber: '99/111111-1', duimpRegisteredAt: '2099-03-01' })
+
+    expect(result).toEqual({ outcome: 'aplicado', changes: 0, notApplied: 4 })
+    expect(proc(db)).toEqual(original)
+    expect(lastRowsOf(db).every((row) => row.note === FIRST_CONTACT_NOTE && row.status === 'editado_a_mao')).toBe(true)
+    expect(log(db).lastApplied).toMatchObject({ vesselName: 'NAVIO TESTE B', voyage: 'V.2', duimpNumber: '99/111111-1', duimpRegisteredAt: '2099-03-01T10:00' })
+  })
+
+  it('a trava vale só em aplicar: a SOMBRA fica idêntica (só log; o par não é travado por metade editada)', async () => {
+    const db = await vesselAppliedDb(HUB)
+    humanEdit(db, { voyage: 'V.HUMANA' })
+    const processBefore = structuredClone(proc(db))
+    const lastAppliedBefore = structuredClone(log(db).lastApplied)
+
+    expect(await apply(db, HUB, { vesselName: 'NAVIO TESTE C', voyage: 'V.9' }, { mode: 'sombra' })).toMatchObject({ outcome: 'sombra' })
+    // Regra de sombra de sempre: so' a metade editada vira `editado_a_mao`; a outra e' so' "prevista" (`sombra`), sem nota.
+    expect(held(lastRowsOf(db))).toEqual([
+      ['vesselName', 'sombra', ''],
+      ['voyage', 'editado_a_mao', MANUAL_EDIT_NOTE],
+    ])
+    expect(proc(db)).toEqual(processBefore)
+    expect(log(db).lastApplied).toEqual(lastAppliedBefore)
   })
 })
 
@@ -813,20 +995,96 @@ describe('(8) pending/aviso entre fontes', () => {
       expect(viewOf(db)).toMatchObject({ sourceIds: expect.arrayContaining([s2]), allApplied: false })
     })
 
-    // DEFEITO (janela de corrida): `lastAt` tem resolucao de MINUTO e a trava otimista da rule e' `seenUpTo == lastAt`.
-    // Se A e B gravam no mesmo minuto (agendamentos coincidentes) e o admin carregou o aviso entre as duas gravacoes, o
-    // "visto" carregado de A e' aceito depois da gravacao de B (o lastAt nao mudou) e esconde o que B trouxe.
-    // Regra sugerida: a trava comparar algo que muda a CADA gravacao - um contador `revision` (ou `lastAt` com segundos +
-    // sufixo) incrementado pelo aplicador e exigido pela rule no lugar de (ou junto com) `seenUpTo == lastAt`.
-    it.fails('DESEJADO: aviso carregado antes de B gravar NO MESMO MINUTO não pode ser marcado como visto', async () => {
+    // DEFEITO 3 CORRIGIDO (decisao do Lucas, 2026-12-10: horario COM SEGUNDOS): `lastAt`/`at` tinham resolucao de MINUTO e a
+    // trava da rule e' `seenUpTo == lastAt`. Se A e B gravavam no mesmo minuto e o admin carregava o aviso entre as duas, o
+    // "visto" de A era aceito depois da gravacao de B e escondia o que B trouxe. Agora o carimbo e' 'YYYY-MM-DD HH:mm:ss'
+    // (sem mudar as rules). Limite residual: duas gravacoes no MESMO segundo ainda colidem (teste abaixo documenta).
+    it('aviso carregado antes de B gravar NO MESMO MINUTO (segundos diferentes) não pode ser marcado como visto', async () => {
       const db = await baselinedDb(s1)
-      const minute = '2099-01-15 09:00'
-      await apply(db, s1, { eta: '2099-02-17' }, { at: minute })
+      await apply(db, s1, { eta: '2099-02-17' }, { at: '2099-01-15 09:00:05' })
       const loadedByTheScreen = log(db).lastAt
-      await apply(db, s2, { etd: '2099-01-02' }, { at: minute })
+      await apply(db, s2, { etd: '2099-01-02' }, { at: '2099-01-15 09:00:35' })
 
+      expect(log(db).lastAt).toBe('2099-01-15 09:00:35')
       expect(markSeen(db, loadedByTheScreen)).toEqual({ denied: true })
       expect(log(db).pending).toBe(true)
+      expect(viewOf(db).sourceIds).toContain(s2)
+    })
+
+    it('LIMITE RESIDUAL: duas gravações no MESMO segundo ainda colidem (o visto antigo é aceito); o contador `revision` foi descartado', async () => {
+      const db = await baselinedDb(s1)
+      const second = '2099-01-15 09:00:05'
+      await apply(db, s1, { eta: '2099-02-17' }, { at: second })
+      const loadedByTheScreen = log(db).lastAt
+      await apply(db, s2, { etd: '2099-01-02' }, { at: second })
+
+      expect(markSeen(db, loadedByTheScreen)).toEqual({ denied: false })
+      expect(log(db).pending).toBe(false)
+    })
+  })
+
+  describe('formato do carimbo: com segundos (novo) e HH:mm (documentos antigos) convivem', () => {
+    const LEGACY = '2099-01-15 09:00'
+    const NEW = '2099-01-15 09:00:30'
+
+    it('grava `lastAt` e `at` do grupo exatamente como recebidos (com segundos ou HH:mm); `nextAt()` já usa segundos', async () => {
+      const db = await baselinedDb(HUB)
+      await apply(db, HUB, { eta: '2099-02-17' })
+      expect(log(db).lastAt).toMatch(/^2099-01-15 \d{2}:\d{2}:\d{2}$/)
+      expect(log(db).groups.at(-1).at).toBe(log(db).lastAt)
+
+      await apply(db, HUB, { etd: '2099-01-02' }, { at: LEGACY })
+      expect(log(db).lastAt).toBe(LEGACY)
+      await apply(db, HUB, { etd: '2099-01-03' }, { at: NEW })
+      expect(log(db)).toMatchObject({ lastAt: NEW })
+      expect(log(db).groups.map((group) => group.at).slice(-2)).toEqual([LEGACY, NEW])
+    })
+
+    it.each([
+      ['2099-01-15T09:00:30'],
+      ['2099-01-15 09:00:3'],
+      ['2099-01-15 09:00:30.5'],
+      ['2099-01-15 9:00:30'],
+      ['2099-02-31 09:00:30'],
+    ])('carimbo fora do formato (%s) é rejeitado antes de abrir a transação', async (at) => {
+      const db = newDb()
+      await expect(apply(db, HUB, { eta: '2099-02-17' }, { at })).rejects.toThrow('data_invalida')
+      expect(db.writes).toEqual([])
+    })
+
+    it('ordenação como texto: HH:mm < HH:mm:ss do mesmo minuto < minuto seguinte (grupos antigos e novos no mesmo documento)', () => {
+      const stamps = ['2099-01-15 09:01', NEW, LEGACY, '2099-01-15 09:00:05', '2099-01-14 23:59:59']
+      expect([...stamps].sort()).toEqual(['2099-01-14 23:59:59', LEGACY, '2099-01-15 09:00:05', NEW, '2099-01-15 09:01'])
+    })
+
+    it('leitura mista: visto gravado com HH:mm e aviso novo com segundos no mesmo minuto => pending, visto antigo negado, grupo novo > seenUpTo', async () => {
+      const db = await baselinedDb(HUB)
+      await apply(db, HUB, { eta: '2099-02-17' }, { at: LEGACY })
+      expect(markSeen(db, log(db).lastAt)).toEqual({ denied: false })
+      expect(log(db).seenUpTo).toBe(LEGACY)
+      expect(viewOf(db)).toBeNull()
+
+      await apply(db, HUB, { etd: '2099-01-02' }, { at: NEW })
+      const entry = log(db)
+      expect(entry).toMatchObject({ pending: true, lastAt: NEW, seenUpTo: LEGACY })
+      expect(entry.groups.filter((group) => group.at > entry.seenUpTo).map((group) => group.at)).toEqual([NEW])
+      expect(viewOf(db)).toMatchObject({ lastAt: NEW, rowCount: 2 }) // a tela mostra todos os grupos ainda pendentes
+      expect(markSeen(db, LEGACY)).toEqual({ denied: true })
+      expect(markSeen(db, NEW)).toEqual({ denied: false })
+      expect(viewOf(db)).toBeNull()
+    })
+
+    it('o front guarda o `lastAt` com segundos como veio (é o que a rule compara) e o visto só passa com o valor exato', () => {
+      const normalized = normalizeIntegrationUpdate(PROCESS_ID, { lastAt: NEW, pending: true, groups: [{ source: HUB, at: NEW, mode: 'aplicar', rows: [{ field: 'eta', status: 'aplicado' }] }] })
+      expect(normalized).toMatchObject({ lastAt: NEW, groups: [{ at: NEW }] })
+      expect(getVisibleIntegrationUpdate(normalized, { includeShadow: false })).toMatchObject({ lastAt: NEW })
+    })
+
+    it('a rule não valida formato nem tamanho de lastAt/seenUpTo (só igualdade): nada a mudar em firestore.rules', () => {
+      const rules = readFileSync(join(here, '../../firestore.rules'), 'utf8')
+      const block = /match \/integrationUpdates\/\{processId\} \{[\s\S]*?\n    \}/.exec(rules)[0]
+      expect(block).toContain('request.resource.data.seenUpTo == resource.data.lastAt')
+      expect(block).not.toMatch(/matches\(|\.size\(\)|lastAt\.|seenUpTo\./)
     })
   })
 })
