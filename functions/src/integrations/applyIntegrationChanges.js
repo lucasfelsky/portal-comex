@@ -18,7 +18,9 @@
 // so' o que e' novo vira grupo; diff identico ao anterior nao grava nada, nem `pending`).
 // `updatedById` = 'integracao:<sourceId>' (nunca um uid real): `createProcessUpdateNotifications` trata o prefixo como um
 // ator Admin sintetico (sem consultar perfil) e avisa os FAVORITOS como se um Admin tivesse editado; o marco de
-// `recordProcessMilestoneEvents` segue ignorando esse ator. Nao toca `etaOriginal`, `collectionScheduledAt` nem `collectionWindows`.
+// `recordProcessMilestoneEvents` segue ignorando esse ator. Nao toca `collectionScheduledAt` nem `collectionWindows`.
+// `etaOriginal` so' e' preenchido (com o ETA anterior) quando a ETA e' APLICADA e o processo ainda nao tem original;
+// nunca sobrescreve.
 // Nada aqui loga valor: quem chama so' recebe contagens e o codigo do resultado.
 //
 // Schema de `integrationUpdates/{processId}` (so' admin le; escrita so' Admin SDK, exceto o "visto"):
@@ -322,9 +324,17 @@ export async function applyIntegrationChanges({
     const nextLastApplied = { ...lastApplied, ...baseline }
     for (const row of appliedRows) nextLastApplied[row.field] = row.after
 
+    // Mesma convencao do save humano (`ProcessesPage`): o Portal le `etaOriginal ?? eta`; se a ETA muda e o processo ainda
+    // nao guardou o original, guarda o ETA anterior. So' quando a ETA foi de fato APLICADA (nunca em sombra, nem no
+    // primeiro contato mantido) e nunca sobrescreve um `etaOriginal` ja preenchido. Nao entra em `lastApplied`.
+    const etaRow = appliedRows.find((row) => row.field === 'eta')
+    const fillEtaOriginal =
+      etaRow !== undefined && cleanCell(process.etaOriginal) === '' && etaRow.before !== '' && etaRow.before !== etaRow.after
+
     if (appliedRows.length > 0) {
       transaction.update(processRef, {
         ...Object.fromEntries(appliedRows.map((row) => [row.field, row.after])),
+        ...(fillEtaOriginal ? { etaOriginal: etaRow.before } : {}),
         updatedById: `${INTEGRATION_ACTOR_PREFIX}${source.id}`,
         updatedByName: source.short,
         updatedAt: serverTimestamp(),

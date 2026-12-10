@@ -2136,7 +2136,8 @@ describe('createProcessUpdateNotifications - ator sentinela do Hub (aplicador da
     const changedKeys = Object.keys(after).filter(
       (key) => JSON.stringify(after[key]) !== JSON.stringify(before[key])
     )
-    const ownMeta = new Set(['updatedAt', 'updatedById', 'updatedByName'])
+    // `etaOriginal` acompanha a ETA aplicada (preenchido so' se vazio): nao e' campo da whitelist, mas e' escrita do aplicador.
+    const ownMeta = new Set(['updatedAt', 'updatedById', 'updatedByName', 'etaOriginal'])
     expect(changedKeys.filter((key) => !ownMeta.has(key)).every((key) => INTEGRATION_FIELDS.includes(key))).toBe(true)
     expect(INTEGRATION_FIELDS).toEqual(['etd', 'eta', 'vesselName', 'voyage', 'duimpNumber', 'duimpRegisteredAt'])
 
