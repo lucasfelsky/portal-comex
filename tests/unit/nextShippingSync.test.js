@@ -141,6 +141,15 @@ describe('runNextShippingSync', () => {
     })
   })
 
+  it('onFailure repassa o diagnostico de rede do cliente (rota, causa, duracao)', async () => {
+    const store = makeStore([fcl('p1')])
+    const info = { endpoint: '/cloud/by-house', cause: 'UND_ERR_CONNECT_TIMEOUT', errorName: 'TypeError', elapsedMs: 10012 }
+    const error = Object.assign(new Error('rede_falhou'), { name: 'NextShippingError', code: 'rede_falhou', status: null, info })
+    const onFailure = vi.fn()
+    await runNextShippingSync({ client: { getShipmentByHouse: vi.fn().mockRejectedValue(error) }, store, onFailure })
+    expect(onFailure).toHaveBeenCalledWith(expect.objectContaining({ stage: 'consulta', code: 'rede_falhou', network: info }))
+  })
+
   it('onFailure marca a etapa de gravacao e inclui o inicio da mensagem de erro que nao e do cliente', async () => {
     const store = makeStore([fcl('p1')])
     store.writeSnapshot.mockRejectedValue(new Error('Cannot use "undefined" as a Firestore value'))

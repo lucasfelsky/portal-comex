@@ -110,6 +110,23 @@ describe('createNextShippingClient', () => {
     await expect(build(badJson).getShipmentByHouse('H')).rejects.toMatchObject({ code: 'resposta_invalida' })
   })
 
+  it('rede_falhou leva rota, causa e duracao do fetch, sem mensagem, host nem House BL', async () => {
+    const connectTimeout = Object.assign(new TypeError('fetch failed host-secreto'), { cause: Object.assign(new Error('x'), { code: 'UND_ERR_CONNECT_TIMEOUT' }) })
+    const onConsulta = vi.fn(async (url) => {
+      if (url.includes('/v2/auth/api-auth')) return json(200, authBody('t'))
+      throw connectTimeout
+    })
+    const consulta = await build(onConsulta).getShipmentByHouse('H-SECRETA').catch((error) => error)
+    expect(consulta).toMatchObject({ code: 'rede_falhou', info: { endpoint: '/cloud/by-house', cause: 'UND_ERR_CONNECT_TIMEOUT', errorName: 'TypeError', elapsedMs: 0 } })
+    expect(JSON.stringify(consulta.info)).not.toMatch(/H-SECRETA|host-secreto/)
+
+    const noLogin = vi.fn(async () => {
+      throw Object.assign(new Error('boom'), { name: 'AbortError' })
+    })
+    const login = await build(noLogin).getShipmentByHouse('H1').catch((error) => error)
+    expect(login).toMatchObject({ code: 'rede_falhou', info: { endpoint: '/v2/auth/api-auth', cause: null, errorName: 'AbortError' } })
+  })
+
   it('400 na consulta por house vale so para aquele processo (null), nao e fatal', async () => {
     const fetchImpl = vi.fn(async (url) =>
       url.endsWith('/v2/auth/api-auth') ? json(200, authBody('t')) : json(400, { errors: ['house invalido'] })
