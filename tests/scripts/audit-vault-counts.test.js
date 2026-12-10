@@ -65,7 +65,7 @@ describe('audit-vault-counts', () => {
     expect(result.stdout).toMatch(/(39|41) checks/)
     expect(result.stdout).toMatch(/src\/ directories = 9/)
     expect(result.stdout).toMatch(/src\/components\/ top-level = 26/)
-    expect(result.stdout).toMatch(/src\/features\/ directories = 4/)
+    expect(result.stdout).toMatch(/src\/features\/ directories = 5/)
     expect(result.stdout).toMatch(/src\/pages\/ count = 13/)
     expect(result.stdout).toMatch(/src\/services\/ count = 31/)
     expect(result.stdout).toMatch(/src\/utils\/ count = 16/)
