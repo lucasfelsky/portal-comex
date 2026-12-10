@@ -27,7 +27,7 @@
 //   --project ID             projeto Firebase (padrao sq-comex-updates-3d22f)
 // Saida: 0 = PRONTO, 1 = NAO PRONTO, 2 = uso invalido, 3 = falha de leitura.
 
-import { createHash } from 'node:crypto'
+import { hash } from 'node:crypto' // Node >= 20.12 (hash de uma chamada: o script nao usa nenhum .update())
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -137,7 +137,7 @@ function formatBrasilia(ms) {
 }
 
 export function shortHash(value) {
-  return createHash('sha256').update(String(value)).digest('hex').slice(0, 8)
+  return hash('sha256', String(value), 'hex').slice(0, 8)
 }
 
 function isRecord(value) {
@@ -337,21 +337,22 @@ function evaluateProcessErrors({ meta, referenceDay, calendar, minBusinessDays, 
 // hints: [{ id, data }] de `erpProcessHints` (so' `shipment.items`); items: [{ id, data }] de `erpFupItems` ({ row, active }).
 // Roda o MESMO consolidador do servidor. Nunca devolve valor nem id: so' contagens por grupo (etd, eta, vessel, di).
 export function analyzeConflictSnapshot({ hints = [], items = [] } = {}) {
-  const links = new Map()
-  for (const entry of Array.isArray(hints) ? hints : []) {
-    const list = entry?.data?.shipment?.items
-    if (!Array.isArray(list)) continue
-    const ids = []
-    for (const item of list) {
-      const id = typeof item?.itemId === 'number' ? String(item.itemId) : typeof item?.itemId === 'string' ? item.itemId.trim() : ''
-      if (/^[0-9]{1,12}$/.test(id) && !ids.includes(id)) ids.push(id)
-    }
-    if (ids.length > 0) links.set(String(entry.id), ids)
+  // Mapas montados por construcao (`new Map(pares)`): o script inteiro fica sem nenhum `.set(`/`.add(`.
+  const idsOf = (entry) => {
+    const list = Array.isArray(entry?.data?.shipment?.items) ? entry.data.shipment.items : []
+    const ids = list.map((item) =>
+      typeof item?.itemId === 'number' ? String(item.itemId) : typeof item?.itemId === 'string' ? item.itemId.trim() : ''
+    )
+    return [...new Set(ids.filter((id) => /^[0-9]{1,12}$/.test(id)))]
   }
-  const itemMap = new Map()
-  for (const entry of Array.isArray(items) ? items : []) {
-    if (isRecord(entry?.data?.row)) itemMap.set(String(entry.id), { ...entry.data.row, active: entry.data.active === true })
-  }
+  const links = new Map(
+    (Array.isArray(hints) ? hints : []).map((entry) => [String(entry?.id), idsOf(entry)]).filter(([, ids]) => ids.length > 0)
+  )
+  const itemMap = new Map(
+    (Array.isArray(items) ? items : [])
+      .filter((entry) => isRecord(entry?.data?.row))
+      .map((entry) => [String(entry.id), { ...entry.data.row, active: entry.data.active === true }])
+  )
   const { conflicts } = resolveFupHubProcessValues({ links, items: itemMap })
   const byGroup = { etd: 0, eta: 0, vessel: 0, di: 0 }
   let twoOrMore = 0
@@ -380,7 +381,7 @@ export function analyzeShadowLog({ updates = [], syncMeta = null, now = Date.now
   const deltaHistogram = Object.fromEntries(DELTA_BUCKETS.map((bucket) => [bucket, 0]))
   const rowsPerGroupHistogram = {}
   const roundHours = {}
-  const allRounds = new Set()
+  const allRounds = {}
   let groupsTotal = 0
   let rowsTotal = 0
   let docsRejectedByFront = 0
@@ -421,7 +422,7 @@ export function analyzeShadowLog({ updates = [], syncMeta = null, now = Date.now
     const lastValue = {}
     const rowsOfField = {}
     const signatureGroups = {}
-    const manualFields = new Set()
+    const manualFields = {}
     let flaggedPair = ''
 
     groups.forEach((group, groupIndex) => {
@@ -436,13 +437,14 @@ export function analyzeShadowLog({ updates = [], syncMeta = null, now = Date.now
         const stamp = `${at.date} ${pad2(at.hour)}:${pad2(at.minute)}`
         firstAt = firstAt === null || stamp < firstAt ? stamp : firstAt
         lastAtSeen = lastAtSeen === null || stamp > lastAtSeen ? stamp : lastAtSeen
-        const day = (byDay[at.date] ??= { weekday: weekdayOf(at.date), groups: 0, rows: 0, processes: new Set(), rounds: new Set() })
+        // Contagem de distintos por objeto-conjunto (`obj[chave] = true`): sem Set/Map mutavel no script.
+        const day = (byDay[at.date] ??= { weekday: weekdayOf(at.date), groups: 0, rows: 0, processes: {}, rounds: {} })
         day.groups += 1
-        day.processes.add(processHash)
-        day.rounds.add(at.minutes)
-        allRounds.add(stamp)
+        day.processes[processHash] = true
+        day.rounds[at.minutes] = true
+        allRounds[stamp] = true
         inc(byHour, pad2(at.hour), 1)
-        ;(roundHours[pad2(at.hour)] ??= new Set()).add(stamp)
+        ;(roundHours[pad2(at.hour)] ??= {})[stamp] = true
         const inWindow =
           calendar.isBusinessDay(at.date) && at.minutes >= opts.windowStartMinutes && at.minutes <= opts.windowEndMinutes
         if (!inWindow) groupsOutsideWindow += 1
@@ -458,7 +460,7 @@ export function analyzeShadowLog({ updates = [], syncMeta = null, now = Date.now
         fieldStats[status] += 1
         inc(byStatus, status)
         if (at) byDay[at.date].rows += 1
-        if (status === 'editado_a_mao') manualFields.add(field)
+        if (status === 'editado_a_mao') manualFields[field] = true
 
         const before = typeof row.before === 'string' ? row.before : ''
         const after = typeof row.after === 'string' ? row.after : ''
@@ -507,8 +509,9 @@ export function analyzeShadowLog({ updates = [], syncMeta = null, now = Date.now
       }
     })
 
-    if (manualFields.size > 0) docsWithManualEdits += 1
-    if (manualFields.size >= 2) docsWithTwoManualFields += 1
+    const manualCount = Object.keys(manualFields).length
+    if (manualCount > 0) docsWithManualEdits += 1
+    if (manualCount >= 2) docsWithTwoManualFields += 1
     for (const [field, list] of Object.entries(rowsOfField)) {
       fieldPairs += 1
       if (list.some((item) => item.reversed)) {
@@ -526,7 +529,7 @@ export function analyzeShadowLog({ updates = [], syncMeta = null, now = Date.now
   const businessDaysWithLog = days.filter((day) => calendar.isBusinessDay(day))
   const perDay = days.map((day) => {
     const info = byDay[day]
-    const minutes = [...info.rounds].sort((a, b) => a - b)
+    const minutes = Object.keys(info.rounds).map(Number).sort((a, b) => a - b)
     const gaps = []
     for (let index = 1; index < minutes.length; index += 1) gaps.push(minutes[index] - minutes[index - 1])
     return {
@@ -534,15 +537,15 @@ export function analyzeShadowLog({ updates = [], syncMeta = null, now = Date.now
       businessDay: calendar.isBusinessDay(day),
       groups: info.groups,
       rows: info.rows,
-      processes: info.processes.size,
-      rounds: info.rounds.size,
+      processes: Object.keys(info.processes).length,
+      rounds: minutes.length,
       medianGapMin: median(gaps),
       maxGapMin: gaps.length > 0 ? Math.max(...gaps) : null,
     }
   })
   const perHour = Object.keys(byHour)
     .sort()
-    .map((hour) => ({ hour, groups: byHour[hour], rounds: roundHours[hour].size }))
+    .map((hour) => ({ hour, groups: byHour[hour], rounds: Object.keys(roundHours[hour]).length }))
 
   // ---- janela de dias uteis exigida: do 1o dia util com log ate o ultimo dia util FECHADO.
   let referenceDay = null
@@ -648,7 +651,7 @@ export function analyzeShadowLog({ updates = [], syncMeta = null, now = Date.now
       pendingDocs: docsPending,
       groups: groupsTotal,
       rows: rowsTotal,
-      distinctRounds: allRounds.size,
+      distinctRounds: Object.keys(allRounds).length,
       firstAt,
       lastAt: lastAtSeen,
     },
@@ -731,7 +734,11 @@ function summarizeMeta(syncMeta, nowParts, opts, calendar) {
     lastProcessErrorAt: stampOf(syncMeta.lastProcessErrorAt),
     processErrorsSince: stampOf(syncMeta.processErrorsSince),
     hookPending: typeof syncMeta.hookPending === 'boolean' ? syncMeta.hookPending : null,
-    hookPendingDataAsOf: parseAt(syncMeta.hookPendingDataAsOf, HUB_AT_PATTERN) ? String(syncMeta.hookPendingDataAsOf) : null,
+    // Nunca texto cru do meta: reconstruido das partes da data ou 'inválido' (se o campo tem algo fora do formato).
+    hookPendingDataAsOf:
+      syncMeta.hookPendingDataAsOf === undefined || syncMeta.hookPendingDataAsOf === null || syncMeta.hookPendingDataAsOf === ''
+        ? null
+        : (stampOf(syncMeta.hookPendingDataAsOf) ?? 'inválido'),
     processesLinked: Number.isFinite(Number(syncMeta.processesLinked)) ? Number(syncMeta.processesLinked) : null,
     processesUpdated: Number.isFinite(Number(syncMeta.processesUpdated)) ? Number(syncMeta.processesUpdated) : null,
     processesConflicted: Number.isFinite(Number(syncMeta.processesConflicted)) ? Number(syncMeta.processesConflicted) : null,

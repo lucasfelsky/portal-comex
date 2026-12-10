@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import { transformWithEsbuild } from 'vite'
 
 // O normalizador do front importa o SDK do cliente: para a paridade basta o modulo sem Firebase configurado.
 vi.mock('../../src/lib/firebase', () => ({ firestore: null, isFirebaseConfigured: false }))
@@ -501,6 +502,18 @@ describe('formatReportMarkdown - privacidade', () => {
     expect(text).toContain('< 2%')
   })
 
+  it('hookPendingDataAsOf nunca sai cru: data valida e reconstruida, texto livre vira "inválido"', () => {
+    const show = (value) => formatReportMarkdown(analyze({ syncMeta: healthyMeta({ hookPending: true, hookPendingDataAsOf: value }) }))
+    expect(show('2026-12-09 14:13:20')).toContain('hookPending: true desde 2026-12-09 14:13')
+    const trailing = show('2026-12-09 14:13 NAVIO SINTETICO ALFA')
+    expect(trailing).not.toContain('NAVIO SINTETICO')
+    expect(trailing).toContain('desde 2026-12-09 14:13')
+    const free = show('NAVIO SINTETICO ALFA 4321')
+    expect(free).not.toContain('NAVIO SINTETICO')
+    expect(free).toContain('desde inválido')
+    expect(show(null)).not.toMatch(/hookPending: true desde/)
+  })
+
   it('o codigo do meta so sai se tiver formato seguro (mensagem livre vira vazio)', () => {
     const text = formatReportMarkdown(analyze({ syncMeta: healthyMeta({ processErrors: 1, processErrorCode: 'Falha com NAVIO SINTETICO ALFA' }) }))
     expect(text).not.toContain('NAVIO SINTETICO ALFA')
@@ -668,22 +681,68 @@ describe('CLI: argumentos, --out fora do repo e somente leitura', () => {
     })
   })
 
-  const stripComments = (source) => source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/[^\n]*/g, '$1')
-  const source = stripComments(fs.readFileSync(path.join(ROOT, 'scripts', 'integrationShadowReport.mjs'), 'utf8'))
+  // ---- Guard de leitura-so: qualquer API de escrita do Firestore, em QUALQUER posicao (cadeia em varias linhas,
+  // colchetes, desestruturacao, import), depois de tirar os comentarios com o tokenizador do esbuild. O script nao tem
+  // excecao nenhuma (Maps/Sets sao montados por construcao, o hash usa `hash()` de uma chamada).
+  const WRITE_NAMES = 'set|update|delete|create|add|commit|batch|bulkWriter|recursiveDelete|runTransaction|writeBatch'
+  const WRITE_PATTERNS = [
+    ['membro', new RegExp(String.raw`\.\s*(?:${WRITE_NAMES})\b`)],
+    ['colchetes', new RegExp(String.raw`\[\s*['"` + '`' + String.raw`](?:${WRITE_NAMES})['"` + '`' + String.raw`]\s*\]`)],
+    ['desestruturacao', new RegExp(String.raw`[{,]\s*(?:${WRITE_NAMES})\s*[:,}=]`)],
+    ['identificador', /\b(?:runTransaction|writeBatch|WriteBatch|bulkWriter|recursiveDelete|FieldValue|serverTimestamp|setDoc|updateDoc|deleteDoc|addDoc)\b/],
+  ]
+  async function findWriteApis(raw) {
+    const { code } = await transformWithEsbuild(raw, 'amostra.mjs', { loader: 'js', legalComments: 'none', charset: 'utf8' })
+    return WRITE_PATTERNS.filter(([, pattern]) => pattern.test(code)).map(([name]) => name)
+  }
+  const scriptSource = fs.readFileSync(path.join(ROOT, 'scripts', 'integrationShadowReport.mjs'), 'utf8')
 
-  it('o script nunca escreve no Firestore: so .get()/.count().get(), nenhuma API de escrita', () => {
-    // (o unico `.update(` e' o do hash sha256 do id.)
-    const withoutHash = source.replace("createHash('sha256').update(", '')
-    expect(withoutHash).not.toMatch(/\.(?:update|delete|create|batch|bulkWriter|recursiveDelete|runTransaction)\s*\(/)
-    // `.set(` so' nos Map locais do snapshot de conflito (nunca em referencia do Firestore).
-    for (const match of source.matchAll(/([\w.]+)\.set\(/g)) expect(['links', 'itemMap']).toContain(match[1])
-    // Colecoes lidas: so' `.get()` (com `.select(...)` ou `.count()`), nunca `.doc(...).set` etc.
-    for (const match of source.matchAll(/\.collection\(([A-Z_]+)\)([^\n]*)/g)) expect(match[2]).toMatch(/^\s*(\.doc\(\w+\)\.get\(\)|\.get\(\)|\.count\(\)\.get\(\)|\.select\([^)]*\)\.get\(\))/)
-    expect(source).not.toMatch(/FieldValue|WriteBatch|serverTimestamp/)
-    // `.add(` so' em Set local (nunca em colecao do Firestore).
-    for (const match of source.matchAll(/([\w.]+)\.add\(/g)) expect(['day.processes', 'day.rounds', 'allRounds', 'manualFields']).toContain(match[1])
-    expect(source).toMatch(/\.collection\(UPDATES_COLLECTION\)\.get\(\)/)
-    expect(source).not.toMatch(/toISOString/)
+  it('o script nunca escreve no Firestore: nenhuma API de escrita em posicao alguma, sem excecao', async () => {
+    expect(await findWriteApis(scriptSource)).toEqual([])
+    const { code } = await transformWithEsbuild(scriptSource, 'integrationShadowReport.mjs', { loader: 'js', legalComments: 'none' })
+    // Toda colecao lida vem de constante (nenhum nome literal) e o acesso e' `.get()`.
+    const collections = [...code.matchAll(/\.collection\(([^)]*)\)/g)].map((match) => match[1])
+    expect(collections.length).toBeGreaterThanOrEqual(4)
+    for (const argument of collections) expect(argument).toMatch(/^[A-Z_]+$/)
+    expect(code).toMatch(/\.collection\(UPDATES_COLLECTION\)\.get\(\)/)
+    expect(code).not.toMatch(/toISOString/)
+  })
+
+  describe('o guard reprova cada forma de escrita (testes negativos)', () => {
+    const samples = {
+      'db.doc(...).set': "db.doc('a/b').set({ x: 1 })",
+      'cadeia em varias linhas': "await db\n  .collection('lit')\n  .doc()\n  .set({ x: 1 })",
+      'set com espaco/quebra antes do parentese': "ref.set\n  ({ x: 1 })",
+      'ref["set"](...)': "ref['set']({ x: 1 })",
+      'ref[`set`]': 'ref[`set`]({ x: 1 })',
+      'desestruturacao { set }': 'const { set } = ref\nset({ x: 1 })',
+      'chave set: de um ref': 'const api = { set: ref.set }',
+      '.update': 'await ref.update({ x: 1 })',
+      '.delete': 'await ref.delete()',
+      '.add': "await db.collection('c').add({ x: 1 })",
+      '.create': 'await ref.create({ x: 1 })',
+      '.commit': 'await batch.commit()',
+      '.batch()': 'const b = db.batch()',
+      'writeBatch': 'const b = writeBatch(db)',
+      'runTransaction': 'await db.runTransaction(async (t) => t.get(ref))',
+      'bulkWriter': 'const w = db.bulkWriter()',
+      'recursiveDelete': 'await db.recursiveDelete(ref)',
+      'optional chaining ?.set': 'ref?.set({ x: 1 })',
+      'FieldValue': "const v = FieldValue.increment(1)",
+      'setDoc (SDK web)': 'await setDoc(ref, {})',
+      'Set/Map mutavel tambem reprova': 'const seen = new Set()\nseen.add(1)',
+    }
+    for (const [label, sample] of Object.entries(samples)) {
+      it(`reprova ${label}`, async () => {
+        expect((await findWriteApis(sample)).length).toBeGreaterThan(0)
+      })
+    }
+
+    it('nao reprova leitura nem codigo comum; comentario com .set( nao conta', async () => {
+      expect(await findWriteApis("const snap = await db.collection(UPDATES_COLLECTION).get()\nconst n = (await db.collection(X).count().get()).data().count")).toEqual([])
+      expect(await findWriteApis("const m = new Map([['a', 1]])\nconst s = [...new Set([1, 2])]\nconst h = hash('sha256', 'x', 'hex')")).toEqual([])
+      expect(await findWriteApis("// ref.set({})\n/* batch.commit() */\nconst a = 1")).toEqual([])
+    })
   })
 
   it('nem src/ nem functions/ importam o script (e o guard do ERP nao varre scripts/)', () => {
