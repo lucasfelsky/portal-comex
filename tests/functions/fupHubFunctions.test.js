@@ -182,7 +182,7 @@ describe('syncFupFromHub - execucao', () => {
     expect(everythingLogged()).not.toContain('990001')
   })
 
-  it('a agenda e o botao manual nao injetam aplicador nem modo: o gancho vive no store (sombra por constante)', async () => {
+  it('a agenda e o botao manual nao injetam aplicador nem modo: o gancho vive no store (modo aplicar por constante)', async () => {
     await syncFupFromHub.run({})
     expect(Object.keys(runFupHubSyncMock.mock.calls[0][0]).sort()).toEqual(['force', 'forceDrop', 'reader', 'store', 'trigger'])
   })

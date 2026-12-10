@@ -28,6 +28,7 @@ vi.mock('firebase-functions/logger', () => mocks.firebaseLogger())
 vi.mock('nodemailer', () => mocks.nodemailer())
 
 const { recordProcessMilestoneEvents } = await import('../../functions/index.js')
+const { applyIntegrationChanges } = await import('../../functions/src/integrations/applyIntegrationChanges.js')
 
 const PROCESS_ID = 'proc-1'
 
@@ -179,5 +180,107 @@ describe('recordProcessMilestoneEvents', () => {
     await handler(makeEvent(before, after))
     const [, data] = mockBatch.set.mock.calls[0]
     expect(data.actorName).toBe('João')
+  })
+})
+
+// Aviso "Atualizacoes" (protecao da virada 3b): `events` e' legivel pela logistica, mas a atualizacao automatica do Hub e'
+// so' Admin/COMEX (decisao 2 do plano; a trilha so'-Admin vem na fatia 7b). Dos 6 campos da whitelist so'
+// `duimpRegisteredAt` seria marco (`duimpRegistered`). Por isso escrita com ator sentinela `integracao:*` NAO gera evento;
+// a mesma mudanca feita por um humano continua gerando.
+describe('recordProcessMilestoneEvents - ator sentinela do Hub (aplicador da fatia 3b)', () => {
+  const HUB_PROCESS = {
+    ...PROCESS_BASE,
+    forwarderName: 'agente-exemplo',
+    etd: '2099-01-05',
+    eta: '2099-02-10',
+    vesselName: 'ALFA STAR',
+    voyage: 'V.999',
+    duimpNumber: '',
+    duimpRegisteredAt: '',
+    updatedById: 'uid-humano',
+    updatedByName: 'Pessoa Exemplo',
+  }
+
+  // Roda o aplicador REAL (db falso em memoria) e devolve { before, after } como o Firestore entregaria ao trigger.
+  async function applyHubValues(process, values) {
+    const path = `processes/${PROCESS_ID}`
+    const store = new Map([[path, structuredClone(process)]])
+    const db = {
+      collection: (name) => ({ doc: (id) => ({ path: `${name}/${id}` }) }),
+      async runTransaction(callback) {
+        const staged = []
+        const transaction = {
+          get: async (ref) => ({ exists: store.has(ref.path), data: () => structuredClone(store.get(ref.path)) }),
+          update: (ref, patch) => staged.push({ path: ref.path, data: { ...store.get(ref.path), ...patch } }),
+          set: (ref, data) => staged.push({ path: ref.path, data }),
+        }
+        const result = await callback(transaction)
+        for (const entry of staged) store.set(entry.path, entry.data)
+        return result
+      },
+    }
+    await applyIntegrationChanges({
+      db,
+      sourceId: 'dbcorp-hub',
+      processId: PROCESS_ID,
+      values,
+      at: '2099-01-15 08:58',
+      mode: 'aplicar',
+      protectFirstContact: false, // aqui interessa a reacao do trigger a uma escrita da sentinela, nao a protecao
+      serverTimestamp: () => 'SERVER_TS',
+    })
+    return { before: process, after: store.get(path) }
+  }
+
+  it('ETA, ETD, navio, viagem e numero da DUIMP nao sao marcos: nenhum evento e gravado', async () => {
+    const { before, after } = await applyHubValues(HUB_PROCESS, {
+      etd: '2099-01-02',
+      eta: '2099-02-17',
+      vesselName: 'OMEGA STAR',
+      voyage: 'V.123',
+      duimpNumber: '99/123456-0',
+    })
+    expect(after.updatedById).toBe('integracao:dbcorp-hub')
+
+    await handler(makeEvent(before, after))
+
+    expect(mockBatch.set).not.toHaveBeenCalled()
+    expect(mockBatch.commit).not.toHaveBeenCalled()
+  })
+
+  it('aplicar duimpRegisteredAt com o ator sentinela NAO grava o marco duimpRegistered (nem em events nem commit)', async () => {
+    const { before, after } = await applyHubValues(HUB_PROCESS, {
+      duimpNumber: '99/123456-0',
+      duimpRegisteredAt: '2099-01-22T00:00',
+    })
+    expect(after.updatedById).toBe('integracao:dbcorp-hub')
+    expect(after.duimpRegisteredAt).toBe('2099-01-22T00:00')
+
+    await handler(makeEvent(before, after))
+
+    expect(mockBatch.set).not.toHaveBeenCalled()
+    expect(mockBatch.commit).not.toHaveBeenCalled()
+  })
+
+  it('controle: a MESMA mudanca feita por um humano grava o marco duimpRegistered com o ator humano', async () => {
+    const { before, after } = await applyHubValues(HUB_PROCESS, {
+      duimpNumber: '99/123456-0',
+      duimpRegisteredAt: '2099-01-22T00:00',
+    })
+
+    await handler(makeEvent(before, { ...after, updatedById: 'admin-1', updatedByName: 'Admin Um' }))
+
+    expect(mockBatch.set).toHaveBeenCalledTimes(1)
+    const [ref, data] = mockBatch.set.mock.calls[0]
+    expect(ref.id).toBe('evt-1_duimpRegistered')
+    expect(data).toMatchObject({ type: 'duimpRegistered', actorId: 'admin-1', actorName: 'Admin Um', value: '99/123456-0' })
+    expect(data.occurredAt).toBe('2099-01-22T03:00:00.000Z')
+  })
+
+  it('qualquer prefixo integracao:* e ignorado (fontes futuras de agente de carga)', async () => {
+    const before = { ...PROCESS_BASE }
+    const after = { ...PROCESS_BASE, processStatus: 'Carga recebida', updatedById: 'integracao:agente-exemplo', updatedByName: 'Agente Exemplo' }
+    await handler(makeEvent(before, after))
+    expect(mockBatch.set).not.toHaveBeenCalled()
   })
 })

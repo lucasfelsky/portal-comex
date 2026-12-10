@@ -52,6 +52,7 @@ import {
   updateFupHubRoundCache,
 } from '../../functions/src/erp/fupHubSync.js'
 import { FUP_HUB_BATCH_SIZE, createFupHubStore } from '../../functions/src/erp/fupHubStore.js'
+import { FIRST_CONTACT_NOTE, MANUAL_EDIT_NOTE } from '../../functions/src/integrations/applyIntegrationChanges.js'
 import {
   HUB_FINANCE_FIELDS,
   HUB_FINGERPRINT_FIELDS,
@@ -1626,9 +1627,11 @@ describe('TLS e configuracao do cliente', () => {
 function makeFakeDb(seed = {}) {
   const docs = new Map(Object.entries(seed))
   const batches = []
+  const updates = []
   const db = {
     docs,
     batches,
+    updates,
     collection(name) {
       return {
         doc: (id) => ({ path: `${name}/${id}`, id }),
@@ -1646,6 +1649,12 @@ function makeFakeDb(seed = {}) {
       const transaction = {
         get: async (ref) => ({ exists: docs.has(ref.path), data: () => docs.get(ref.path) }),
         set: (ref, data, options) => writes.push({ path: ref.path, data, options }),
+        // `update` do Admin SDK: mescla no doc existente (o aplicador so' o usa em `processes/{id}`); registrado em `updates`.
+        update: (ref, data) => {
+          if (!docs.has(ref.path)) throw new Error('doc_inexistente')
+          updates.push({ path: ref.path, data })
+          writes.push({ path: ref.path, data, options: { merge: true } })
+        },
       }
       const result = await work(transaction)
       for (const { path, data, options } of writes) {
@@ -1797,7 +1806,7 @@ describe('createFupHubStore (Admin SDK, db falso)', () => {
   })
 })
 
-// ---------- aviso "Atualizacoes" (fatia 3): gancho pos-gravacao, modo sombra ----------
+// ---------- aviso "Atualizacoes" (fatia 3): gancho pos-gravacao (sombra testada via `integrationMode`; default 'aplicar') ----------
 
 const LINK_DI = { di_num: '99/123456-0', di_emissao: '2099-01-22' }
 
@@ -1818,17 +1827,48 @@ function makeLinkedItems() {
   return { raws, finances, ids: raws.map((raw) => raw.item_ped_cp_id) }
 }
 
-describe('runFupHubSync - gancho do aviso Atualizacoes (modo sombra)', () => {
+describe('runFupHubSync - gancho do aviso Atualizacoes (modo sombra em producao; aplicar so por opcao)', () => {
   it('o modo e a fonte do gancho: sombra e dbcorp-hub', () => {
-    expect(INTEGRATION_APPLY_MODE).toBe('sombra')
     expect(INTEGRATION_SOURCE_ID).toBe('dbcorp-hub')
+  })
+
+  // Virada = PR proprio (decisao do Lucas depois de conferir o log em sombra): este e' o teste que a trava. O PR da virada
+  // troca a constante em `fupHubSync.js` E esta afirmacao.
+  it('INTEGRATION_APPLY_MODE continua sombra: a virada para aplicar e PR proprio', () => {
+    expect(INTEGRATION_APPLY_MODE).toBe('sombra')
+  })
+
+  it('sem a opcao `integrationMode` (agenda e botao manual), o aplicador recebe o modo de producao (a constante)', async () => {
+    const { raws, finances, ids } = makeLinkedItems()
+    const store = makeIntegrationStore(new Map([['proc-a', [ids[0], ids[1]]]]))
+
+    await runFupHubSync({ reader: makeFakeReader({ raws, finances }), store })
+
+    expect(store.applyProcessUpdate).toHaveBeenCalledTimes(1)
+    expect(store.applyProcessUpdate.mock.calls[0][0].mode).toBe(INTEGRATION_APPLY_MODE)
+  })
+
+  it('o reprocesso em sem_mudanca (hookPending) tambem usa o modo: sombra por default, aplicar por opcao', async () => {
+    const { raws, finances, ids } = makeLinkedItems()
+    const store = makeIntegrationStore(new Map([['proc-a', [ids[0]]]]))
+    const reader = makeFakeReader({ raws, finances })
+    await runFupHubSync({ reader, store })
+
+    for (const [options, expected] of [[{}, 'sombra'], [{ integrationMode: 'aplicar' }, 'aplicar']]) {
+      store.data.meta = { ...store.data.meta, hookPending: true }
+      store.applyProcessUpdate.mockClear()
+      const result = await runFupHubSync({ reader, store, ...options })
+      expect(result.outcome).toBe('sem_mudanca')
+      expect(store.applyProcessUpdate).toHaveBeenCalledTimes(1)
+      expect(store.applyProcessUpdate.mock.calls[0][0].mode).toBe(expected)
+    }
   })
 
   it('gravado com vinculo: chama o aplicador por processo, em sombra, com `at` em Brasilia (YYYY-MM-DD HH:mm)', async () => {
     const { raws, finances, ids } = makeLinkedItems()
     const store = makeIntegrationStore(new Map([['proc-a', [ids[0], ids[1]]]]))
 
-    const result = await runFupHubSync({ reader: makeFakeReader({ raws, finances }), store })
+    const result = await runFupHubSync({ reader: makeFakeReader({ raws, finances }), store, integrationMode: 'sombra' })
 
     expect(result.outcome).toBe('gravado')
     expect(store.readProcessLinks).toHaveBeenCalledTimes(1)
@@ -2091,10 +2131,11 @@ describe('runFupHubSync + createFupHubStore - modo sombra com db falso', () => {
     const db = makeFakeDb({ 'erpProcessHints/proc-a': hint, 'processes/proc-a': { ...PROCESS } })
     const store = createFupHubStore({ db, serverTimestamp: () => 'TS' })
 
-    const result = await runFupHubSync({ reader: makeFakeReader({ raws, finances }), store })
+    const result = await runFupHubSync({ reader: makeFakeReader({ raws, finances }), store, integrationMode: 'sombra' })
 
     expect(result.outcome).toBe('gravado')
     expect(result.counts).toMatchObject({ processesLinked: 1, processesUpdated: 1, processErrors: 0 })
+    expect(db.updates).toEqual([])
     expect(db.docs.get('processes/proc-a')).toEqual(PROCESS)
     const log = db.docs.get('integrationUpdates/proc-a')
     expect(log).toMatchObject({ processId: 'proc-a', pending: true, lastAt: '2099-01-15 08:58', sources: ['dbcorp-hub'] })
@@ -2128,10 +2169,10 @@ describe('runFupHubSync + createFupHubStore - modo sombra com db falso', () => {
     })
     const store = createFupHubStore({ db, serverTimestamp: () => 'TS' })
     const reader = makeFakeReader({ raws, finances })
-    await runFupHubSync({ reader, store })
+    await runFupHubSync({ reader, store, integrationMode: 'sombra' })
     const touched = trackCollections(db)
 
-    const result = await runFupHubSync({ reader, store })
+    const result = await runFupHubSync({ reader, store, integrationMode: 'sombra' })
 
     expect(result.outcome).toBe('sem_mudanca')
     expect(touched.has('erpProcessHints')).toBe(false)
@@ -2367,14 +2408,14 @@ describe('runFupHubSync + createFupHubStore - reprocesso e idempotente (db falso
     })
     const store = createFupHubStore({ db, serverTimestamp: () => 'TS' })
     const reader = makeFakeReader({ raws, finances })
-    await runFupHubSync({ reader, store })
+    await runFupHubSync({ reader, store, integrationMode: 'sombra' })
     const logBefore = JSON.parse(JSON.stringify(db.docs.get('integrationUpdates/proc-a')))
     expect(logBefore.groups).toHaveLength(1)
     expect(db.docs.get('erpFupSync/latest')).toMatchObject({ hookPending: false, processErrors: 0 })
 
     // Marca pendente "na mao" (como se o gancho tivesse falhado depois de gravar o log) e roda de novo.
     db.docs.set('erpFupSync/latest', { ...db.docs.get('erpFupSync/latest'), hookPending: true })
-    const result = await runFupHubSync({ reader, store })
+    const result = await runFupHubSync({ reader, store, integrationMode: 'sombra' })
 
     expect(result.outcome).toBe('sem_mudanca')
     expect(result.counts).toMatchObject({ processesLinked: 1, processErrors: 0 })
@@ -2395,16 +2436,433 @@ describe('runFupHubSync + createFupHubStore - reprocesso e idempotente (db falso
     store.writeFinance = async () => {
       throw new Error('instancia morreu')
     }
-    await expect(runFupHubSync({ reader, store })).rejects.toThrow('instancia morreu')
+    await expect(runFupHubSync({ reader, store, integrationMode: 'sombra' })).rejects.toThrow('instancia morreu')
     store.writeFinance = realWriteFinance
     expect(db.docs.has('integrationUpdates/proc-a')).toBe(false)
     expect(db.docs.get('erpFupSync/latest')).toMatchObject({ hookPending: true })
 
-    await runFupHubSync({ reader, store })
-    await runFupHubSync({ reader, store })
+    await runFupHubSync({ reader, store, integrationMode: 'sombra' })
+    await runFupHubSync({ reader, store, integrationMode: 'sombra' })
 
     expect(db.docs.get('integrationUpdates/proc-a').groups).toHaveLength(1)
     expect(db.docs.get('erpFupSync/latest')).toMatchObject({ hookPending: false, processErrors: 0 })
+  })
+})
+
+// ---------- aviso "Atualizacoes" (3b, virada): modo APLICAR com db falso e o aplicador real ----------
+
+describe('runFupHubSync + createFupHubStore - modo aplicar com db falso (opcao integrationMode)', () => {
+  // O default de producao ainda e' sombra (virada = PR proprio): aqui o modo e' sempre explicito.
+  const runAplicar = ({ integrationMode = 'aplicar', ...rest }) => runFupHubSync({ ...rest, integrationMode })
+  const HUB_ACTOR = 'integracao:dbcorp-hub'
+  // Navio/viagem diferentes dos do Hub para que as 6 linhas da whitelist apareçam; campos fora dela tem valor proprio.
+  const PROCESS = {
+    name: 'Processo sintético',
+    forwarderName: 'agente-exemplo',
+    category: 'FCL',
+    processStatus: 'Em andamento',
+    destination: 'SANTOS',
+    etd: '2098-12-01',
+    eta: '2099-02-10',
+    etaOriginal: '2099-02-01',
+    vesselName: 'ALFA STAR',
+    voyage: 'V.999',
+    duimpNumber: '',
+    duimpRegisteredAt: '',
+    collectionScheduledAt: '2099-03-01T09:00',
+    collectionWindows: [{ scheduledAt: '2099-03-01T09:00' }],
+    updatedById: 'uid-humano',
+    updatedByName: 'Pessoa Exemplo',
+  }
+  const WHITELIST = ['etd', 'eta', 'vesselName', 'voyage', 'duimpNumber', 'duimpRegisteredAt']
+  const ALLOWED_WRITE_KEYS = new Set([...WHITELIST, 'updatedById', 'updatedByName', 'updatedAt'])
+  const NEVER_WRITTEN = ['etaOriginal', 'collectionScheduledAt', 'collectionWindows', 'processStatus', 'destination', 'category', 'name']
+
+  // `baseline: true` (default) = o processo ja teve contato antes: `lastApplied` traz os valores atuais do Portal, entao
+  // "processo === lastApplied" e a regra normal aplica. `baseline: false` = PRIMEIRO CONTATO (sem `lastApplied`).
+  function setup({ process = PROCESS, itemCount = 2, extraDocs = {}, baseline = true } = {}) {
+    const { raws, finances, ids } = makeLinkedItems()
+    const hint = { shipment: { items: ids.slice(0, itemCount).map((itemId) => ({ itemId })) } }
+    const seeded = {
+      processId: 'proc-a',
+      pending: false,
+      lastAt: '',
+      seenUpTo: '',
+      seenAt: null,
+      seenById: '',
+      seenByName: '',
+      sources: [],
+      groups: [],
+      lastApplied: Object.fromEntries(WHITELIST.map((field) => [field, process?.[field] ?? ''])),
+      diffSignatures: {},
+    }
+    const db = makeFakeDb({
+      'erpProcessHints/proc-a': hint,
+      ...(process ? { 'processes/proc-a': structuredClone(process) } : {}),
+      ...(baseline && process ? { 'integrationUpdates/proc-a': seeded } : {}),
+      ...extraDocs,
+    })
+    const store = createFupHubStore({ db, serverTimestamp: () => 'TS' })
+    const reader = makeFakeReader({ raws, finances })
+    return { db, store, reader, raws, finances, ids }
+  }
+
+  // Todo patch gravado em `processes` so' tem chaves da whitelist + ator/carimbo, e nunca o uid de um humano.
+  function expectOnlyWhitelistWrites(db) {
+    for (const update of db.updates) {
+      expect(update.path).toBe('processes/proc-a')
+      for (const key of Object.keys(update.data)) expect(ALLOWED_WRITE_KEYS.has(key)).toBe(true)
+      for (const key of NEVER_WRITTEN) expect(update.data).not.toHaveProperty(key)
+      expect(update.data.updatedById).toBe(HUB_ACTOR)
+      expect(update.data.updatedById).not.toBe(PROCESS.updatedById)
+    }
+  }
+
+  const changeHub = (reader, raws, patch) => {
+    reader.state.raws = [{ ...raws[0], ...patch }, { ...raws[1], ...patch }, raws[2]]
+    reader.state.sync = { dados_sincronizados_em: '2099-01-15 09:03:10.0' }
+  }
+
+  it('processo vinculado e item mudado: grava SO a whitelist, com o ator sentinela; o log fica em modo aplicar (linhas aplicado)', async () => {
+    const { db, store, reader } = setup()
+
+    const result = await runAplicar({ reader, store })
+
+    expect(result.outcome).toBe('gravado')
+    expect(result.counts).toMatchObject({ processesLinked: 1, processesUpdated: 1, processesConflicted: 0, processErrors: 0 })
+    expect(db.updates).toHaveLength(1)
+    expectOnlyWhitelistWrites(db)
+    // (c) o resto do documento fica igual: etaOriginal, collectionScheduledAt e collectionWindows[] (dual schema) incluidos.
+    expect(db.docs.get('processes/proc-a')).toEqual({
+      ...PROCESS,
+      etd: '2098-12-04',
+      eta: '2099-01-20',
+      vesselName: 'OMEGA STAR',
+      voyage: 'V.123',
+      duimpNumber: '99/123456-0',
+      duimpRegisteredAt: '2099-01-22T00:00',
+      updatedById: HUB_ACTOR,
+      updatedByName: 'ADMB Hub',
+      updatedAt: 'TS',
+    })
+    const after = db.docs.get('processes/proc-a')
+    expect(after.etaOriginal).toBe('2099-02-01')
+    expect(after.collectionScheduledAt).toBe('2099-03-01T09:00')
+    expect(after.collectionWindows).toEqual([{ scheduledAt: '2099-03-01T09:00' }])
+
+    const log = db.docs.get('integrationUpdates/proc-a')
+    expect(log).toMatchObject({ processId: 'proc-a', pending: true, lastAt: '2099-01-15 08:58', sources: ['dbcorp-hub'] })
+    expect(log.groups).toHaveLength(1)
+    expect(log.groups[0]).toMatchObject({ source: 'dbcorp-hub', mode: 'aplicar' })
+    expect(log.groups[0].rows.map((row) => [row.field, row.status])).toEqual(WHITELIST.map((field) => [field, 'aplicado']))
+    expect(log.lastApplied).toEqual({
+      etd: '2098-12-04',
+      eta: '2099-01-20',
+      vesselName: 'OMEGA STAR',
+      voyage: 'V.123',
+      duimpNumber: '99/123456-0',
+      duimpRegisteredAt: '2099-01-22T00:00',
+    })
+    expect(db.docs.get('erpProcessHints/proc-a')).toEqual({ shipment: { items: [{ itemId: expect.any(String) }, { itemId: expect.any(String) }] } })
+    expect(db.docs.get('erpFupSync/latest')).toMatchObject({ outcome: 'gravado', processesUpdated: 1, hookPending: false, processErrors: 0 })
+  })
+
+  it('campo editado a mao depois da ultima aplicacao NAO e sobrescrito: linha editado_a_mao com nota; o resto segue', async () => {
+    const { db, store, reader, raws } = setup()
+    await runAplicar({ reader, store })
+    // O COMEX corrige a ETA a mao (valor diferente do ultimo aplicado).
+    db.docs.set('processes/proc-a', { ...db.docs.get('processes/proc-a'), eta: '2099-02-02', updatedById: 'uid-humano', updatedByName: 'Pessoa Exemplo' })
+
+    changeHub(reader, raws, { eta_data: '2099-03-01', etd_data: '2098-12-10' })
+    const result = await runAplicar({ reader, store })
+
+    expect(result.counts).toMatchObject({ processesUpdated: 1, processErrors: 0 })
+    const after = db.docs.get('processes/proc-a')
+    expect(after.eta).toBe('2099-02-02') // a edicao manual vence
+    expect(after.etd).toBe('2098-12-10') // campo nao editado a mao segue o Hub
+    expect(db.updates).toHaveLength(2)
+    expect(db.updates[1].data).not.toHaveProperty('eta')
+    expectOnlyWhitelistWrites(db)
+    const log = db.docs.get('integrationUpdates/proc-a')
+    expect(log.groups).toHaveLength(2)
+    expect(log.groups[1].rows).toEqual([
+      expect.objectContaining({ field: 'etd', before: '2098-12-04', after: '2098-12-10', status: 'aplicado' }),
+      expect.objectContaining({ field: 'eta', before: '2099-02-02', after: '2099-03-01', status: 'editado_a_mao', note: MANUAL_EDIT_NOTE }),
+    ])
+    expect(log.lastApplied).toMatchObject({ etd: '2098-12-10', eta: '2099-01-20' }) // a base de comparacao da ETA nao avanca
+  })
+
+  it('so o campo editado a mao diverge: processes nem e escrito (autor humano preservado) e o log registra a linha', async () => {
+    const { db, store, reader, raws } = setup()
+    await runAplicar({ reader, store })
+    db.docs.set('processes/proc-a', { ...db.docs.get('processes/proc-a'), eta: '2099-02-02', updatedById: 'uid-humano', updatedByName: 'Pessoa Exemplo' })
+
+    changeHub(reader, raws, { eta_data: '2099-03-01' })
+    await runAplicar({ reader, store })
+
+    expect(db.updates).toHaveLength(1) // so' a 1a rodada
+    const after = db.docs.get('processes/proc-a')
+    expect(after).toMatchObject({ eta: '2099-02-02', updatedById: 'uid-humano', updatedByName: 'Pessoa Exemplo' })
+    const log = db.docs.get('integrationUpdates/proc-a')
+    expect(log.groups).toHaveLength(2)
+    expect(log.groups[1].rows).toEqual([expect.objectContaining({ field: 'eta', status: 'editado_a_mao', note: MANUAL_EDIT_NOTE })])
+  })
+
+  it('etaOriginal, collectionScheduledAt e collectionWindows[] nunca entram no patch, mesmo com a ETA do Hub diferente da original', async () => {
+    const { db, store, reader, raws } = setup()
+    await runAplicar({ reader, store })
+    changeHub(reader, raws, { eta_data: '2099-06-30' })
+    await runAplicar({ reader, store })
+
+    expect(db.updates).toHaveLength(2)
+    expect(db.docs.get('processes/proc-a').eta).toBe('2099-06-30')
+    for (const update of db.updates) {
+      expect(update.data).not.toHaveProperty('etaOriginal')
+      expect(update.data).not.toHaveProperty('collectionScheduledAt')
+      expect(update.data).not.toHaveProperty('collectionWindows')
+    }
+    expect(db.docs.get('processes/proc-a').etaOriginal).toBe(PROCESS.etaOriginal)
+    expectOnlyWhitelistWrites(db)
+  })
+
+  it('reprocesso com hookPending e idempotente em aplicar: nao reaplica nem duplica grupo no log', async () => {
+    const { db, store, reader } = setup()
+    await runAplicar({ reader, store })
+    const processBefore = structuredClone(db.docs.get('processes/proc-a'))
+    const logBefore = structuredClone(db.docs.get('integrationUpdates/proc-a'))
+
+    db.docs.set('erpFupSync/latest', { ...db.docs.get('erpFupSync/latest'), hookPending: true })
+    const result = await runAplicar({ reader, store })
+
+    expect(result.outcome).toBe('sem_mudanca')
+    expect(result.counts).toMatchObject({ processesLinked: 1, processesUpdated: 0, processErrors: 0 })
+    expect(db.updates).toHaveLength(1)
+    expect(db.docs.get('processes/proc-a')).toEqual(processBefore)
+    expect(db.docs.get('integrationUpdates/proc-a')).toEqual(logBefore)
+    expect(db.docs.get('erpFupSync/latest')).toMatchObject({ hookPending: false, hookPendingDataAsOf: null })
+  })
+
+  it('a funcao morre entre os itens e o gancho: nada tocou o processo; o reprocesso aplica UMA vez e a rodada seguinte nao reaplica', async () => {
+    const { db, store, reader } = setup()
+    const realWriteFinance = store.writeFinance
+    store.writeFinance = async () => {
+      throw new Error('instancia morreu')
+    }
+    await expect(runAplicar({ reader, store })).rejects.toThrow('instancia morreu')
+    store.writeFinance = realWriteFinance
+    expect(db.updates).toEqual([])
+    expect(db.docs.get('processes/proc-a')).toEqual(PROCESS)
+    expect(db.docs.get('erpFupSync/latest')).toMatchObject({ hookPending: true })
+
+    await runAplicar({ reader, store })
+    await runAplicar({ reader, store })
+
+    expect(db.updates).toHaveLength(1)
+    expectOnlyWhitelistWrites(db)
+    expect(db.docs.get('integrationUpdates/proc-a').groups).toHaveLength(1)
+    expect(db.docs.get('erpFupSync/latest')).toMatchObject({ hookPending: false, processErrors: 0 })
+  })
+
+  it('sem_mudanca sem marcador nao toca o vinculo nem processes; processo ja igual ao Hub nao e escrito', async () => {
+    const { db, store, reader } = setup()
+    await runAplicar({ reader, store })
+    const touched = new Set()
+    const original = db.collection
+    db.collection = (name) => {
+      touched.add(name)
+      return original(name)
+    }
+
+    const result = await runAplicar({ reader, store })
+
+    expect(result.outcome).toBe('sem_mudanca')
+    expect(touched.has('erpProcessHints')).toBe(false)
+    expect(touched.has('processes')).toBe(false)
+    expect(touched.has('integrationUpdates')).toBe(false)
+    expect(db.updates).toHaveLength(1)
+  })
+
+  it('gravado com o processo ja igual ao Hub: sem diff, sem escrita em processes e sem doc de log', async () => {
+    const equal = {
+      ...PROCESS,
+      etd: '2098-12-04',
+      eta: '2099-01-20',
+      vesselName: 'OMEGA STAR',
+      voyage: 'V.123',
+      duimpNumber: '99/123456-0',
+      duimpRegisteredAt: '2099-01-22T00:00',
+    }
+    const { db, store, reader } = setup({ process: equal, baseline: false })
+
+    const result = await runAplicar({ reader, store })
+
+    expect(result.outcome).toBe('gravado')
+    expect(result.counts).toMatchObject({ processesLinked: 1, processesUpdated: 0, processErrors: 0 })
+    expect(db.updates).toEqual([])
+    expect(db.docs.get('processes/proc-a')).toEqual(equal)
+    // Primeiro contato com tudo igual: so' a base, sem aviso (pending false, sem grupo).
+    expect(db.docs.get('integrationUpdates/proc-a')).toMatchObject({
+      pending: false,
+      groups: [],
+      lastApplied: { etd: '2098-12-04', eta: '2099-01-20', vesselName: 'OMEGA STAR', voyage: 'V.123', duimpNumber: '99/123456-0', duimpRegisteredAt: '2099-01-22T00:00' },
+    })
+  })
+
+  it('conflito entre itens do processo: o campo nao e enviado ao aplicador (nem gravado, nem logado); o resto segue', async () => {
+    const { db, store, reader, raws, finances } = setup()
+    reader.state.raws = [raws[0], { ...raws[1], eta_data: '2099-03-01' }, raws[2]]
+    reader.state.finances = finances
+
+    const result = await runAplicar({ reader, store })
+
+    expect(result.counts).toMatchObject({ processesLinked: 1, processesUpdated: 1, processesConflicted: 1, processErrors: 0 })
+    const after = db.docs.get('processes/proc-a')
+    expect(after.eta).toBe(PROCESS.eta)
+    expect(after.etd).toBe('2098-12-04')
+    expect(db.updates[0].data).not.toHaveProperty('eta')
+    expectOnlyWhitelistWrites(db)
+    const rows = db.docs.get('integrationUpdates/proc-a').groups[0].rows
+    expect(rows.map((row) => row.field)).not.toContain('eta')
+    expect(db.docs.get('integrationUpdates/proc-a').lastApplied.eta).toBe(PROCESS.eta) // base da ETA nao avanca
+    expect(db.docs.get('erpFupSync/latest')).toMatchObject({ processesConflicted: 1 })
+  })
+
+  it('hint apontando para processo que nao existe mais: nao cria nada em processes nem no log e nao conta erro', async () => {
+    const { db, store, reader } = setup({ process: null, baseline: false })
+
+    const result = await runAplicar({ reader, store })
+
+    expect(result.outcome).toBe('gravado')
+    expect(result.counts).toMatchObject({ processesLinked: 1, processesUpdated: 0, processErrors: 0 })
+    expect(db.docs.has('processes/proc-a')).toBe(false)
+    expect(db.docs.has('integrationUpdates/proc-a')).toBe(false)
+    expect(db.updates).toEqual([])
+  })
+
+  describe('primeiro contato (processo sem lastApplied): respeita o valor do Portal e so avisa', () => {
+    it('grava so o que o Portal tinha vazio (DUIMP); etd/eta/navio/viagem divergentes ficam, com linha editado_a_mao e a base = valor do Hub', async () => {
+      const { db, store, reader } = setup({ baseline: false })
+
+      const result = await runAplicar({ reader, store })
+
+      expect(result.outcome).toBe('gravado')
+      expect(result.counts).toMatchObject({ processesLinked: 1, processesUpdated: 1, processErrors: 0 })
+      expect(db.updates).toHaveLength(1)
+      expect(Object.keys(db.updates[0].data).sort()).toEqual(['duimpNumber', 'duimpRegisteredAt', 'updatedAt', 'updatedById', 'updatedByName'])
+      expectOnlyWhitelistWrites(db)
+      expect(db.docs.get('processes/proc-a')).toEqual({
+        ...PROCESS,
+        duimpNumber: '99/123456-0',
+        duimpRegisteredAt: '2099-01-22T00:00',
+        updatedById: HUB_ACTOR,
+        updatedByName: 'ADMB Hub',
+        updatedAt: 'TS',
+      })
+      const log = db.docs.get('integrationUpdates/proc-a')
+      expect(log.groups).toHaveLength(1)
+      expect(log.groups[0].mode).toBe('aplicar')
+      expect(log.groups[0].rows.map((row) => [row.field, row.status, row.note])).toEqual([
+        ['etd', 'editado_a_mao', FIRST_CONTACT_NOTE],
+        ['eta', 'editado_a_mao', FIRST_CONTACT_NOTE],
+        ['vesselName', 'editado_a_mao', FIRST_CONTACT_NOTE],
+        ['voyage', 'editado_a_mao', FIRST_CONTACT_NOTE],
+        ['duimpNumber', 'aplicado', ''],
+        ['duimpRegisteredAt', 'aplicado', ''],
+      ])
+      expect(log.groups[0].rows[1]).toMatchObject({ before: '2099-02-10', after: '2099-01-20' })
+      expect(log.lastApplied).toEqual({
+        etd: '2098-12-04',
+        eta: '2099-01-20',
+        vesselName: 'OMEGA STAR',
+        voyage: 'V.123',
+        duimpNumber: '99/123456-0',
+        duimpRegisteredAt: '2099-01-22T00:00',
+      })
+    })
+
+    it('so valores digitados a mao (nada vazio no Portal): processes nem e escrito e updatedBy* continuam humanos', async () => {
+      const typed = { ...PROCESS, duimpNumber: '99/000001-0', duimpRegisteredAt: '2099-01-10T09:30' }
+      const { db, store, reader } = setup({ process: typed, baseline: false })
+
+      const result = await runAplicar({ reader, store })
+
+      expect(result.counts).toMatchObject({ processesLinked: 1, processErrors: 0 })
+      expect(db.updates).toEqual([])
+      expect(db.docs.get('processes/proc-a')).toEqual(typed)
+      expect(db.docs.get('integrationUpdates/proc-a')).toMatchObject({ pending: true })
+    })
+
+    it('2a rodada: Hub muda de novo e o Portal ainda difere da base => so avisa (editado a mao); nenhuma escrita nova em processes', async () => {
+      const { db, store, reader, raws } = setup({ baseline: false })
+      await runAplicar({ reader, store })
+      expect(db.updates).toHaveLength(1)
+
+      changeHub(reader, raws, { eta_data: '2099-03-01' })
+      await runAplicar({ reader, store })
+
+      expect(db.updates).toHaveLength(1)
+      expect(db.docs.get('processes/proc-a').eta).toBe(PROCESS.eta)
+      const log = db.docs.get('integrationUpdates/proc-a')
+      expect(log.groups).toHaveLength(2)
+      expect(log.groups[1].rows).toEqual([
+        expect.objectContaining({ field: 'eta', before: '2099-02-10', after: '2099-03-01', status: 'editado_a_mao', note: MANUAL_EDIT_NOTE }),
+      ])
+    })
+
+    it('2a rodada: Portal ja vinha igual ao Hub (base = valor do Portal) => o Hub mudando de novo APLICA, com o ator sentinela', async () => {
+      const { db, store, reader, raws } = setup({ process: { ...PROCESS, eta: '2099-01-20' }, baseline: false })
+      await runAplicar({ reader, store })
+      expect(db.docs.get('processes/proc-a').eta).toBe('2099-01-20')
+      expect(db.docs.get('integrationUpdates/proc-a').lastApplied.eta).toBe('2099-01-20')
+
+      changeHub(reader, raws, { eta_data: '2099-03-01' })
+      await runAplicar({ reader, store })
+
+      expect(db.docs.get('processes/proc-a')).toMatchObject({ eta: '2099-03-01', updatedById: HUB_ACTOR })
+      expect(db.updates.at(-1).data).toMatchObject({ eta: '2099-03-01', updatedById: HUB_ACTOR })
+      expectOnlyWhitelistWrites(db)
+    })
+
+    it('reprocesso com hookPending depois do primeiro contato nao duplica linha, nao regrava a base e nao reaplica', async () => {
+      const { db, store, reader } = setup({ baseline: false })
+      await runAplicar({ reader, store })
+      const processBefore = structuredClone(db.docs.get('processes/proc-a'))
+      const logBefore = structuredClone(db.docs.get('integrationUpdates/proc-a'))
+
+      for (let index = 0; index < 3; index += 1) {
+        db.docs.set('erpFupSync/latest', { ...db.docs.get('erpFupSync/latest'), hookPending: true })
+        const result = await runAplicar({ reader, store })
+        expect(result.outcome).toBe('sem_mudanca')
+        expect(result.counts).toMatchObject({ processesLinked: 1, processErrors: 0 })
+      }
+
+      expect(db.updates).toHaveLength(1)
+      expect(db.docs.get('processes/proc-a')).toEqual(processBefore)
+      expect(db.docs.get('integrationUpdates/proc-a')).toEqual(logBefore)
+    })
+
+    it('sombra ignora a protecao: o log em sombra e o de sempre (sem base, sem nota de primeiro contato)', async () => {
+      const { db, store, reader } = setup({ baseline: false })
+
+      await runAplicar({ reader, store, integrationMode: 'sombra' })
+
+      expect(db.updates).toEqual([])
+      const log = db.docs.get('integrationUpdates/proc-a')
+      expect(log.lastApplied).toEqual({})
+      expect(log.groups[0].rows.every((row) => row.status === 'sombra' && row.note === '')).toBe(true)
+    })
+  })
+
+  it('modo invalido na opcao interna falha fechado por processo (modo_invalido) e nao grava no processo', async () => {
+    const { db, store, reader } = setup()
+
+    const result = await runAplicar({ reader, store, integrationMode: 'qualquer' })
+
+    expect(result.outcome).toBe('gravado')
+    expect(result.counts).toMatchObject({ processErrors: 1, processesUpdated: 0 })
+    expect(db.docs.get('erpFupSync/latest')).toMatchObject({ processErrorCode: 'modo_invalido', hookPending: true })
+    expect(db.updates).toEqual([])
+    expect(db.docs.get('processes/proc-a')).toEqual(PROCESS)
   })
 })
 

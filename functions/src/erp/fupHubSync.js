@@ -28,8 +28,12 @@
 // 4b. Aviso "Atualizações" (só rodada `gravado` com item gravado; DEPOIS dos itens/financeiro e ANTES do meta): ids
 //    alterados -> processos vinculados ao DBCorp (`store.readProcessLinks`) -> valores consolidados com os itens ATUAIS
 //    do Hub de cada processo afetado (não só os alterados: conflito entre itens do mesmo processo é avaliado com o
-//    conjunto completo) -> `store.applyProcessUpdate` em `INTEGRATION_APPLY_MODE`. Em 'sombra' só grava o log
-//    `integrationUpdates/{processId}`, nunca `processes`. Falha aqui NÃO aborta nem muda o `outcome` (o dado do Hub já
+//    conjunto completo) -> `store.applyProcessUpdate` em `INTEGRATION_APPLY_MODE` ('sombra': só o log
+//    `integrationUpdates/{processId}`, nunca `processes`; 'aplicar': grava SÓ a whitelist etd/eta/navio/viagem/DUIMP em
+//    `processes/{id}` com `updatedById` sentinela `integracao:dbcorp-hub`, mais o log; campo editado à mão depois da
+//    última aplicação, e valor já digitado no Portal no primeiro contato, não são sobrescritos). Os dois modos são
+//    testados via a opção interna `integrationMode`.
+//    Falha aqui NÃO aborta nem muda o `outcome` (o dado do Hub já
 //    foi gravado): conta em `counts.processErrors` e fica só o código curto no meta. `sem_mudanca` só chega aqui com o marcador (4c).
 // 4c. `hookPending` (meta): o gancho só roda com item gravado, mas a rodada pode morrer entre os itens e o gancho (ou o
 //    gancho falhar): a rodada seguinte veria `rowHash` igual / impressão digital igual e pularia o aviso para sempre.
@@ -178,7 +182,7 @@ export function isHookPending(meta) {
 // Gancho do aviso "Atualizações". Nunca lança: devolve o código do primeiro erro (ou null) e mexe só em `counts`.
 // `currentRows` = Map<itemId, row canônico> com TODOS os itens ativos da rodada (o conjunto atual do Hub).
 // `reprocessAll` (meta anterior com gancho pendente): todos os processos vinculados entram, não só os dos `changedIds`.
-async function applyProcessUpdates({ store, changedIds, currentRows, at, counts, reprocessAll = false }) {
+async function applyProcessUpdates({ store, changedIds, currentRows, at, counts, reprocessAll = false, mode }) {
   if (!hasProcessHook(store)) return null
   let firstError = null
   const fail = (error) => {
@@ -221,7 +225,7 @@ async function applyProcessUpdates({ store, changedIds, currentRows, at, counts,
           processId,
           values: processValues,
           at,
-          mode: INTEGRATION_APPLY_MODE,
+          mode,
         })
         if (result?.outcome === 'aplicado' || result?.outcome === 'sombra') counts.processesUpdated += 1
       } catch (error) {
@@ -235,7 +239,7 @@ async function applyProcessUpdates({ store, changedIds, currentRows, at, counts,
 
 // Reprocesso em `sem_mudanca` (nenhum item foi lido nesta rodada): o conjunto atual do Hub vem de `readOperational`
 // (mesma fonte e mesmas guardas de id/repetição da rodada completa; nada é gravado nos itens). Nunca lança.
-async function reprocessFromReader({ reader, store, at, counts }) {
+async function reprocessFromReader({ reader, store, at, counts, mode }) {
   if (!hasProcessHook(store)) return null
   let currentRows
   try {
@@ -251,7 +255,7 @@ async function reprocessFromReader({ reader, store, at, counts }) {
     counts.processErrors += 1
     return processErrorCode(error)
   }
-  return applyProcessUpdates({ store, changedIds: [], currentRows, at, counts, reprocessAll: true })
+  return applyProcessUpdates({ store, changedIds: [], currentRows, at, counts, reprocessAll: true, mode })
 }
 
 // Carimbo de texto livre do Firestore/Hub só entra no meta se tiver o formato de data (como `abortDetail`): nunca texto livre.
@@ -402,7 +406,16 @@ export function updateFupHubRoundCache(cache, decision, result, now = Date.now) 
 // reader: { readSync, readFingerprint, readOperational, readFinance, end? }
 // store:  { acquireLease, releaseLease, readMeta, readItemStates, readFinanceStates, writeItems, writeFinance,
 //           inactivate, writeMeta }
-export async function runFupHubSync({ reader, store, trigger = 'agenda', force = false, forceDrop = false }) {
+// `integrationMode`: opção INTERNA (testes) do modo do aplicador do aviso; o default de produção é `INTEGRATION_APPLY_MODE`
+// (a agenda e o botão manual nunca passam esta opção). Modo fora de 'sombra'|'aplicar' falha por processo (`modo_invalido`).
+export async function runFupHubSync({
+  reader,
+  store,
+  trigger = 'agenda',
+  force = false,
+  forceDrop = false,
+  integrationMode = INTEGRATION_APPLY_MODE,
+}) {
   const counts = emptyCounts()
 
   // 0. Lease: outra rodada em andamento (schedule ou botão) -> não toca em nada, nem abre conexão.
@@ -468,7 +481,13 @@ export async function runFupHubSync({ reader, store, trigger = 'agenda', force =
       // `hookPatch` fica vazio e o meta é o de sempre.
       let hookPatch = {}
       if (hookWasPending && hasProcessHook(store)) {
-        const codeValue = await reprocessFromReader({ reader, store, at: dataAsOf.slice(0, 16), counts })
+        const codeValue = await reprocessFromReader({
+          reader,
+          store,
+          at: dataAsOf.slice(0, 16),
+          counts,
+          mode: integrationMode,
+        })
         hookPatch = hookMetaPatch({ counts, processErrorCodeValue: codeValue, previousMeta: meta, dataAsOf })
       } else if (meta.processErrorsTotal === undefined && hasProcessHook(store)) {
         // Primeira rodada depois do deploy do contador: cria `processErrorsTotal`/`processErrorsSince` já aqui (o relatório
@@ -593,6 +612,7 @@ export async function runFupHubSync({ reader, store, trigger = 'agenda', force =
         at: dataAsOf.slice(0, 16),
         counts,
         reprocessAll: hookWasPending,
+        mode: integrationMode,
       })
     }
 

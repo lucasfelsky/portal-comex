@@ -136,3 +136,51 @@ describe('ProcessHistoryPanel', () => {
     consoleErrorSpy.mockRestore()
   })
 })
+
+// Virada da fatia 3b: o marco gravado pelo trigger com o ator sentinela do Hub (`integracao:dbcorp-hub`, nome "ADMB Hub")
+// aparece no Histórico como qualquer outro. O painel só usa `actorName` (nunca `actorId`), com "Sistema" de reserva.
+describe('ProcessHistoryPanel com marco do ator sentinela do Hub', () => {
+  const HUB_EVENT = {
+    id: 'evt-1_duimpRegistered',
+    type: 'duimpRegistered',
+    value: '99/123456-0',
+    previousValue: '',
+    actorId: 'integracao:dbcorp-hub',
+    actorName: 'ADMB Hub',
+    occurredAt: '2099-01-22T03:00:00.000Z',
+  }
+
+  it('lista padrão: mostra "DUIMP registrada" e o autor "ADMB Hub", sem exibir o id da sentinela', async () => {
+    mockListProcessEvents.mockResolvedValue([HUB_EVENT])
+    const { container } = render(<ProcessHistoryPanel processId="p1" />)
+
+    await waitFor(() => expect(screen.getByText('DUIMP registrada')).toBeInTheDocument())
+    const items = screen.getAllByRole('article')
+    expect(items).toHaveLength(1)
+    expect(items[0]).toHaveTextContent('ADMB Hub')
+    expect(container.textContent).not.toContain('integracao:')
+  })
+
+  it('variante desktop: mesmo marco, mesmo autor, sem quebrar a linha do tempo', async () => {
+    mockListProcessEvents.mockResolvedValue([
+      HUB_EVENT,
+      { id: 'e2', type: 'shipped', value: '2099-01-05', previousValue: '', actorId: 'uid-humano', actorName: 'Pessoa Exemplo', occurredAt: '2099-01-05T03:00:00.000Z' },
+    ])
+    const { container } = render(<ProcessHistoryPanel processId="p1" variant="desktop" />)
+
+    await waitFor(() => expect(screen.getByText('DUIMP registrada')).toBeInTheDocument())
+    expect(screen.getByText('ADMB Hub')).toBeInTheDocument()
+    expect(screen.getByText('Pessoa Exemplo')).toBeInTheDocument()
+    expect(container.querySelectorAll('.pdv-hist__item')).toHaveLength(2)
+    expect(container.textContent).not.toContain('integracao:')
+  })
+
+  it('evento com actorName vazio cai em "Sistema" (nunca no actorId)', async () => {
+    mockListProcessEvents.mockResolvedValue([{ ...HUB_EVENT, actorName: '' }])
+    const { container } = render(<ProcessHistoryPanel processId="p1" />)
+
+    await waitFor(() => expect(screen.getByText('DUIMP registrada')).toBeInTheDocument())
+    expect(screen.getAllByRole('article')[0]).toHaveTextContent('Sistema')
+    expect(container.textContent).not.toContain('integracao:')
+  })
+})

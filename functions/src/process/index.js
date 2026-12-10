@@ -20,6 +20,7 @@ import { buildCargoReportConferenceEmail, buildCargoReportEmail } from './cargoR
 import { extractCargoConferenceCountLines } from './cargoConferenceCount.js';
 import { extractCargoConferenceDamageLines } from './cargoConferenceDamage.js';
 import { buildMilestoneEvents, buildMilestoneSummaryPhrases, detectMilestones } from './milestones.js';
+import { INTEGRATION_ACTOR_PREFIX } from '../integrations/applyIntegrationChanges.js';
 import { runDailyProcessAlerts } from './dailyAlerts.js';
 import { getSaoPauloDateKey } from './operationalAlerts.js';
 import { canSeeCustomsBeforeArrivalMirror, projectProcessForRestrictedRecipientMirror } from './customsVisibility.js';
@@ -374,6 +375,11 @@ export const recordProcessMilestoneEvents = onDocumentUpdated(
     const processId = normalizeString(event.params.processId)
     const actorUserId = normalizeString(after.updatedById)
     if (!processId || !actorUserId) return
+
+    // Aviso "Atualizacoes": escrita do aplicador das integracoes (ator sentinela `integracao:*`, ex.: ADMB Hub) NAO gera
+    // marco aqui. `events` e' legivel pela logistica e a atualizacao automatica e' so' Admin/COMEX (decisao 2 do plano);
+    // a trilha so'-Admin vem na fatia 7b. O unico campo aplicado que seria marco e' `duimpRegisteredAt`.
+    if (actorUserId.startsWith(INTEGRATION_ACTOR_PREFIX)) return
 
     const events = buildMilestoneEvents(before, after, {
       processId,
