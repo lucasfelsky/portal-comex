@@ -43,9 +43,12 @@ import {
   INTEGRATION_APPLY_MODE,
   INTEGRATION_SOURCE_ID,
   FUP_HUB_WINDOW_END_MINUTES,
+  createFupHubRoundCache,
   hashFupDoc,
   isWithinFupHubWindow,
   runFupHubSync,
+  shouldRunFullRound,
+  updateFupHubRoundCache,
 } from '../../functions/src/erp/fupHubSync.js'
 import { FUP_HUB_BATCH_SIZE, createFupHubStore } from '../../functions/src/erp/fupHubStore.js'
 import {
@@ -1008,9 +1011,300 @@ describe('janela da agenda do intradiario', () => {
     expect(isWithinFupHubWindow(new Date('invalido'))).toBe(false)
   })
 
-  it('o cron cobre 07-18h a cada 5 min em dias uteis', () => {
-    expect(FUP_HUB_SCHEDULE).toBe('*/5 7-18 * * 1-5')
+  it('o cron cobre 07-18h a cada minuto em dias uteis e a janela continua cortando em 18:10', () => {
+    expect(FUP_HUB_SCHEDULE).toBe('* 7-18 * * 1-5')
     expect(FUP_HUB_WINDOW_END_MINUTES).toBe(18 * 60 + 10)
+    expect(isWithinFupHubWindow(at('18:10', '59'))).toBe(true)
+    expect(isWithinFupHubWindow(at('18:11'))).toBe(false)
+  })
+})
+
+// ---------- cadencia de 1 min: consulta leve antes do lease ----------
+
+describe('shouldRunFullRound - consulta leve antes do lease', () => {
+  const syncAt = (stamp, extra = {}) => ({ dados_carga_gateway_fim: AS_OF_1, dados_sincronizados_em: stamp, ...extra })
+  const okMeta = (hubSyncedAt, extra = {}) => ({
+    hubStatus: 'ok',
+    hubSyncedAt,
+    outcome: 'gravado',
+    lastGoodHubSyncedAt: hubSyncedAt,
+    ...extra,
+  })
+  // Nada de escrita nem de leitura pesada: tudo menos `readSync` (e `readMeta` so' no cold start).
+  const expectNoHeavyWork = (reader, store) => {
+    expect(store.acquireLease).not.toHaveBeenCalled()
+    expect(store.releaseLease).not.toHaveBeenCalled()
+    expect(store.writeMeta).not.toHaveBeenCalled()
+    expect(store.writeItems).not.toHaveBeenCalled()
+    expect(store.writeFinance).not.toHaveBeenCalled()
+    expect(store.inactivate).not.toHaveBeenCalled()
+    expect(store.readItemStates).not.toHaveBeenCalled()
+    expect(store.readFinanceStates).not.toHaveBeenCalled()
+    expect(reader.readFingerprint).not.toHaveBeenCalled()
+    expect(reader.readOperational).not.toHaveBeenCalled()
+    expect(reader.readFinance).not.toHaveBeenCalled()
+  }
+
+  it('hubSyncedAt igual ao do cache: sem_novidade, sem lease, sem impressao, sem escrita e sem ler o Firestore', async () => {
+    const reader = makeFakeReader({ raws: [], finances: [], sync: syncAt(HUB_AT_1) })
+    const store = makeMemoryStore()
+    const cache = { hubSyncedAt: HUB_AT_1, metaLoaded: true }
+
+    const decision = await shouldRunFullRound({ reader, store, cache })
+
+    expect(decision).toEqual({ run: false, outcome: 'sem_novidade', hubSyncedAt: HUB_AT_1 })
+    expect(reader.readSync).toHaveBeenCalledTimes(1)
+    expect(store.readMeta).not.toHaveBeenCalled()
+    expectNoHeavyWork(reader, store)
+    expect(cache).toEqual({ hubSyncedAt: HUB_AT_1, metaLoaded: true })
+    expect(store.data.meta).toBeNull()
+  })
+
+  it('cold start: le o meta exatamente 1 vez, preenche o cache e as proximas consultas nao tocam no Firestore', async () => {
+    const reader = makeFakeReader({ raws: [], finances: [], sync: syncAt(HUB_AT_1) })
+    const store = makeMemoryStore()
+    store.data.meta = okMeta(HUB_AT_1)
+    const cache = createFupHubRoundCache()
+
+    for (let tick = 0; tick < 3; tick += 1) {
+      const decision = await shouldRunFullRound({ reader, store, cache })
+      expect(decision).toMatchObject({ run: false, outcome: 'sem_novidade' })
+    }
+
+    expect(store.readMeta).toHaveBeenCalledTimes(1)
+    expect(reader.readSync).toHaveBeenCalledTimes(3)
+    expect(cache.hubSyncedAt).toBe(HUB_AT_1)
+    expectNoHeavyWork(reader, store)
+  })
+
+  it('cold start com meta diferente (ou ausente): roda a rodada completa e o meta nao e lido de novo na instancia', async () => {
+    const reader = makeFakeReader({ raws: [], finances: [], sync: syncAt(HUB_AT_2) })
+    const store = makeMemoryStore()
+    store.data.meta = okMeta(HUB_AT_1)
+    const cache = createFupHubRoundCache()
+
+    expect(await shouldRunFullRound({ reader, store, cache })).toMatchObject({ run: true, hubSyncedAt: HUB_AT_2 })
+    expect(await shouldRunFullRound({ reader, store, cache })).toMatchObject({ run: true, hubSyncedAt: HUB_AT_2 })
+    expect(store.readMeta).toHaveBeenCalledTimes(1)
+
+    const emptyStore = makeMemoryStore()
+    const emptyCache = createFupHubRoundCache()
+    expect(await shouldRunFullRound({ reader, store: emptyStore, cache: emptyCache })).toMatchObject({ run: true })
+    expect(emptyStore.acquireLease).not.toHaveBeenCalled()
+  })
+
+  it('meta com hubStatus diferente de ok: roda completa mesmo com o mesmo hubSyncedAt (precisa regravar o meta)', async () => {
+    const reader = makeFakeReader({ raws: [], finances: [], sync: syncAt(HUB_AT_1) })
+    const store = makeMemoryStore()
+    store.data.meta = okMeta(HUB_AT_1, { hubStatus: 'erro', outcome: 'hub_falhou' })
+    const cache = createFupHubRoundCache()
+
+    const decision = await shouldRunFullRound({ reader, store, cache })
+
+    expect(decision).toMatchObject({ run: true, hubSyncedAt: HUB_AT_1 })
+    expect(cache.hubSyncedAt).toBe('')
+  })
+
+  it('meta de um aborto (hubStatus ok, mas dado nao gravado) nao conta como processado', async () => {
+    const reader = makeFakeReader({ raws: [], finances: [], sync: syncAt(HUB_AT_1) })
+    const store = makeMemoryStore()
+    store.data.meta = okMeta(HUB_AT_1, { outcome: 'abortado:queda_itens' })
+    const cache = createFupHubRoundCache()
+
+    expect(await shouldRunFullRound({ reader, store, cache })).toMatchObject({ run: true })
+    expect(cache.hubSyncedAt).toBe('')
+  })
+
+  it('sem_mudanca no meta (ultima rodada completa terminou bem) vale como processado', async () => {
+    const reader = makeFakeReader({ raws: [], finances: [], sync: syncAt(HUB_AT_1) })
+    const store = makeMemoryStore()
+    store.data.meta = okMeta(HUB_AT_1, { outcome: 'sem_mudanca' })
+
+    expect(await shouldRunFullRound({ reader, store, cache: createFupHubRoundCache() })).toMatchObject({
+      run: false,
+      outcome: 'sem_novidade',
+    })
+  })
+
+  it('Hub com rodada ruim agora (ultima_rodada_status != ok): roda completa para gravar o hub_falhou, sem ler o meta', async () => {
+    const reader = makeFakeReader({
+      raws: [],
+      finances: [],
+      sync: syncAt(HUB_AT_1, { ultima_rodada_status: 'erro', ultima_rodada_motivo: 'queda_20pct' }),
+    })
+    const store = makeMemoryStore()
+    const cache = { hubSyncedAt: HUB_AT_1, metaLoaded: true }
+
+    const decision = await shouldRunFullRound({ reader, store, cache })
+
+    expect(decision).toEqual({ run: true, reason: 'hub_nao_ok', hubSyncedAt: '' })
+    expect(store.readMeta).not.toHaveBeenCalled()
+  })
+
+  it('hubSyncedAt diferente: fluxo completo, com resultado identico ao de uma rodada sem consulta leve', async () => {
+    const { raws, finances } = makeHubItems(3)
+    const sync = syncAt(HUB_AT_2)
+
+    const direct = makeMemoryStore()
+    const directResult = await runFupHubSync({ reader: makeFakeReader({ raws, finances, sync }), store: direct })
+
+    const gated = makeMemoryStore()
+    const gatedReader = makeFakeReader({ raws, finances, sync })
+    const cache = { hubSyncedAt: HUB_AT_1, metaLoaded: true }
+    const decision = await shouldRunFullRound({ reader: gatedReader, store: gated, cache })
+    expect(decision).toMatchObject({ run: true, reason: 'dado_novo', hubSyncedAt: HUB_AT_2 })
+    expectNoHeavyWork(gatedReader, gated)
+    const gatedResult = await runFupHubSync({ reader: gatedReader, store: gated })
+
+    expect(gatedResult).toEqual(directResult)
+    expect(gatedResult.outcome).toBe('gravado')
+    expect(gated.data.meta).toEqual(direct.data.meta)
+    expect([...gated.data.items.entries()]).toEqual([...direct.data.items.entries()])
+    expect(gated.calls).toEqual(direct.calls)
+  })
+
+  it('o cache so avanca depois de gravado/sem_mudanca; aborto, em_andamento e hub_falhou nao avancam', () => {
+    const decision = { run: true, reason: 'dado_novo', hubSyncedAt: HUB_AT_2 }
+    const make = () => ({ hubSyncedAt: HUB_AT_1, metaLoaded: true })
+
+    for (const outcome of [
+      'abortado:queda_itens',
+      'abortado:conexao_falhou',
+      'abortado:lista_vazia',
+      'em_andamento',
+      'sem_novidade',
+      undefined,
+    ]) {
+      const cache = make()
+      expect(updateFupHubRoundCache(cache, decision, { outcome })).toBe(false)
+      expect(cache.hubSyncedAt).toBe(HUB_AT_1)
+    }
+    for (const outcome of ['gravado', 'sem_mudanca']) {
+      const cache = make()
+      expect(updateFupHubRoundCache(cache, decision, { outcome })).toBe(true)
+      expect(cache.hubSyncedAt).toBe(HUB_AT_2)
+    }
+    // Sem hubSyncedAt na decisao (consulta leve falhou): nada a avancar, mesmo com sucesso.
+    const unchanged = make()
+    expect(updateFupHubRoundCache(unchanged, { run: true, hubSyncedAt: '' }, { outcome: 'gravado' })).toBe(false)
+    expect(unchanged.hubSyncedAt).toBe(HUB_AT_1)
+    // hub_falhou zera: o meta agora diz que o Hub nao esta ok.
+    const failed = make()
+    updateFupHubRoundCache(failed, decision, { outcome: 'hub_falhou' })
+    expect(failed.hubSyncedAt).toBe('')
+  })
+
+  it('rodada abortada (queda de itens) nao avanca o cache: a proxima consulta roda de novo', async () => {
+    const { raws, finances } = makeHubItems(10)
+    const store = makeMemoryStore()
+    const cache = createFupHubRoundCache()
+    const seedReader = makeFakeReader({ raws, finances, sync: syncAt(HUB_AT_1) })
+    const first = await shouldRunFullRound({ reader: seedReader, store, cache })
+    updateFupHubRoundCache(cache, first, await runFupHubSync({ reader: seedReader, store }))
+    expect(cache.hubSyncedAt).toBe(HUB_AT_1)
+
+    // Hub entrega 7 de 10 itens: queda > 20% -> aborta.
+    const dropReader = makeFakeReader({ raws: raws.slice(0, 7), finances: finances.slice(0, 7), sync: syncAt(HUB_AT_2) })
+    const second = await shouldRunFullRound({ reader: dropReader, store, cache })
+    const aborted = await runFupHubSync({ reader: dropReader, store })
+    expect(aborted.outcome).toBe('abortado:queda_itens')
+    updateFupHubRoundCache(cache, second, aborted)
+    expect(cache.hubSyncedAt).toBe(HUB_AT_1)
+
+    const third = await shouldRunFullRound({ reader: dropReader, store, cache })
+    expect(third).toMatchObject({ run: true, hubSyncedAt: HUB_AT_2 })
+  })
+
+  it('erro na consulta leve nao e engolido: volta com codigo seguro, nao le o meta e nao toca no cache', async () => {
+    const reader = makeFakeReader({ raws: [], finances: [] })
+    reader.readSync.mockRejectedValueOnce(
+      Object.assign(new Error('falha em host-secreto.invalid password=hunter2'), {
+        code: 'conexao_falhou',
+        driverCode: 'ECONNREFUSED',
+        stage: 'connect',
+      })
+    )
+    const store = makeMemoryStore()
+    const cache = { hubSyncedAt: HUB_AT_1, metaLoaded: true }
+
+    const decision = await shouldRunFullRound({ reader, store, cache })
+
+    expect(decision).toEqual({
+      run: true,
+      reason: 'consulta_leve_falhou',
+      hubSyncedAt: '',
+      errorCode: 'conexao_falhou',
+      abortDetail: { driverCode: 'ECONNREFUSED', stage: 'connect' },
+    })
+    expect(JSON.stringify(decision)).not.toContain('host-secreto')
+    expect(JSON.stringify(decision)).not.toContain('hunter2')
+    expect(store.readMeta).not.toHaveBeenCalled()
+    expect(cache).toEqual({ hubSyncedAt: HUB_AT_1, metaLoaded: true })
+  })
+
+  it('falha de leitura do meta no cold start cai no fluxo completo, com codigo curto', async () => {
+    const reader = makeFakeReader({ raws: [], finances: [], sync: syncAt(HUB_AT_1) })
+    const store = makeMemoryStore()
+    store.readMeta.mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'unavailable' }))
+
+    const decision = await shouldRunFullRound({ reader, store, cache: createFupHubRoundCache() })
+
+    expect(decision).toMatchObject({ run: true, reason: 'meta_falhou', errorCode: 'unavailable', hubSyncedAt: HUB_AT_1 })
+    expect(store.acquireLease).not.toHaveBeenCalled()
+  })
+
+  it('conexao que falha na consulta leve nao e reaberta pela rodada completa (1 conexao por invocacao)', async () => {
+    const connect = vi.fn(async () => {
+      throw Object.assign(new Error('falha em host-secreto.invalid'), { code: 'ECONNREFUSED' })
+    })
+    const reader = createFupHubReader({ connect })
+    const store = makeMemoryStore()
+
+    const decision = await shouldRunFullRound({ reader, store, cache: createFupHubRoundCache() })
+    expect(decision).toMatchObject({ run: true, reason: 'consulta_leve_falhou' })
+    const result = await runFupHubSync({ reader, store })
+
+    expect(result.outcome).toBe('abortado:conexao_falhou')
+    expect(connect).toHaveBeenCalledTimes(1)
+  })
+
+  it('conexao aberta pela consulta leve e a mesma da rodada completa', async () => {
+    const client = makeHappyClient()
+    const connect = vi.fn(async () => client)
+    const reader = createFupHubReader({ connect })
+    const store = makeMemoryStore()
+
+    const decision = await shouldRunFullRound({ reader, store, cache: createFupHubRoundCache() })
+    expect(decision.run).toBe(true)
+    const result = await runFupHubSync({ reader, store })
+
+    expect(result.outcome).toBe('gravado')
+    expect(connect).toHaveBeenCalledTimes(1)
+    expect(client.end).toHaveBeenCalledTimes(1)
+  })
+
+  it('sequencia de minutos: so a rodada do dado novo mexe no Firestore', async () => {
+    const { raws, finances } = makeHubItems(3)
+    const store = makeMemoryStore()
+    const cache = createFupHubRoundCache()
+    const outcomes = []
+    for (const stamp of [HUB_AT_1, HUB_AT_1, HUB_AT_1, HUB_AT_2, HUB_AT_2]) {
+      const reader = makeFakeReader({ raws, finances, sync: syncAt(stamp) })
+      const decision = await shouldRunFullRound({ reader, store, cache })
+      if (!decision.run) {
+        outcomes.push(decision.outcome)
+        continue
+      }
+      const result = await runFupHubSync({ reader, store })
+      updateFupHubRoundCache(cache, decision, result)
+      outcomes.push(result.outcome)
+    }
+
+    // 1o: cold start sem meta -> gravado; 2o/3o: igual -> sem_novidade; 4o: dado novo, impressao igual -> sem_mudanca; 5o: igual.
+    expect(outcomes).toEqual(['gravado', 'sem_novidade', 'sem_novidade', 'sem_mudanca', 'sem_novidade'])
+    expect(store.calls.acquireLease).toBe(2)
+    expect(store.calls.writeMeta).toBe(2)
+    expect(store.readMeta).toHaveBeenCalledTimes(1 + 2)
   })
 })
 
