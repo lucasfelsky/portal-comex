@@ -1827,15 +1827,15 @@ function makeLinkedItems() {
   return { raws, finances, ids: raws.map((raw) => raw.item_ped_cp_id) }
 }
 
-describe('runFupHubSync - gancho do aviso Atualizacoes (modo sombra em producao; aplicar so por opcao)', () => {
+describe('runFupHubSync - gancho do aviso Atualizacoes (modo aplicar em producao; sombra so por opcao)', () => {
   it('o modo e a fonte do gancho: sombra e dbcorp-hub', () => {
     expect(INTEGRATION_SOURCE_ID).toBe('dbcorp-hub')
   })
 
-  // Virada = PR proprio (decisao do Lucas depois de conferir o log em sombra): este e' o teste que a trava. O PR da virada
-  // troca a constante em `fupHubSync.js` E esta afirmacao.
-  it('INTEGRATION_APPLY_MODE continua sombra: a virada para aplicar e PR proprio', () => {
-    expect(INTEGRATION_APPLY_MODE).toBe('sombra')
+  // Virada feita por decisao do Lucas (2026-12-10): este e' o teste que trava o modo. Reverter para sombra = trocar a constante e
+  // esta afirmacao.
+  it('INTEGRATION_APPLY_MODE e aplicar: reverter para sombra e PR proprio', () => {
+    expect(INTEGRATION_APPLY_MODE).toBe('aplicar')
   })
 
   it('sem a opcao `integrationMode` (agenda e botao manual), o aplicador recebe o modo de producao (a constante)', async () => {
@@ -1848,13 +1848,13 @@ describe('runFupHubSync - gancho do aviso Atualizacoes (modo sombra em producao;
     expect(store.applyProcessUpdate.mock.calls[0][0].mode).toBe(INTEGRATION_APPLY_MODE)
   })
 
-  it('o reprocesso em sem_mudanca (hookPending) tambem usa o modo: sombra por default, aplicar por opcao', async () => {
+  it('o reprocesso em sem_mudanca (hookPending) tambem usa o modo: aplicar por default, sombra por opcao', async () => {
     const { raws, finances, ids } = makeLinkedItems()
     const store = makeIntegrationStore(new Map([['proc-a', [ids[0]]]]))
     const reader = makeFakeReader({ raws, finances })
     await runFupHubSync({ reader, store })
 
-    for (const [options, expected] of [[{}, 'sombra'], [{ integrationMode: 'aplicar' }, 'aplicar']]) {
+    for (const [options, expected] of [[{}, 'aplicar'], [{ integrationMode: 'sombra' }, 'sombra']]) {
       store.data.meta = { ...store.data.meta, hookPending: true }
       store.applyProcessUpdate.mockClear()
       const result = await runFupHubSync({ reader, store, ...options })

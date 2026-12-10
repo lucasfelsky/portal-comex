@@ -55,9 +55,9 @@ export const FUP_HUB_MAX_DROP = 0.2
 // Acima do timeout das functions (120 s): rodada que morreu sem liberar não trava a próxima por muito tempo.
 export const FUP_HUB_LEASE_MS = 150000
 
-// Modo do aplicador do aviso "Atualizações". 'sombra' = só grava o log (nunca `processes`). Virar 'aplicar' é decisão
-// do Lucas, depois de conferir o log em sombra: PR de 1 linha.
-export const INTEGRATION_APPLY_MODE = 'sombra'
+// Modo do aplicador do aviso "Atualizações". 'aplicar' = aplica sozinho a whitelist em `processes` (com proteção do primeiro contato
+// e respeito à edição à mão) e grava o log; 'sombra' = só grava o log (nunca `processes`). Reverter = 1 linha.
+export const INTEGRATION_APPLY_MODE = 'aplicar'
 export const INTEGRATION_SOURCE_ID = 'dbcorp-hub'
 // Processos gravados em paralelo (uma transação por processo): limita a duração da rodada com o lease aberto.
 export const INTEGRATION_CONCURRENCY = 8
