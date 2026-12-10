@@ -318,7 +318,7 @@ export default function ChegadasFilterSheet({
                 </div>
                 <ChipGroup
                   labelId={operationLabelId}
-                  options={[{ value: 'Todos', label: 'Todas' }, ...operationOptions.map((item) => ({ value: item, label: item }))]}
+                  options={[{ value: 'Todos', label: 'Todas' }, ...operationOptions]}
                   value={draft.operation}
                   onChange={(operation) => patch({ operation })}
                 />

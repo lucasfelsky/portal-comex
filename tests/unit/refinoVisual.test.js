@@ -2238,7 +2238,7 @@ describe('F4b - JSX/markup', () => {
     expect(desktop).toContain('aria-label="Filtros"')
     expect(desktop).toContain('aria-label="ETA de"')
     expect(desktop).toContain('aria-label="ETA até"')
-    expect(desktop).toContain('isAdmin ? <option value="Dados pendentes">')
+    expect(desktop).toContain('getOperationFilterOptions({ isAdmin })')
   })
 
   it('botoes migrados: secundario navy (.secondary-button), primario menta, Arquivados fantasma', () => {

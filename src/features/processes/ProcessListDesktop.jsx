@@ -10,6 +10,7 @@ import { getProcessTitle, getProcessSubtitle } from './processLabels'
 import { getStatusTagClass } from './processStatusView'
 import { shouldHideProcessCardSchedule, shouldHideProcessStatusBadge } from './processStatus'
 import { shouldShowContainerQuantity } from './processCategories'
+import { getOperationFilterLabel, getOperationFilterOptions } from './operationStage'
 import { formatContainerCount, formatPalletCount } from '../../utils/cargoUnits'
 import { formatShortDate } from './WeeklyArrivalsCard'
 import IntegrationRowFlag, { IntegrationRowSlot } from '../integrationUpdates/IntegrationRowFlag'
@@ -465,13 +466,11 @@ export default function ProcessListDesktop({
             onChange={(event) => onOperationFilterChange(event.target.value)}
           >
             <option value="Todos">Todas</option>
-            <option value="Pós-chegada pendente">Pós-chegada pendente</option>
-            <option value="Aguardando presença de carga">Aguardando presença de carga</option>
-            <option value="DTA em andamento">DTA em andamento</option>
-            <option value="DUIMP pendente">DUIMP pendente</option>
-            <option value="Coleta pendente">Coleta pendente</option>
-            <option value="Coleta agendada">Coleta agendada</option>
-            {isAdmin ? <option value="Dados pendentes">Dados pendentes</option> : null}
+            {getOperationFilterOptions({ isAdmin }).map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
           </SelectField>
         </div>
       </section>
@@ -504,7 +503,7 @@ export default function ProcessListDesktop({
           ) : null}
           {operationFilter !== 'Todos' ? (
             <FilterChip
-              label={`Etapa: ${operationFilter}`}
+              label={`Etapa: ${getOperationFilterLabel(operationFilter)}`}
               onRemove={() => onOperationFilterChange('Todos')}
               variant="info"
             />

@@ -22,6 +22,7 @@ import ProcessMobileCard from './ProcessMobileCard'
 import ChegadasFilterSheet from './ChegadasFilterSheet'
 import IntegrationRowFlag from '../integrationUpdates/IntegrationRowFlag'
 import { getProcessStage, PROCESS_STAGES } from './processStage'
+import { getOperationFilterLabel, getOperationFilterOptions } from './operationStage'
 import {
   buildProcessAlerts,
   formatDate,
@@ -35,21 +36,14 @@ import {
 const DESKTOP_QUERY = '(min-width: 1041px)'
 
 // Remake mobile (F4): chips de etapa (derivam de getProcessStage: <= 1 = Em
-// transito, 2 = Atracacao, 3 = Liberacao; "Entrega" so' aparece em Todas) e as
-// opcoes de "Etapa operacional" da folha de filtros (as mesmas do SelectField).
+// transito, 2 = Atracacao, 3 = Liberacao; "Entrega" so' aparece em Todas). As
+// opcoes de "Etapa operacional" (SelectField e folha de filtros) vem de
+// getOperationFilterOptions (operationStage.js).
 const STAGE_CHIPS = [
   { key: 'all', label: 'Todas' },
   { key: 'transit', label: 'Em trânsito' },
   { key: 'berth', label: 'Atracação' },
   { key: 'release', label: 'Liberação' },
-]
-const OPERATION_FILTER_OPTIONS = [
-  'Pós-chegada pendente',
-  'Aguardando presença de carga',
-  'DTA em andamento',
-  'DUIMP pendente',
-  'Coleta pendente',
-  'Coleta agendada',
 ]
 const EMPTY_LIST_FILTERS = {
   searchTerm: '',
@@ -902,13 +896,11 @@ export default function ProcessListView({
                 onChange={(event) => onOperationFilterChange(event.target.value)}
               >
                 <option value="Todos">Todas</option>
-                <option value="Pós-chegada pendente">Pós-chegada pendente</option>
-                <option value="Aguardando presença de carga">Aguardando presença de carga</option>
-                <option value="DTA em andamento">DTA em andamento</option>
-                <option value="DUIMP pendente">DUIMP pendente</option>
-                <option value="Coleta pendente">Coleta pendente</option>
-                <option value="Coleta agendada">Coleta agendada</option>
-                {isAdmin ? <option value="Dados pendentes">Dados pendentes</option> : null}
+                {getOperationFilterOptions({ isAdmin }).map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
               </SelectField>
             </label>
           </div>
@@ -941,7 +933,7 @@ export default function ProcessListView({
               ) : null}
               {operationFilter !== 'Todos' ? (
                 <FilterChip
-                  label={`Etapa: ${operationFilter}`}
+                  label={`Etapa: ${getOperationFilterLabel(operationFilter)}`}
                   onRemove={() => onOperationFilterChange('Todos')}
                   variant="info"
                 />
@@ -1050,9 +1042,7 @@ export default function ProcessListView({
             favoritesOnly,
           }}
           categoryOptions={processCategoryOptions}
-          operationOptions={
-            isAdmin ? [...OPERATION_FILTER_OPTIONS, 'Dados pendentes'] : OPERATION_FILTER_OPTIONS
-          }
+          operationOptions={getOperationFilterOptions({ isAdmin })}
           countFor={countForDraft}
           archived={viewingArchived}
           exportCount={mobileShown.length}
