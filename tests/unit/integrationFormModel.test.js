@@ -251,11 +251,11 @@ describe('CSS da fatia 7a (bloco no fim do styles.css)', () => {
     expect(css.lastIndexOf('@media')).toBeLessThan(start)
   })
 
-  it('só seletores das classes novas (upd-field, upd-mark, upd-banner, upd-in-draft) e uma regra do modal', () => {
+  it('só seletores das classes novas (upd-field, upd-mark, upd-banner, upd-legend, upd-in-draft) e uma regra do modal', () => {
     const selectors = [...block.matchAll(/(?:^|\n)([^\n{}/][^\n{}]*) \{/g)].map((match) => match[1].trim())
     expect(selectors.length).toBeGreaterThan(10)
     for (const selector of selectors) {
-      expect(selector).toMatch(/\.upd-(field|mark|banner|in-draft)|\.text-input\.upd-in-draft|\.process-form--dialog \.pfd-panel > \.upd-banner/)
+      expect(selector).toMatch(/\.upd-(field|mark|banner|legend|in-draft)|\.text-input\.upd-in-draft|\.process-form--dialog \.pfd-panel > \.upd-banner/)
     }
   })
 
