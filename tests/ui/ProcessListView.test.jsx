@@ -2060,7 +2060,7 @@ describe('ProcessListView - aviso "Atualizações" das integrações (variante A
     expect(rowOf(container, 0)).not.toHaveClass('upd-row--fresh')
   })
 
-  it('celular: o cartão não tem o grupo de ações inline, então nenhum botão aparece e a faixa de swipe segue igual', () => {
+  it('celular: o cartão ganha o ponto do aviso no canto (antes da estrela), só na linha com aviso, e a faixa de swipe segue igual', () => {
     stubMatchMedia(true)
     const { container } = renderView({
       isAdmin: true,
@@ -2068,11 +2068,143 @@ describe('ProcessListView - aviso "Atualizações" das integrações (variante A
       favoriteProcessIds: [],
       integrationUpdatesByProcessId: new Map([['p-sea-active', makeEntry()]]),
     })
-    expect(flagsOf(container)).toHaveLength(0)
+    expect(flagsOf(container)).toHaveLength(1)
+    const card = rowOf(container, 0)
+    expect(card).toHaveClass('m-pc')
+    const top = card.querySelector('.m-pc__top')
+    const flag = within(top).getByRole('button', { name: '2 atualizações de integrações' })
+    expect(flag).toHaveClass('upd-ibtn', 'upd-ibtn--card')
+    expect(flag.nextElementSibling).toHaveClass('m-pc__star')
+    expect(rowOf(container, 1).querySelector('.upd-ibtn')).toBeNull()
+    // o swipe não ganhou nem perdeu ação: só "Favoritar" (admin sem onArchiveProcess), uma por linha
     expect(container.querySelectorAll('.process-swipe-row__actions').length).toBeGreaterThan(0)
     expect(container.querySelectorAll('.process-swipe-row__action').length).toBe(
       container.querySelectorAll('.process-swipe-row__action--favorite').length
     )
+    expect(flag.closest('.process-swipe-row__actions')).toBeNull()
+  })
+
+  it('celular: o 1º toque abre o balão, o 2º fecha, o toque fora fecha, e nenhum deles abre o processo', async () => {
+    stubMatchMedia(true)
+    const user = userEvent.setup()
+    const onSelectProcess = vi.fn()
+    const { container } = renderView({
+      isAdmin: true,
+      onSelectProcess,
+      onToggleFavorite: vi.fn(),
+      favoriteProcessIds: [],
+      integrationUpdatesByProcessId: new Map([['p-sea-active', makeEntry()]]),
+    })
+    const flag = flagsOf(container)[0]
+    expect(within(flag).getByRole('tooltip', { hidden: true })).toHaveTextContent('2 atualizações aplicadas · abra o processo')
+    await user.pointer({ keys: '[TouchA]', target: flag })
+    expect(flag).toHaveClass('upd-ibtn--open')
+    await user.pointer({ keys: '[TouchA]', target: flag })
+    expect(flag).not.toHaveClass('upd-ibtn--open')
+    await user.pointer({ keys: '[TouchA]', target: flag })
+    expect(flag).toHaveClass('upd-ibtn--open')
+    await user.pointer({ keys: '[TouchA]', target: container.querySelector('.m-pc__title') })
+    expect(flag).not.toHaveClass('upd-ibtn--open')
+    // o toque no título fora do botão é o gesto de abrir o processo; os toques no botão não foram
+    expect(onSelectProcess).toHaveBeenCalledTimes(1)
+    expect(onSelectProcess).toHaveBeenCalledWith('p-sea-active')
+  })
+
+  it('celular: não-admin não vê o ponto, mesmo recebendo o Map', () => {
+    stubMatchMedia(true)
+    const { container } = renderView({
+      isAdmin: false,
+      onToggleFavorite: vi.fn(),
+      integrationUpdatesByProcessId: new Map([['p-sea-active', makeEntry()]]),
+    })
+    expect(flagsOf(container)).toHaveLength(0)
+    expect(screen.queryByRole('button', { name: /atualizações? de integrações/ })).not.toBeInTheDocument()
+  })
+
+  it('celular: sem Map, Map vazio ou entrada sem linhas (sombra já filtrada) não mostram ponto', () => {
+    stubMatchMedia(true)
+    const none = renderView({ isAdmin: true })
+    expect(flagsOf(none.container)).toHaveLength(0)
+    none.unmount()
+    const zero = renderView({
+      isAdmin: true,
+      integrationUpdatesByProcessId: new Map([['p-sea-active', makeEntry({ rowCount: 0 })]]),
+    })
+    expect(flagsOf(zero.container)).toHaveLength(0)
+  })
+
+  it('celular: linha arquivada não mostra o ponto, mesmo com o id no Map', async () => {
+    stubMatchMedia(true)
+    const user = userEvent.setup()
+    const { container } = renderView({
+      isAdmin: true,
+      onArchiveProcess: vi.fn(),
+      filteredProcesses: PROCESSES.slice(1, 2),
+      archivedProcesses: [PROCESSES[0]],
+      integrationUpdatesByProcessId: new Map([['p-sea-active', makeEntry()]]),
+    })
+    await user.click(screen.getByRole('button', { name: 'Arquivadas' }))
+    expect(container.querySelectorAll('.process-item--button')).toHaveLength(1)
+    expect(flagsOf(container)).toHaveLength(0)
+  })
+
+  it('celular: animação só com o id "fresh" e parada com prefers-reduced-motion', () => {
+    // só a consulta do celular casa (o stub geral casaria também o movimento reduzido)
+    window.matchMedia = vi.fn().mockImplementation((query) => ({
+      matches: query.includes('max-width: 720px'),
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+    const updates = new Map([
+      ['p-sea-active', makeEntry()],
+      ['p-air-active', makeEntry({ processId: 'p-air-active' })],
+    ])
+    const { container, unmount } = renderView({
+      isAdmin: true,
+      integrationUpdatesByProcessId: updates,
+      integrationFreshIds: new Set(['p-air-active']),
+    })
+    expect(rowOf(container, 0).querySelector('.upd-ibtn')).not.toHaveClass('upd-ibtn--fresh')
+    expect(rowOf(container, 1).querySelector('.upd-ibtn')).toHaveClass('upd-ibtn--fresh')
+    unmount()
+
+    window.matchMedia = vi.fn().mockImplementation((query) => ({
+      matches: true,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+    const still = renderView({
+      isAdmin: true,
+      integrationUpdatesByProcessId: updates,
+      integrationFreshIds: new Set(['p-air-active']),
+    })
+    const stillFlag = still.container.querySelector('.upd-ibtn')
+    expect(stillFlag).toHaveClass('upd-ibtn--still')
+    expect(stillFlag).not.toHaveClass('upd-ibtn--fresh')
+  })
+
+  it('tablet: o toque no botão da linha abre o balão (fixa), o 2º fecha, e não abre o processo', async () => {
+    const user = userEvent.setup()
+    const onSelectProcess = vi.fn()
+    const { container } = renderView({
+      isAdmin: true,
+      onSelectProcess,
+      integrationUpdatesByProcessId: new Map([['p-sea-active', makeEntry()]]),
+    })
+    const flag = flagsOf(container)[0]
+    await user.pointer({ keys: '[TouchA]', target: flag })
+    expect(flag).toHaveClass('upd-ibtn--open')
+    await user.pointer({ keys: '[TouchA]', target: flag })
+    expect(flag).not.toHaveClass('upd-ibtn--open')
+    expect(onSelectProcess).not.toHaveBeenCalled()
   })
 })
 

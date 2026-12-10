@@ -358,12 +358,89 @@ describe('Fatia 6 - aviso "Atualizações" no cabeçalho e destaque nos cartões
     expect(integrationUpdatesRepository.loadIntegrationUpdate).not.toHaveBeenCalled()
   })
 
-  it('tablet/mobile (arvore legada): o botão não aparece nem consulta (fatia 7 decide o toque)', async () => {
-    media.setDesktop(false)
-    renderDetail()
-    await new Promise((resolve) => setTimeout(resolve, 30))
-    expect(screen.queryByRole('button', { name: /Atualizações|Em dia/ })).not.toBeInTheDocument()
-    expect(integrationUpdatesRepository.loadIntegrationUpdate).not.toHaveBeenCalled()
+  describe('tablet e celular (arvore legada, fatia 7c): o MESMO botao, numa linha propria acima das abas', () => {
+    const legacyRow = (container) => container.querySelector('.upd-detail-row')
+
+    it('tablet: admin com aviso ve o botao empilhado, antes das abas, e o toque abre e fecha o pop-up', async () => {
+      integrationUpdatesRepository.loadIntegrationUpdate.mockResolvedValue(entry)
+      media.setDesktop(false)
+      const user = userEvent.setup()
+      const { container } = renderDetail()
+      const trigger = await screen.findByRole('button', { name: /Atualizações/ })
+      expect(trigger).toHaveTextContent('1')
+      expect(container.querySelector('.process-detail-view--desktop')).toBeNull()
+      expect(legacyRow(container)).toContainElement(trigger)
+      expect(trigger.closest('.upd-wrap')).toHaveClass('upd-wrap--stacked')
+      // posicao: depois do cabecalho/toolbar e antes do seletor/trilho de abas
+      expect(container.querySelector('.process-detail-toolbar').compareDocumentPosition(legacyRow(container)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(legacyRow(container).compareDocumentPosition(container.querySelector('.detail-tab-select')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(integrationUpdatesRepository.loadIntegrationUpdate).toHaveBeenCalledTimes(1)
+      expect(integrationUpdatesRepository.loadIntegrationUpdate).toHaveBeenCalledWith('p-1')
+
+      await user.pointer({ keys: '[TouchA]', target: trigger })
+      expect(trigger).toHaveAttribute('aria-expanded', 'true')
+      expect(screen.getByRole('dialog', { name: 'Atualizações das integrações' })).toBeInTheDocument()
+      await user.pointer({ keys: '[TouchA]', target: trigger })
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      await user.pointer({ keys: '[TouchA]', target: trigger })
+      expect(trigger).toHaveAttribute('aria-expanded', 'true')
+      await user.pointer({ keys: '[TouchA]', target: container.querySelector('.process-detail-heading__name') })
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    })
+
+    it('celular: o botao tambem aparece (fora da toolbar fixa do rodape) e nao acende cartoes do resumo', async () => {
+      integrationUpdatesRepository.loadIntegrationUpdate.mockResolvedValue(entry)
+      media = installMatchMedia({ desktop: false, mobile: true })
+      const user = userEvent.setup()
+      const { container } = renderDetail()
+      const trigger = await screen.findByRole('button', { name: /Atualizações/ })
+      expect(legacyRow(container)).toContainElement(trigger)
+      expect(container.querySelector('.process-detail-toolbar')).not.toContainElement(trigger)
+      expect(container.querySelector('.m-hero--detail')).not.toBeNull()
+      await user.pointer({ keys: '[TouchA]', target: trigger })
+      expect(trigger).toHaveAttribute('aria-expanded', 'true')
+      await user.keyboard('{Escape}')
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      expect(container.querySelectorAll('.upd-stat--hl')).toHaveLength(0)
+    })
+
+    it('admin sem aviso (ou so com sombra, que o repositorio ja filtra para null): "Em dia" desabilitado, sem pop-up', async () => {
+      media.setDesktop(false)
+      const { container } = renderDetail()
+      const done = await screen.findByRole('button', { name: 'Em dia' })
+      expect(done).toBeDisabled()
+      expect(legacyRow(container)).toContainElement(done)
+      expect(screen.queryByRole('dialog', { hidden: true })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /Atualizações/ })).not.toBeInTheDocument()
+    })
+
+    it('leitura que falha: nao renderiza nada (linha vazia, escondida por CSS) e o detalhe segue de pe', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      integrationUpdatesRepository.loadIntegrationUpdate.mockRejectedValue(new Error('falhou'))
+      media.setDesktop(false)
+      const { container } = renderDetail()
+      await waitFor(() => expect(warn).toHaveBeenCalled())
+      expect(screen.queryByRole('button', { name: /Atualizações|Em dia/ })).not.toBeInTheDocument()
+      expect(legacyRow(container)).toBeEmptyDOMElement()
+      expect(screen.getByRole('heading', { level: 2, name: 'Resina epóxi líquida' })).toBeInTheDocument()
+    })
+
+    it('nao-admin: sem botao, sem linha e sem consulta (tablet e celular)', async () => {
+      const profile = { name: 'Ana', role: 'logistica' }
+      media.setDesktop(false)
+      const tablet = renderDetail({ isAdmin: false, profile })
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      expect(tablet.container.querySelector('.upd-detail-row')).toBeNull()
+      expect(screen.queryByRole('button', { name: /Atualizações|Em dia/ })).not.toBeInTheDocument()
+      tablet.unmount()
+
+      media = installMatchMedia({ desktop: false, mobile: true })
+      const phone = renderDetail({ isAdmin: false, profile })
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      expect(phone.container.querySelector('.upd-detail-row')).toBeNull()
+      expect(screen.queryByRole('button', { name: /Atualizações|Em dia/ })).not.toBeInTheDocument()
+      expect(integrationUpdatesRepository.loadIntegrationUpdate).not.toHaveBeenCalled()
+    })
   })
 })
 

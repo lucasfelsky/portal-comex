@@ -28950,7 +28950,7 @@ body.ccf-kbd .mobile-bottom-nav {
   background: var(--c, currentColor);
 }
 
-/* Tooltip leve: fontes + contagem (hover e foco por teclado). */
+/* Tooltip leve: fontes + contagem (aberto por JS: mouse em cima, foco por teclado ou fixado por clique/toque, classe upd-ibtn--open). */
 .upd-mini {
   position: absolute;
   left: 50%;
@@ -29003,9 +29003,7 @@ body.ccf-kbd .mobile-bottom-nav {
   font-weight: 500;
 }
 
-.upd-ibtn:hover .upd-mini,
-.upd-ibtn:focus-visible .upd-mini,
-.upd-ibtn:focus-within .upd-mini {
+.upd-ibtn--open .upd-mini {
   opacity: 1;
   visibility: visible;
   transform: translate(-50%, 0) scale(1);
@@ -29091,6 +29089,7 @@ body.ccf-kbd .mobile-bottom-nav {
   pointer-events: none;
 }
 
+.chg-row:has(.upd-ibtn--open),
 .chg-row:has(.upd-ibtn:hover),
 .chg-row:has(.upd-ibtn:focus-visible) {
   position: relative;
@@ -29556,4 +29555,92 @@ body.ccf-kbd .mobile-bottom-nav {
     border-color: var(--border);
     box-shadow: 0 0 0 0 transparent;
   }
+}
+
+/* Aviso "Atualizações" no tablet e no celular (fatia 7c, decisão 3: toque abre e fecha). Bloco escopado em upd-ibtn--card, upd-detail-row e upd-wrap--stacked, só tokens existentes, sem media query, sem hex e sem rgba: a largura do pop-up e do balão vem de min(), calc() e porcentagem (nunca passam da tela), e o movimento reduzido segue no JS (upd-ibtn--still e upd-wrap--still). Cartão da lista no celular: o botão vira um ponto de 34 px no canto do cartão, antes da estrela (alvo de toque de 44 px pelo ::before, como a estrela), e o balão abre logo abaixo, ancorado à direita do cartão. */
+
+.upd-ibtn--card {
+  align-self: flex-start;
+  width: 34px;
+  height: 34px;
+  margin: -6px 0 0 auto;
+}
+
+.upd-ibtn--card::before {
+  content: "";
+  position: absolute;
+  inset: -5px;
+}
+
+.upd-ibtn--card .upd-ibtn__dot {
+  top: 3px;
+  right: 3px;
+}
+
+.upd-ibtn--card .upd-mini {
+  top: calc(100% + 6px);
+  right: -42px;
+  left: auto;
+  width: max-content;
+  max-width: min(240px, calc(100vw - 80px));
+  white-space: normal;
+  transform: translateY(-4px) scale(0.96);
+  transform-origin: calc(100% - 59px) 0;
+}
+
+.upd-ibtn--card .upd-mini::before {
+  left: auto;
+  right: 55px;
+  transform: rotate(45deg);
+}
+
+.upd-ibtn--card.upd-ibtn--open .upd-mini {
+  transform: none;
+}
+
+/* Detalhe empilhado (tablet e celular): o botão mora numa linha própria acima das abas e o pop-up se ancora à linha inteira (o wrapper deixa de ser o bloco de referência), com no máximo a largura dela. */
+.upd-detail-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin: 6px 0;
+}
+
+.upd-detail-row:empty {
+  display: none;
+}
+
+.upd-wrap--stacked {
+  position: static;
+}
+
+.upd-wrap--stacked .upd-pop {
+  right: auto;
+  left: 0;
+  width: min(430px, 100%);
+  transform-origin: 40px -10px;
+}
+
+.upd-wrap--stacked .upd-pop::before {
+  right: auto;
+  left: 28px;
+}
+
+.upd-wrap--stacked .upd-pop__body {
+  max-height: min(340px, 45vh);
+  overscroll-behavior: contain;
+}
+
+.upd-wrap--stacked .upd-prow {
+  grid-template-columns: minmax(0, 92px) minmax(0, 1fr);
+}
+
+.upd-wrap--stacked .upd-pop__foot {
+  flex-wrap: wrap;
+}
+
+.upd-wrap--stacked .upd-seen-btn {
+  min-height: 44px;
+  padding: 0 16px;
 }
