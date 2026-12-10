@@ -29,6 +29,9 @@ import ProcessItemDangerousGoodsFields from './ProcessItemDangerousGoodsFields'
 import LicensesEditor from './LicensesEditor'
 import PurchaseOrdersEditor from './PurchaseOrdersEditor'
 import ErpFormFieldHint from './ErpFormFieldHint'
+import { IntegrationFieldMark, IntegrationFormBanner, IntegrationFormLegend } from '../integrationUpdates/IntegrationFormMarks'
+import { integrationInputClass } from '../integrationUpdates/integrationFormModel'
+import useIntegrationFormMarks from '../integrationUpdates/useIntegrationFormMarks'
 import PendingFieldHint from './PendingFieldHint'
 import ProcessFormDialog from './ProcessFormDialog'
 import { pendingAttrsFor } from './processFormContext'
@@ -83,6 +86,10 @@ const EMPTY_RETURN_EDITABLE_STATUSES = [
 // lado dos campos que divergem do ERP ou estão vazios. O clique grava o valor
 // do ERP no RASCUNHO (`onDraftChange`); os avisos são recalculados a cada
 // alteração do rascunho (o chip some quando o campo passa a bater com o ERP).
+//
+// `integrationUpdates` (só admin, só em edição; `{ actor, onSeen }`; fatia 7a): liga o aviso "Atualizações" — marcadores
+// das integrações (ETD, ETA, navio, viagem, DUIMP) no lugar do chip "ERP" desses campos + faixa no topo. "Aplicar" grava
+// o valor do Hub NO RASCUNHO (`onDraftChange`); nada persiste até "Salvar alterações". Sem a prop, o DOM é o de sempre.
 export default function ProcessForm({
   viewMode,
   draft,
@@ -106,7 +113,16 @@ export default function ProcessForm({
   fieldErrors = {},
   focusRequest = null,
   erpReference = null,
+  integrationUpdates = null,
 }) {
+  const integrationMarks = useIntegrationFormMarks({
+    enabled: viewMode === 'edit' && Boolean(integrationUpdates) && Boolean(draft?.id),
+    processId: draft?.id ?? '',
+    draft,
+    onDraftChange,
+    actor: integrationUpdates?.actor ?? null,
+    onSeen: integrationUpdates?.onSeen,
+  })
   // Avisos "ERP" ao vivo a partir do rascunho (não do processo salvo). O
   // consolidado passa pela mesma normalização de POs que o detalhe usa (POs
   // legadas em string não podem parecer "vazio no Portal"). `erpActive` fixa a
@@ -318,11 +334,17 @@ export default function ProcessForm({
         <h4 className="form-group__title">Datas</h4>
         <div className="form-grid">
           <div className="field">
-            <ErpFormFieldHint active={erpActive} hint={erpHints.fields.etd} onDraftChange={onDraftChange}>
+            <IntegrationFieldMark
+              marks={integrationMarks}
+              field="etd"
+              erpActive={erpActive}
+              erpHint={erpHints.fields.etd}
+              onDraftChange={onDraftChange}
+            >
               <label className="field" {...pending('etd')}>
                 <span>ETD</span>
                 <input
-                  className="text-input"
+                  className={`text-input${integrationInputClass(integrationMarks, 'etd')}`}
                   type="date"
                   value={draft.etd}
                   onChange={(event) => onDraftChange('etd', event.target.value)}
@@ -335,7 +357,7 @@ export default function ProcessForm({
                 ) : null}
                 <PendingFieldHint field="etd" />
               </label>
-            </ErpFormFieldHint>
+            </IntegrationFieldMark>
             <label className="checkbox-field" {...pending('shippedAt')}>
               <input
                 type="checkbox"
@@ -370,11 +392,17 @@ export default function ProcessForm({
             ) : null}
           </div>
           <div className="field">
-            <ErpFormFieldHint active={erpActive} hint={erpHints.fields.eta} onDraftChange={onDraftChange}>
+            <IntegrationFieldMark
+              marks={integrationMarks}
+              field="eta"
+              erpActive={erpActive}
+              erpHint={erpHints.fields.eta}
+              onDraftChange={onDraftChange}
+            >
               <label className="field" {...pending('eta')}>
                 <span>ETA</span>
                 <input
-                  className="text-input"
+                  className={`text-input${integrationInputClass(integrationMarks, 'eta')}`}
                   type="date"
                   value={draft.eta}
                   onChange={(event) => onDraftChange('eta', event.target.value)}
@@ -387,7 +415,7 @@ export default function ProcessForm({
                 ) : null}
                 <PendingFieldHint field="eta" />
               </label>
-            </ErpFormFieldHint>
+            </IntegrationFieldMark>
             {viewMode === 'edit' && draft.etaOriginal ? (
               <small className="field-hint">ETA original: {formatDate(draft.etaOriginal)}</small>
             ) : null}
@@ -400,6 +428,7 @@ export default function ProcessForm({
         onDraftChange={onDraftChange}
         errors={fieldErrors}
         erpHints={erpHintsForFields}
+        integrationMarks={integrationMarks}
       />
     </>
   )
@@ -512,6 +541,7 @@ export default function ProcessForm({
             channelOptions={channelOptions}
             errors={fieldErrors}
             erpHints={erpHintsForFields}
+            integrationMarks={integrationMarks}
           />
         ) : (
           <small className="field-hint">A DUIMP pode ser registrada após o embarque confirmado.</small>
@@ -926,7 +956,9 @@ export default function ProcessForm({
         initialFocusRef={initialFocusRef}
         contextValue={dialogContext}
       >
+        <IntegrationFormBanner marks={integrationMarks} />
         {steps[currentStep].render()}
+        <IntegrationFormLegend marks={integrationMarks} />
       </ProcessFormDialog>
     )
   }
@@ -986,7 +1018,9 @@ export default function ProcessForm({
       </div>
 
       <div className="detail-stack wizard-panel" onClickCapture={onClickCapture}>
+        <IntegrationFormBanner marks={integrationMarks} />
         {steps[currentStep].render()}
+        <IntegrationFormLegend marks={integrationMarks} />
       </div>
 
       {errorCount > 0 ? (

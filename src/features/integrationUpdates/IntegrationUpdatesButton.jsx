@@ -48,7 +48,7 @@ export function formatIntegrationValue(value) {
   return match[4] ? `${date} ${match[4]}` : date
 }
 
-function formatDelta(deltaDays) {
+export function formatDelta(deltaDays) {
   if (!Number.isInteger(deltaDays) || deltaDays === 0) return null
   const days = Math.abs(deltaDays)
   return `${deltaDays < 0 ? MINUS : '+'}${days} ${days === 1 ? 'dia' : 'dias'}`
