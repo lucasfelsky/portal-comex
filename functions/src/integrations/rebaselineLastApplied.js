@@ -11,7 +11,8 @@ import { INTEGRATION_FIELDS, INTEGRATION_UPDATES_COLLECTION } from './applyInteg
 
 export { INTEGRATION_UPDATES_COLLECTION }
 
-// Campos que a Next e o Hub tem em comum (o Hub nao toca vesselImo, transshipmentEtd nem etaOriginal).
+// Campos que a Next e o Hub tem em comum e que entram em `lastApplied`. O Hub nao toca vesselImo nem transshipmentEtd; ele
+// preenche `etaOriginal` (so' se vazio) ao aplicar um ETA, mas `etaOriginal` nunca entra em `lastApplied`.
 const SHARED_FIELDS = Object.freeze(['etd', 'eta', 'vesselName', 'voyage'].filter((field) => INTEGRATION_FIELDS.includes(field)))
 // Navio e viagem andam juntos no Hub (o par e' uma unidade): se a proposta grava so' um, o outro e' completado com o valor
 // ATUAL do processo (que ja' e' o valor da Next/Hub), desde que a base do Hub nao registre uma edicao manual nele.
