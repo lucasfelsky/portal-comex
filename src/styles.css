@@ -29081,3 +29081,18 @@ body.ccf-kbd .mobile-bottom-nav {
     box-shadow: none;
   }
 }
+
+.upd-ibtn-slot {
+  display: block;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  margin-right: 4px;
+  pointer-events: none;
+}
+
+.chg-row:has(.upd-ibtn:hover),
+.chg-row:has(.upd-ibtn:focus-visible) {
+  position: relative;
+  z-index: 3;
+}

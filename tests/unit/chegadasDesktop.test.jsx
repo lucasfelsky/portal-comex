@@ -804,3 +804,60 @@ describe('Aviso "Atualizações" das integrações - fila desktop', () => {
     expect(rowOf(container, 'Dióxido de titânio').querySelector('.upd-ibtn')).toHaveClass('upd-ibtn--fresh')
   })
 })
+
+// Alinhamento das datas: com botão em alguma linha, as demais reservam o mesmo espaço (slot vazio de 38 px + 4 px).
+describe('Aviso "Atualizações" das integrações - slot de alinhamento e arquivados (desktop)', () => {
+  const entry = (processId) => ({
+    processId,
+    lastAt: '2026-12-09 14:18',
+    groups: [],
+    rowCount: 1,
+    sourceIds: ['dbcorp-hub'],
+    allApplied: true,
+  })
+
+  it('com aviso em uma linha, as outras ganham o slot como 1o filho de chg-row__actions (aria-hidden)', () => {
+    const { container } = renderView({ integrationUpdatesByProcessId: new Map([['p-1', entry('p-1')]]) })
+    expect(container.querySelectorAll('.upd-ibtn')).toHaveLength(1)
+    expect(container.querySelectorAll('.upd-ibtn-slot')).toHaveLength(PROCESSES.length - 1)
+    const other = rowOf(container, 'Dióxido de titânio').querySelector('.chg-row__actions')
+    expect(other.firstElementChild).toHaveClass('upd-ibtn-slot')
+    expect(other.firstElementChild).toHaveAttribute('aria-hidden', 'true')
+    expect(rowOf(container, 'Resina epóxi líquida').querySelector('.upd-ibtn-slot')).toBeNull()
+  })
+
+  it('sem nenhum aviso visível: nenhum slot (a lista não muda)', () => {
+    const none = renderView()
+    expect(none.container.querySelectorAll('.upd-ibtn-slot')).toHaveLength(0)
+    none.unmount()
+    const empty = renderView({ integrationUpdatesByProcessId: new Map() })
+    expect(empty.container.querySelectorAll('.upd-ibtn-slot')).toHaveLength(0)
+    empty.unmount()
+    const zero = renderView({
+      integrationUpdatesByProcessId: new Map([['p-1', { ...entry('p-1'), rowCount: 0 }]]),
+    })
+    expect(zero.container.querySelectorAll('.upd-ibtn-slot')).toHaveLength(0)
+  })
+
+  it('não-admin: nem botão nem slot', () => {
+    const { container } = renderView({
+      isAdmin: false,
+      integrationUpdatesByProcessId: new Map([['p-1', entry('p-1')]]),
+    })
+    expect(container.querySelectorAll('.upd-ibtn, .upd-ibtn-slot')).toHaveLength(0)
+  })
+
+  it('linha arquivada não mostra botão nem slot, mesmo com o id no Map', async () => {
+    const user = userEvent.setup()
+    const { container } = renderView({
+      integrationUpdatesByProcessId: new Map([
+        ['p-1', entry('p-1')],
+        ['p-9', entry('p-9')],
+      ]),
+    })
+    expect(container.querySelectorAll('.upd-ibtn')).toHaveLength(1)
+    await user.click(screen.getByRole('button', { name: /Arquivados \(1\)/ }))
+    expect(rowOf(container, 'Processo arquivado')).toBeTruthy()
+    expect(container.querySelectorAll('.upd-ibtn, .upd-ibtn-slot')).toHaveLength(0)
+  })
+})

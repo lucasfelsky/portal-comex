@@ -12,7 +12,7 @@ import { shouldHideProcessCardSchedule, shouldHideProcessStatusBadge } from './p
 import { shouldShowContainerQuantity } from './processCategories'
 import { formatContainerCount, formatPalletCount } from '../../utils/cargoUnits'
 import { formatShortDate } from './WeeklyArrivalsCard'
-import IntegrationRowFlag from '../integrationUpdates/IntegrationRowFlag'
+import IntegrationRowFlag, { IntegrationRowSlot } from '../integrationUpdates/IntegrationRowFlag'
 import {
   buildProcessAlerts,
   formatDate,
@@ -78,6 +78,7 @@ function ArrivalRow({
   isArchivedRow = false,
   integrationUpdate = null,
   isIntegrationFresh = false,
+  reserveIntegrationSlot = false,
   className = '',
   style,
 }) {
@@ -174,6 +175,8 @@ function ArrivalRow({
       <div className="chg-row__actions" onClick={(event) => event.stopPropagation()}>
         {showIntegrationFlag ? (
           <IntegrationRowFlag entry={integrationUpdate} isFresh={isIntegrationFresh} />
+        ) : reserveIntegrationSlot ? (
+          <IntegrationRowSlot />
         ) : null}
         {onToggleFavorite ? (
           <button
@@ -275,6 +278,13 @@ export default function ProcessListDesktop({
   else if (isShowingArchived) eyebrow = `${archivedCount} ${archivedCount === 1 ? 'processo arquivado' : 'processos arquivados'}`
   else eyebrow = `${total} ${total === 1 ? 'processo ativo' : 'processos ativos'} · ordem por ETA`
 
+  // Aviso "Atualizações": se ao menos uma linha da fila ativa tem o botão, as demais reservam o mesmo espaço
+  // (slot vazio) para as colunas de datas continuarem alinhadas. Sem nenhum aviso visível: nada muda.
+  const hasIntegrationFlagInList =
+    Boolean(isAdmin) &&
+    !isShowingArchived &&
+    filteredProcesses.some((item) => (integrationUpdatesByProcessId?.get(item.id)?.rowCount ?? 0) > 0)
+
   const renderRow = (item, archivedRow = false) => (
     <ArrivalRow
       key={item.id}
@@ -291,6 +301,7 @@ export default function ProcessListDesktop({
         isAdmin && !archivedRow ? (integrationUpdatesByProcessId?.get(item.id) ?? null) : null
       }
       isIntegrationFresh={Boolean(integrationFreshIds?.has(item.id))}
+      reserveIntegrationSlot={hasIntegrationFlagInList && !archivedRow}
     />
   )
 

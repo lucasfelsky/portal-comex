@@ -29,6 +29,12 @@ function prefersReducedMotion() {
   return Boolean(window.matchMedia('(prefers-reduced-motion: reduce)')?.matches)
 }
 
+// Espaço vazio com a largura do botão (38 px + 4 px de margem): as linhas sem aviso reservam o mesmo lugar
+// quando outra linha da fila tem o botão, para as colunas de datas não se deslocarem entre linhas.
+export function IntegrationRowSlot() {
+  return <span className="upd-ibtn-slot" aria-hidden="true" />
+}
+
 export default function IntegrationRowFlag({ entry, isFresh = false }) {
   const tooltipId = useId()
   const count = entry?.rowCount ?? 0
