@@ -122,6 +122,7 @@ describe('syncNextShipping - schedule', () => {
       notifier: expect.any(Object),
       trigger: 'agenda',
       processId: null,
+      onFailure: expect.any(Function),
     })
   })
 
@@ -171,6 +172,7 @@ describe('refreshNextShipping - callable so admin', () => {
       notifier: expect.any(Object),
       trigger: 'manual',
       processId: null,
+      onFailure: expect.any(Function),
     })
     expect(response).toEqual({ outcome: 'ok', counts: COUNTS })
     expect(JSON.stringify(response)).not.toContain(FAKE_TOKEN)

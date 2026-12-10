@@ -40,6 +40,22 @@ function safeCode(error) {
   return typeof code === 'string' && SAFE_CODE.test(code) ? code : 'leitura_falhou'
 }
 
+// Diagnostico de uma falha isolada de processo: etapa + codigo curto + (so' se o erro NAO veio do cliente da Next, cujos
+// codigos ja' sao seguros) o nome e o inicio da mensagem do erro (ex.: Firestore). Nunca loga o embarque.
+function describeFailure(error, stage, processId) {
+  const fromClient = error?.name === 'NextShippingError'
+  const status = Number.isInteger(error?.status) ? error.status : null
+  const detail = fromClient ? null : String(error?.message ?? '').slice(0, 200)
+  return {
+    processId,
+    stage,
+    code: safeCode(error),
+    status,
+    name: typeof error?.name === 'string' ? error.name.slice(0, 40) : null,
+    detail,
+  }
+}
+
 function emptyCounts() {
   return {
     candidates: 0,
@@ -60,7 +76,15 @@ function emptyCounts() {
 // store:    { acquireLease, releaseLease, listCandidates, saveProposal, markProposalNotified, clearProposal,
 //             writeSnapshot, writeMeta }
 // notifier: { notifyProposal({ processId, candidate, changes }) }  (opcional)
-export async function runNextShippingSync({ client, store, notifier = null, trigger = 'agenda', processId = null }) {
+// onFailure: ({ processId, stage, code, status, name, detail }) => void  (opcional; so' diagnostico, nunca valor de embarque)
+export async function runNextShippingSync({
+  client,
+  store,
+  notifier = null,
+  trigger = 'agenda',
+  processId = null,
+  onFailure = null,
+}) {
   const counts = emptyCounts()
 
   const leased = await store.acquireLease({ ttlMs: NEXT_SHIPPING_LEASE_MS })
@@ -123,19 +147,23 @@ export async function runNextShippingSync({ client, store, notifier = null, trig
         cursor += 1
         if (index >= queue.length) return
         const { candidate, key } = queue[index]
+        let stage = 'consulta'
         try {
           const shipment = await client.getShipmentByHouse(key)
           if (!shipment) {
             counts.naoEncontrado += 1
             continue
           }
+          stage = 'mapeamento'
           const { patch, changes } = buildProcessPatch(shipment, candidate)
+          stage = 'proposta'
           if (changes.length > 0) {
             await handleDifference(candidate, patch, changes, shipment.id)
           } else {
             await store.clearProposal(candidate.id)
             counts.semMudanca += 1
           }
+          stage = 'foto'
           await store.writeSnapshot(candidate.id, buildShipmentSnapshot(shipment))
         } catch (error) {
           const code = safeCode(error)
@@ -144,6 +172,11 @@ export async function runNextShippingSync({ client, store, notifier = null, trig
             return
           }
           counts.falhas += 1
+          try {
+            onFailure?.(describeFailure(error, stage, candidate.id))
+          } catch {
+            // diagnostico nunca derruba a rodada
+          }
         }
       }
     }

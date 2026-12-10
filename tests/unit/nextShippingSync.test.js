@@ -125,6 +125,48 @@ describe('runNextShippingSync', () => {
     expect(store.writeMeta).toHaveBeenLastCalledWith(expect.objectContaining({ outcome: 'parcial', markSuccess: true }))
   })
 
+  it('onFailure recebe etapa e codigo da falha de um processo (erro do cliente: sem mensagem)', async () => {
+    const store = makeStore([fcl('p1')])
+    const error = Object.assign(new Error('mensagem do cliente'), { name: 'NextShippingError', code: 'resposta_invalida', status: 200 })
+    const client = { getShipmentByHouse: vi.fn().mockRejectedValue(error) }
+    const onFailure = vi.fn()
+    await runNextShippingSync({ client, store, onFailure })
+    expect(onFailure).toHaveBeenCalledWith({
+      processId: 'p1',
+      stage: 'consulta',
+      code: 'resposta_invalida',
+      status: 200,
+      name: 'NextShippingError',
+      detail: null,
+    })
+  })
+
+  it('onFailure marca a etapa de gravacao e inclui o inicio da mensagem de erro que nao e do cliente', async () => {
+    const store = makeStore([fcl('p1')])
+    store.writeSnapshot.mockRejectedValue(new Error('Cannot use "undefined" as a Firestore value'))
+    const client = { getShipmentByHouse: vi.fn().mockResolvedValue(SHIPMENT) }
+    const onFailure = vi.fn()
+    const result = await runNextShippingSync({ client, store, onFailure })
+    expect(result.counts).toMatchObject({ falhas: 1 })
+    expect(onFailure).toHaveBeenCalledWith(
+      expect.objectContaining({ processId: 'p1', stage: 'foto', code: 'leitura_falhou', detail: 'Cannot use "undefined" as a Firestore value' })
+    )
+  })
+
+  it('onFailure que lanca erro nao derruba a rodada', async () => {
+    const store = makeStore([fcl('p1')])
+    const client = { getShipmentByHouse: vi.fn().mockRejectedValue(new Error('x')) }
+    const result = await runNextShippingSync({
+      client,
+      store,
+      onFailure: () => {
+        throw new Error('log quebrado')
+      },
+    })
+    expect(result.outcome).toBe('parcial')
+    expect(store.releaseLease).toHaveBeenCalledTimes(1)
+  })
+
   it.each(['auth_falhou', 'limite_excedido', 'api_indisponivel'])('%s aborta a rodada e para de chamar a API', async (code) => {
     const candidates = Array.from({ length: 20 }, (_, index) => fcl(`p${index}`))
     const store = makeStore(candidates)
