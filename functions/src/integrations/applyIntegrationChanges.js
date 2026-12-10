@@ -4,7 +4,10 @@
 //   1. `diffProcessFields(process, values, { lastApplied })` - PURA: compara os valores da fonte com o valor ATUAL do
 //      processo e devolve as linhas "antes -> agora" e o patch. Campo editado a mao depois da ultima aplicacao
 //      (`process[campo] !== lastApplied[campo]`) NAO entra no patch: vira linha "nao aplicado (editado a mao)".
-//      Campo sem registro em `lastApplied` (1a aplicacao) nao tem base de comparacao e e' aplicado normalmente.
+//      Campo sem registro em `lastApplied` (PRIMEIRO CONTATO, so' em 'aplicar'; ver `diffProcessFields`): Portal igual ao Hub
+//      so' grava a base; Portal vazio recebe o valor; Portal com valor diferente e' MANTIDO (linha `editado_a_mao` com
+//      FIRST_CONTACT_NOTE) e a base passa a ser o valor do Hub. Base gravada sem linha de log NAO toca o processo
+//      (nem `updatedAt`/`updatedBy*`). Em 'sombra' nada disso vale: so' log, como antes.
 //      Delta em dias por aritmetica de texto de data (sem `Date`, sem fuso).
 //   2. `applyIntegrationChanges({ db, ... })` - transacional, `db` (Admin SDK) injetado. UMA transacao por processo:
 //      le o processo e `integrationUpdates/{processId}`, calcula o diff e, no MESMO commit, grava so' o que mudou em
@@ -35,6 +38,12 @@ export const INTEGRATION_APPLY_MODES = Object.freeze(['sombra', 'aplicar'])
 export const INTEGRATION_MAX_GROUPS = 20
 export const INTEGRATION_MAX_ROWS = 20
 export const MANUAL_EDIT_NOTE = 'não aplicado (editado à mão)'
+export const FIRST_CONTACT_NOTE = 'primeiro contato: valor do Portal mantido'
+// Campos que andam juntos na regra do primeiro contato.
+const FIELD_PAIRS = Object.freeze([
+  ['vesselName', 'voyage'],
+  ['duimpNumber', 'duimpRegisteredAt'],
+])
 
 const AT_PATTERN = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/
 
@@ -131,27 +140,49 @@ function isUnchanged(field, before, hubValue, sameVessel) {
   }
 }
 
-// PURA. -> { rows, patch }
-//   rows   linhas do log ({ field, label, before, after, deltaDays, cardKey, status: 'aplicar'|'editado_a_mao', note });
-//   patch  { campo: valor novo } so' das linhas 'aplicar' (o que vai para `processes/{id}`).
+// Campo "vazio" no Portal para a regra do primeiro contato. A viagem pode estar dentro do nome do navio (`voyage` vazio).
+function isPortalFieldEmpty(field, process, before) {
+  if (field === 'voyage') return cleanCell(splitPortalVessel(process).voyage) === ''
+  return before === ''
+}
+
+// PURA. -> { rows, patch, baseline }
+//   rows      linhas do log ({ field, label, before, after, deltaDays, cardKey, status: 'aplicar'|'editado_a_mao', note });
+//   patch     { campo: valor novo } so' das linhas 'aplicar' (o que vai para `processes/{id}`);
+//   baseline  { campo: valor } a gravar em `lastApplied` SEM linha de log (so' com `protectFirstContact`; senao {}).
 // Valor vazio/ausente na fonte nunca apaga nada no processo.
-export function diffProcessFields(process, values, { lastApplied } = {}) {
+//
+// `protectFirstContact` (so' o modo 'aplicar' liga): campo da fonte SEM entrada em `lastApplied` nao tem base para saber se
+// o valor do Portal foi digitado a mao. Entao, para cada campo que a fonte envia:
+//   - Portal ja igual ao Hub (comparacao normalizada): so' grava a base (`baseline[campo]` = valor atual do Portal);
+//   - Portal VAZIO no campo: aplica (nao ha o que perder) e vira `aplicado`;
+//   - Portal com valor DIFERENTE: NAO sobrescreve; linha `editado_a_mao` com FIRST_CONTACT_NOTE (before = Portal, after =
+//     Hub) e `baseline[campo]` = valor do Hub. Na rodada seguinte vale a regra normal (processo !== lastApplied = a mao).
+// Pares navio/viagem e DUIMP numero/data andam juntos: se um e' mantido, o outro sem base tambem (nada de navio novo com
+// viagem velha, nem data de uma DUIMP com o numero de outra).
+export function diffProcessFields(process, values, { lastApplied, protectFirstContact = false } = {}) {
   const current = isRecord(process) ? process : {}
   const incoming = isRecord(values) ? values : {}
   const baseline = isRecord(lastApplied) ? lastApplied : {}
   const sameVessel = isSameVessel(current, incoming)
   const rows = []
   const patch = {}
+  const baselineAdds = {}
 
   for (const { field, label, cardKey } of FIELD_SPECS) {
     const hubValue = cleanCell(incoming[field])
     if (hubValue === '') continue
     const before = cleanCell(current[field])
-    if (isUnchanged(field, before, hubValue, sameVessel)) continue
+    const hasBaseline = Object.prototype.hasOwnProperty.call(baseline, field)
+    if (isUnchanged(field, before, hubValue, sameVessel)) {
+      if (protectFirstContact && !hasBaseline) baselineAdds[field] = current[field] ?? ''
+      continue
+    }
 
     const after = resolveAfter(field, before, hubValue)
-    const hasBaseline = Object.prototype.hasOwnProperty.call(baseline, field)
     const editedByHand = hasBaseline && (current[field] ?? '') !== (baseline[field] ?? '')
+    const firstContactKept = protectFirstContact && !hasBaseline && !isPortalFieldEmpty(field, current, before)
+    const kept = editedByHand || firstContactKept
     const row = {
       field,
       label,
@@ -159,14 +190,28 @@ export function diffProcessFields(process, values, { lastApplied } = {}) {
       after,
       deltaDays: DELTA_FIELDS.has(field) ? dayDeltaBetween(before, after) : null,
       cardKey,
-      status: editedByHand ? 'editado_a_mao' : 'aplicar',
-      note: editedByHand ? MANUAL_EDIT_NOTE : '',
+      status: kept ? 'editado_a_mao' : 'aplicar',
+      note: editedByHand ? MANUAL_EDIT_NOTE : firstContactKept ? FIRST_CONTACT_NOTE : '',
     }
     rows.push(row)
-    if (!editedByHand) patch[field] = after
+    if (!kept) patch[field] = after
   }
 
-  return { rows, patch }
+  if (protectFirstContact) {
+    for (const pair of FIELD_PAIRS) {
+      const pairRows = rows.filter((row) => pair.includes(row.field))
+      if (!pairRows.some((row) => row.note === FIRST_CONTACT_NOTE)) continue
+      for (const row of pairRows) {
+        if (row.status !== 'aplicar' || Object.prototype.hasOwnProperty.call(baseline, row.field)) continue
+        row.status = 'editado_a_mao'
+        row.note = FIRST_CONTACT_NOTE
+        delete patch[row.field]
+      }
+    }
+    for (const row of rows) if (row.note === FIRST_CONTACT_NOTE) baselineAdds[row.field] = row.after
+  }
+
+  return { rows, patch, baseline: baselineAdds }
 }
 
 // Teto do log: 20 grupos (ordem cronologica; corta os mais antigos) x 20 linhas por grupo (idem).
@@ -193,6 +238,7 @@ export async function applyIntegrationChanges({
   values,
   at,
   mode = 'sombra',
+  protectFirstContact = true,
   serverTimestamp = () => FieldValue.serverTimestamp(),
 } = {}) {
   if (!db || typeof db.runTransaction !== 'function') throw new Error('db_invalido')
@@ -216,8 +262,13 @@ export async function applyIntegrationChanges({
     const groups = Array.isArray(existing.groups) ? existing.groups : []
     const lastApplied = isRecord(existing.lastApplied) ? existing.lastApplied : {}
 
-    const { rows: diffRows } = diffProcessFields(process, values, { lastApplied })
     const applying = mode === 'aplicar'
+    // Primeiro contato (campo sem base em `lastApplied`) so' protege em 'aplicar'; a sombra segue identica (so' log).
+    const { rows: diffRows, baseline } = diffProcessFields(process, values, {
+      lastApplied,
+      protectFirstContact: applying && protectFirstContact,
+    })
+    const baselineAdded = Object.keys(baseline).length > 0
     const statused = diffRows.map((row) => ({
       ...row,
       status: row.status === 'editado_a_mao' ? 'editado_a_mao' : applying ? 'aplicado' : 'sombra',
@@ -237,7 +288,24 @@ export async function applyIntegrationChanges({
       // Sem linha nova: se o conjunto pendente encolheu, so' atualiza a base de comparacao (sem grupo, sem pending).
       const unchanged =
         pendingSignatures.length === previousSignatures.size && pendingSignatures.every((sig) => previousSignatures.has(sig))
-      if (!unchanged) {
+      if (baselineAdded) {
+        // So' a base (`lastApplied`) e as assinaturas: nao toca `processes` (nem updatedAt/updatedBy*), nao cria grupo e nao
+        // mexe em `pending`/`lastAt`. Doc inexistente nasce "em dia" (sem aviso).
+        transaction.set(updateRef, {
+          processId,
+          pending: false,
+          lastAt: '',
+          seenUpTo: '',
+          seenAt: null,
+          seenById: '',
+          seenByName: '',
+          sources: [],
+          groups: [],
+          ...existing,
+          lastApplied: { ...lastApplied, ...baseline },
+          diffSignatures: { ...(isRecord(existing.diffSignatures) ? existing.diffSignatures : {}), [source.id]: pendingSignatures },
+        })
+      } else if (!unchanged) {
         transaction.set(updateRef, {
           ...existing,
           diffSignatures: { ...(isRecord(existing.diffSignatures) ? existing.diffSignatures : {}), [source.id]: pendingSignatures },
@@ -250,7 +318,7 @@ export async function applyIntegrationChanges({
     const changes = newRows.filter((row) => row.status !== 'editado_a_mao').length
     const notApplied = newRows.length - changes
     const group = { source: source.id, at, mode, rows: newRows }
-    const nextLastApplied = { ...lastApplied }
+    const nextLastApplied = { ...lastApplied, ...baseline }
     for (const row of appliedRows) nextLastApplied[row.field] = row.after
 
     if (appliedRows.length > 0) {

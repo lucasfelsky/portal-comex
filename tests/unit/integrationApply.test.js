@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
+  FIRST_CONTACT_NOTE,
   INTEGRATION_FIELDS,
   INTEGRATION_MAX_GROUPS,
   INTEGRATION_MAX_ROWS,
@@ -83,9 +84,17 @@ function run(db, overrides = {}) {
     values: { eta: '2099-02-17' },
     at: '2099-01-15 08:58',
     mode: 'aplicar',
+    // Estes testes cobrem o aplicador SEM a protecao do primeiro contato (comportamento por campo com/sem base); a
+    // protecao (default de producao) tem o proprio describe, com `runProtected`.
+    protectFirstContact: false,
     serverTimestamp,
     ...overrides,
   })
+}
+
+// Default de producao do modo 'aplicar': protecao do primeiro contato ligada.
+function runProtected(db, overrides = {}) {
+  return run(db, { protectFirstContact: true, ...overrides })
 }
 
 const processPath = `processes/${PROCESS_ID}`
@@ -437,6 +446,174 @@ describe('applyIntegrationChanges - idempotência com vários campos', () => {
     await rounds(db, 6, { values: { eta: '2099-02-17', etd: '2099-01-02' } })
     expect(db.store.get(updatePath).groups).toHaveLength(1)
     expect(db.store.get(updatePath).groups[0].rows).toHaveLength(2)
+  })
+})
+
+describe('primeiro contato (protectFirstContact) - respeita o valor do Portal e so avisa', () => {
+  const HUB = { etd: '2099-01-05', eta: '2099-02-17', duimpNumber: '99/123456-0', duimpRegisteredAt: '2099-01-22T00:00' }
+
+  it('diff puro: igual so grava a base; vazio aplica; diferente e mantido (linha editado_a_mao) e vira base = valor do Hub', () => {
+    const { rows, patch, baseline } = diffProcessFields(baseProcess(), HUB, { protectFirstContact: true })
+    expect(patch).toEqual({ duimpNumber: '99/123456-0', duimpRegisteredAt: '2099-01-22T00:00' })
+    expect(rows.map((row) => [row.field, row.status, row.note])).toEqual([
+      ['eta', 'editado_a_mao', FIRST_CONTACT_NOTE],
+      ['duimpNumber', 'aplicar', ''],
+      ['duimpRegisteredAt', 'aplicar', ''],
+    ])
+    expect(rows[0]).toMatchObject({ before: '2099-02-10', after: '2099-02-17' })
+    // etd igual: base = valor atual do Portal; eta mantido: base = valor do Hub (a linha do duimp vira base ao aplicar).
+    expect(baseline).toEqual({ etd: '2099-01-05', eta: '2099-02-17' })
+  })
+
+  it('sem a opcao o diff puro segue como antes (so a transacao em aplicar a liga) e baseline vem vazio', () => {
+    const { rows, patch, baseline } = diffProcessFields(baseProcess(), HUB, {})
+    expect(patch.eta).toBe('2099-02-17')
+    expect(rows.every((row) => row.status === 'aplicar')).toBe(true)
+    expect(baseline).toEqual({})
+  })
+
+  it('pares andam juntos: DUIMP com numero diferente mantem tambem a data; navio diferente mantem a viagem', () => {
+    const duimp = diffProcessFields(baseProcess({ duimpNumber: '99/000001-0' }), HUB, { protectFirstContact: true })
+    expect(duimp.patch).toEqual({})
+    expect(duimp.rows.filter((row) => row.field.startsWith('duimp')).map((row) => [row.status, row.note])).toEqual([
+      ['editado_a_mao', FIRST_CONTACT_NOTE],
+      ['editado_a_mao', FIRST_CONTACT_NOTE],
+    ])
+    const vessel = diffProcessFields(baseProcess({ vesselName: 'ALFA STAR', voyage: '' }), { vesselName: 'OMEGA STAR', voyage: 'V.123' }, { protectFirstContact: true })
+    expect(vessel.patch).toEqual({})
+    expect(vessel.rows.map((row) => row.field)).toEqual(['vesselName', 'voyage'])
+    expect(vessel.baseline).toEqual({ vesselName: 'OMEGA STAR', voyage: 'V.123' })
+  })
+
+  it('campo com base ja gravada segue a regra normal, sem nota de primeiro contato', () => {
+    const { rows, patch } = diffProcessFields(baseProcess(), { eta: '2099-02-17' }, { protectFirstContact: true, lastApplied: { eta: '2099-02-10' } })
+    expect(patch).toEqual({ eta: '2099-02-17' })
+    expect(rows[0].note).toBe('')
+  })
+
+  it('transacao: grava so o que o Portal tinha vazio, mantem o diferente com linha e nota, e grava a base de todos', async () => {
+    const db = createFakeDb({ [processPath]: baseProcess() })
+    const result = await runProtected(db, { values: HUB })
+
+    expect(result).toEqual({ outcome: 'aplicado', changes: 2, notApplied: 1 })
+    expect(db.store.get(processPath)).toMatchObject({
+      etd: '2099-01-05',
+      eta: '2099-02-10', // valor do Portal mantido
+      duimpNumber: '99/123456-0',
+      duimpRegisteredAt: '2099-01-22T00:00',
+      updatedById: 'integracao:dbcorp-hub',
+      updatedByName: 'ADMB Hub',
+    })
+    const update = db.store.get(updatePath)
+    expect(update.pending).toBe(true)
+    expect(update.lastApplied).toEqual({ etd: '2099-01-05', eta: '2099-02-17', duimpNumber: '99/123456-0', duimpRegisteredAt: '2099-01-22T00:00' })
+    expect(update.groups).toHaveLength(1)
+    expect(update.groups[0].rows.map((row) => [row.field, row.status, row.note])).toEqual([
+      ['eta', 'editado_a_mao', FIRST_CONTACT_NOTE],
+      ['duimpNumber', 'aplicado', ''],
+      ['duimpRegisteredAt', 'aplicado', ''],
+    ])
+  })
+
+  it('so primeiro contato mantido: processes NAO e escrito (autor humano intacto) e a linha aparece no aviso', async () => {
+    const db = createFakeDb({ [processPath]: baseProcess() })
+    const before = structuredClone(db.store.get(processPath))
+
+    const result = await runProtected(db, { values: { eta: '2099-02-17' } })
+
+    expect(result).toEqual({ outcome: 'aplicado', changes: 0, notApplied: 1 })
+    expect(db.writes.map((write) => write.path)).toEqual([updatePath])
+    expect(db.store.get(processPath)).toEqual(before)
+    expect(db.store.get(updatePath)).toMatchObject({ pending: true, lastApplied: { eta: '2099-02-17' } })
+  })
+
+  it('tudo igual ao Hub: grava SO a base em integrationUpdates (sem aviso), nao toca processes e a 2a rodada nao escreve nada', async () => {
+    const db = createFakeDb({ [processPath]: baseProcess() })
+    const before = structuredClone(db.store.get(processPath))
+    const values = { etd: '2099-01-05', eta: '2099-02-10', vesselName: 'OMEGA STAR', voyage: 'V.123' }
+
+    const result = await runProtected(db, { values })
+
+    expect(result).toEqual({ outcome: 'sem_mudanca', changes: 0, notApplied: 0 })
+    expect(db.writes.map((write) => write.path)).toEqual([updatePath])
+    expect(db.store.get(processPath)).toEqual(before) // updatedAt/updatedById/updatedByName intactos
+    expect(db.store.get(updatePath)).toMatchObject({
+      processId: PROCESS_ID,
+      pending: false,
+      lastAt: '',
+      groups: [],
+      lastApplied: { etd: '2099-01-05', eta: '2099-02-10', vesselName: 'OMEGA STAR', voyage: 'V.123' },
+    })
+
+    const snapshot = structuredClone([...db.store.entries()])
+    const writes = db.writes.length
+    expect((await runProtected(db, { values, at: '2099-01-15 09:10' })).outcome).toBe('sem_mudanca')
+    expect(db.writes).toHaveLength(writes)
+    expect([...db.store.entries()]).toEqual(snapshot)
+  })
+
+  it('base sem linha com doc ja existente (ex.: log da sombra) preserva pending, lastAt e grupos', async () => {
+    const db = createFakeDb({
+      [processPath]: baseProcess(),
+      [updatePath]: { processId: PROCESS_ID, pending: true, lastAt: '2099-01-14 10:00', sources: ['dbcorp-hub'], groups: [{ source: 'dbcorp-hub', at: '2099-01-14 10:00', mode: 'sombra', rows: [] }], lastApplied: {} },
+    })
+    await runProtected(db, { values: { etd: '2099-01-05' } })
+    expect(db.store.get(updatePath)).toMatchObject({ pending: true, lastAt: '2099-01-14 10:00', lastApplied: { etd: '2099-01-05' } })
+    expect(db.store.get(updatePath).groups).toHaveLength(1)
+  })
+
+  it('2a rodada, Portal === lastApplied (veio igual ao Hub): o Hub mudando de novo APLICA', async () => {
+    const db = createFakeDb({ [processPath]: baseProcess() })
+    await runProtected(db, { values: { eta: '2099-02-10' } }) // base = valor do Portal
+    const result = await runProtected(db, { values: { eta: '2099-03-01' }, at: '2099-01-16 09:00' })
+
+    expect(result).toEqual({ outcome: 'aplicado', changes: 1, notApplied: 0 })
+    expect(db.store.get(processPath)).toMatchObject({ eta: '2099-03-01', updatedById: 'integracao:dbcorp-hub' })
+    expect(db.store.get(updatePath).groups.at(-1).rows).toEqual([expect.objectContaining({ field: 'eta', before: '2099-02-10', after: '2099-03-01', status: 'aplicado', note: '' })])
+  })
+
+  it('2a rodada, Portal !== lastApplied (valor mantido no 1o contato): o Hub mudando de novo so AVISA como editado a mao', async () => {
+    const db = createFakeDb({ [processPath]: baseProcess() })
+    await runProtected(db, { values: { eta: '2099-02-17' } })
+    const result = await runProtected(db, { values: { eta: '2099-03-01' }, at: '2099-01-16 09:00' })
+
+    expect(result).toEqual({ outcome: 'aplicado', changes: 0, notApplied: 1 })
+    expect(db.store.get(processPath).eta).toBe('2099-02-10')
+    expect(db.store.get(updatePath).groups.at(-1).rows).toEqual([
+      expect.objectContaining({ field: 'eta', before: '2099-02-10', after: '2099-03-01', status: 'editado_a_mao', note: MANUAL_EDIT_NOTE }),
+    ])
+    expect(db.store.get(updatePath).lastApplied.eta).toBe('2099-02-17')
+  })
+
+  it('reprocesso (mesmos valores N vezes) nao duplica linha nem regrava a base', async () => {
+    const db = createFakeDb({ [processPath]: baseProcess() })
+    await runProtected(db, { values: HUB })
+    const snapshot = structuredClone([...db.store.entries()])
+    const writes = db.writes.length
+    for (let index = 0; index < 4; index += 1) {
+      const result = await runProtected(db, { values: HUB, at: `2099-01-15 09:1${index}` })
+      expect(result).toEqual({ outcome: 'sem_mudanca', changes: 0, notApplied: 0 })
+    }
+    expect(db.writes).toHaveLength(writes)
+    expect([...db.store.entries()]).toEqual(snapshot)
+    expect(db.store.get(updatePath).groups).toHaveLength(1)
+  })
+
+  it('sombra nao muda com a opcao ligada: so log, sem base, processo intacto', async () => {
+    const db = createFakeDb({ [processPath]: baseProcess() })
+    const before = structuredClone(db.store.get(processPath))
+    const result = await runProtected(db, { mode: 'sombra', values: { etd: '2099-01-05', eta: '2099-02-17' } })
+
+    expect(result).toEqual({ outcome: 'sombra', changes: 1, notApplied: 0 })
+    expect(db.store.get(processPath)).toEqual(before)
+    expect(db.store.get(updatePath).lastApplied).toEqual({})
+    expect(db.store.get(updatePath).groups[0].rows).toEqual([expect.objectContaining({ field: 'eta', status: 'sombra', note: '' })])
+  })
+
+  it('o default da transacao e ligado (producao nao precisa passar a opcao)', async () => {
+    const db = createFakeDb({ [processPath]: baseProcess() })
+    await applyIntegrationChanges({ db, sourceId: 'dbcorp-hub', processId: PROCESS_ID, values: { eta: '2099-02-17' }, at: '2099-01-15 08:58', mode: 'aplicar', serverTimestamp })
+    expect(db.store.get(processPath).eta).toBe('2099-02-10')
   })
 })
 
