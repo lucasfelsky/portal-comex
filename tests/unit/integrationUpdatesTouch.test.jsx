@@ -293,6 +293,22 @@ describe('CSS da fatia 7c (bloco no fim do styles.css)', () => {
     expect(declarations('.upd-ibtn--card.upd-ibtn--open .upd-mini')).toContain('transform: none')
   })
 
+  it('o texto do balão não é pintado por `.process-item span` (0,1,1): regra mais específica no fim do CSS, depois dela', () => {
+    // O balão é um span dentro de .process-item / .m-pc; sem isto o texto fica --ink-soft sobre o fundo --ink (ilegível).
+    const legacy = css.indexOf('.process-item span,')
+    expect(legacy).toBeGreaterThan(0)
+    expect(legacy).toBeLessThan(start)
+    const legacyBlock = css.slice(legacy, css.indexOf('}', legacy))
+    expect(legacyBlock).toMatch(/color: var\(--ink-soft\)/)
+    // `.upd-ibtn .upd-mini` = 2 classes (0,2,0) > `.process-item span` = 1 classe + 1 elemento (0,1,1)
+    const mini = declarations('.upd-ibtn .upd-mini')
+    expect(mini).toContain('color: var(--surface)')
+    expect(mini).toContain('line-height: 1.4')
+    // os spans filhos (fonte e contagem) herdam a cor e a altura de linha do balão, também com mais especificidade
+    expect(css).toMatch(/\.upd-ibtn \.upd-mini span \{[^}]*color: inherit[^}]*\}/)
+    expect(css).toMatch(/\.upd-ibtn \.upd-mini span \{[^}]*line-height: inherit[^}]*\}/)
+  })
+
   it('o balão da lista abre pela classe upd-ibtn--open (JS), não mais só por :hover/:focus (o :hover do celular é pegajoso)', () => {
     expect(css).toMatch(/\.upd-ibtn--open \.upd-mini \{[^}]*visibility: visible/)
     expect(css).not.toMatch(/\.upd-ibtn:hover \.upd-mini/)

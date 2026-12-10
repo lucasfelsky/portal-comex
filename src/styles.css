@@ -29559,6 +29559,12 @@ body.ccf-kbd .mobile-bottom-nav {
 
 /* Aviso "Atualizações" no tablet e no celular (fatia 7c, decisão 3: toque abre e fecha). Bloco escopado em upd-ibtn--card, upd-detail-row e upd-wrap--stacked, só tokens existentes, sem media query, sem hex e sem rgba: a largura do pop-up e do balão vem de min(), calc() e porcentagem (nunca passam da tela), e o movimento reduzido segue no JS (upd-ibtn--still e upd-wrap--still). Cartão da lista no celular: o botão vira um ponto de 34 px no canto do cartão, antes da estrela (alvo de toque de 44 px pelo ::before, como a estrela), e o balão abre logo abaixo, ancorado à direita do cartão. */
 
+/* O balão é um span dentro de .process-item (linha do tablet) e .m-pc (cartão do celular): a regra do legado .process-item span (especificidade 0,1,1) pintaria o texto de --ink-soft e com line-height 1.5 sobre o fundo --ink (contraste de 1,9 a 3,3 para 1). Aqui o par texto/fundo e a altura de linha do balão voltam a valer (0,2,0); os spans filhos já são neutralizados por .upd-ibtn .upd-mini span (cor e linha herdadas) e a linha de contagem por .upd-mini__count. */
+.upd-ibtn .upd-mini {
+  color: var(--surface);
+  line-height: 1.4;
+}
+
 .upd-ibtn--card {
   align-self: flex-start;
   width: 34px;
