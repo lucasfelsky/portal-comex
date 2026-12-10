@@ -2626,6 +2626,26 @@ describe('runFupHubSync + createFupHubStore - modo aplicar com db falso (opcao i
     expectOnlyWhitelistWrites(db)
   })
 
+  it('processo SEM etaOriginal: a ETA aplicada guarda o ETA anterior em etaOriginal (so na 1a mudanca) e o log nao registra o campo', async () => {
+    const { etaOriginal: _omitted, ...withoutOriginal } = PROCESS
+    const { db, store, reader, raws } = setup({ process: withoutOriginal })
+    await runAplicar({ reader, store })
+
+    expect(db.updates).toHaveLength(1)
+    expect(db.updates[0].data).toMatchObject({ eta: '2099-01-20', etaOriginal: '2099-02-10', updatedById: HUB_ACTOR })
+    expect(db.docs.get('processes/proc-a')).toMatchObject({ eta: '2099-01-20', etaOriginal: '2099-02-10' })
+    const log = db.docs.get('integrationUpdates/proc-a')
+    expect(log.lastApplied).not.toHaveProperty('etaOriginal')
+    expect(JSON.stringify(log.groups)).not.toContain('etaOriginal')
+
+    // 2a mudanca de ETA: o original ja existe e nao e tocado.
+    changeHub(reader, raws, { eta_data: '2099-06-30' })
+    await runAplicar({ reader, store })
+    expect(db.updates).toHaveLength(2)
+    expect(db.updates[1].data).not.toHaveProperty('etaOriginal')
+    expect(db.docs.get('processes/proc-a')).toMatchObject({ eta: '2099-06-30', etaOriginal: '2099-02-10' })
+  })
+
   it('reprocesso com hookPending e idempotente em aplicar: nao reaplica nem duplica grupo no log', async () => {
     const { db, store, reader } = setup()
     await runAplicar({ reader, store })
