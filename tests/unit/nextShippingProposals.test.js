@@ -2,6 +2,8 @@
 // com um Firestore falso em memoria. Dados sinteticos.
 import { describe, expect, it } from 'vitest'
 
+import { applyIntegrationChanges, diffProcessFields } from '../../functions/src/integrations/applyIntegrationChanges.js'
+import { pickRebaselineFields, rebaselineLastApplied } from '../../functions/src/integrations/rebaselineLastApplied.js'
 import { createNextShippingProposals, ProposalError } from '../../functions/src/nextShipping/nextShippingProposals.js'
 import { createNextShippingStore } from '../../functions/src/nextShipping/nextShippingStore.js'
 
@@ -247,5 +249,169 @@ describe('applyProposal / dismissProposal', () => {
     await expect(
       createNextShippingProposals({ db }).dismissProposal({ processId: 'p1', signature: 'x', actor: ADMIN })
     ).rejects.toMatchObject({ code: 'proposta_mudou' })
+  })
+})
+
+describe('aplicar pela Next destrava o Hub (rebaseline de integrationUpdates.lastApplied)', () => {
+  const HUB_BASE = {
+    processId: 'p1',
+    pending: false,
+    lastAt: '',
+    seenUpTo: '',
+    seenAt: null,
+    seenById: '',
+    seenByName: '',
+    sources: [],
+    groups: [],
+    diffSignatures: {},
+  }
+  const proposal = (patch, changes) => ({ status: 'pending', signature: 'sig-1', patch, changes })
+  const apply = (db) =>
+    createNextShippingProposals({ db, serverTimestamp: () => 'TS' }).applyProposal({ processId: 'p1', signature: 'sig-1', actor: ADMIN })
+  const touchedIntegration = (writes) => writes.some(([, path]) => path.startsWith('integrationUpdates/'))
+  const pendingDb = (processData = { eta: '2099-02-01', vesselName: '' }) =>
+    createFakeDb({
+      'processes/p1': processData,
+      'nextShippingProposals/p1': proposal(PATCH, CHANGES),
+    })
+
+  it('(a) doc inexistente: cria o doc so-base (sem aviso) com lastApplied.eta', async () => {
+    const { db, data } = createFakeDb({
+      'processes/p1': { eta: '2099-02-01' },
+      'nextShippingProposals/p1': proposal({ eta: '2099-02-05' }, [{ field: 'eta', from: '2099-02-01', to: '2099-02-05' }]),
+    })
+    await apply(db)
+    expect(data.get('integrationUpdates/p1')).toEqual({ ...HUB_BASE, lastApplied: { eta: '2099-02-05' } })
+  })
+
+  it('(b) doc existente: preserva grupos, pending, visto e lastApplied de outros campos; muda so o campo', async () => {
+    const existing = {
+      processId: 'p1',
+      pending: true,
+      lastAt: '2099-02-02 10:00',
+      seenUpTo: '2099-02-01 09:00',
+      seenAt: 'T0',
+      seenById: 'u1',
+      seenByName: 'Fulano',
+      sources: ['dbcorp-hub'],
+      groups: [{ source: 'dbcorp-hub', at: '2099-02-02 10:00', mode: 'aplicar', rows: [{ field: 'etd' }] }],
+      lastApplied: { etd: '2099-01-10', eta: '2099-02-01', duimpNumber: 'D1' },
+      diffSignatures: { 'dbcorp-hub': ['sig'] },
+    }
+    const { db, data } = createFakeDb({
+      'processes/p1': { eta: '2099-02-01' },
+      'integrationUpdates/p1': structuredClone(existing),
+      'nextShippingProposals/p1': proposal({ eta: '2099-02-05' }, [{ field: 'eta', from: '2099-02-01', to: '2099-02-05' }]),
+    })
+    await apply(db)
+    expect(data.get('integrationUpdates/p1')).toEqual({ ...existing, lastApplied: { ...existing.lastApplied, eta: '2099-02-05' } })
+  })
+
+  it('(c) campos fora do Hub (vesselImo, transshipmentEtd, etaOriginal) nao entram em lastApplied; sem campo em comum nao escreve', async () => {
+    const { db, data, writes } = createFakeDb({
+      'processes/p1': { vesselImo: '', transshipmentEtd: '', eta: '2099-02-01' },
+      'nextShippingProposals/p1': proposal({ vesselImo: '9074729', transshipmentEtd: '2099-02-03' }, [
+        { field: 'vesselImo', from: '', to: '9074729' },
+        { field: 'transshipmentEtd', from: '', to: '2099-02-03' },
+      ]),
+    })
+    await apply(db)
+    expect(touchedIntegration(writes)).toBe(false)
+    expect(data.has('integrationUpdates/p1')).toBe(false)
+
+    const mixed = createFakeDb({
+      'processes/p1': { eta: '2099-02-01' },
+      'nextShippingProposals/p1': proposal({ eta: '2099-02-05', etaOriginal: '2099-02-01', vesselImo: '9074729' }, [
+        { field: 'eta', from: '2099-02-01', to: '2099-02-05' },
+        { field: 'vesselImo', from: '', to: '9074729' },
+      ]),
+    })
+    await apply(mixed.db)
+    expect(mixed.data.get('integrationUpdates/p1').lastApplied).toEqual({ eta: '2099-02-05' })
+  })
+
+  it('navio e viagem andam em par: so rebaselineia se os dois foram gravados', async () => {
+    const both = createFakeDb({
+      'processes/p1': { vesselName: '', voyage: '' },
+      'nextShippingProposals/p1': proposal({ vesselName: 'MV TESTE', voyage: '12E' }, [
+        { field: 'vesselName', from: '', to: 'MV TESTE' },
+        { field: 'voyage', from: '', to: '12E' },
+      ]),
+    })
+    await apply(both.db)
+    expect(both.data.get('integrationUpdates/p1').lastApplied).toEqual({ vesselName: 'MV TESTE', voyage: '12E' })
+
+    const onlyName = createFakeDb({
+      'processes/p1': { vesselName: '', voyage: '12E' },
+      'nextShippingProposals/p1': proposal({ vesselName: 'MV TESTE' }, [{ field: 'vesselName', from: '', to: 'MV TESTE' }]),
+    })
+    await apply(onlyName.db)
+    expect(onlyName.writes.some(([, path]) => path.startsWith('integrationUpdates/'))).toBe(false)
+  })
+
+  it('(d) ignorar e proposta nao aplicada nao mexem em integrationUpdates', async () => {
+    const { db, data, writes } = pendingDb()
+    data.set('integrationUpdates/p1', { ...HUB_BASE, lastApplied: { eta: '2099-02-01' } })
+    await createNextShippingProposals({ db, serverTimestamp: () => 'TS' }).dismissProposal({
+      processId: 'p1',
+      signature: 'sig-1',
+      actor: ADMIN,
+    })
+    expect(touchedIntegration(writes)).toBe(false)
+    expect(data.get('integrationUpdates/p1').lastApplied).toEqual({ eta: '2099-02-01' })
+  })
+
+  it('(f) proposta_mudou / processo_mudou / erros nao gravam nada em integrationUpdates', async () => {
+    const stale = pendingDb()
+    await expect(
+      createNextShippingProposals({ db: stale.db }).applyProposal({ processId: 'p1', signature: 'outra', actor: ADMIN })
+    ).rejects.toMatchObject({ code: 'proposta_mudou' })
+    expect(touchedIntegration(stale.writes)).toBe(false)
+
+    const edited = pendingDb({ eta: '2099-02-03', vesselName: '' })
+    await expect(apply(edited.db)).rejects.toMatchObject({ code: 'processo_mudou' })
+    expect(touchedIntegration(edited.writes)).toBe(false)
+    expect(edited.data.has('integrationUpdates/p1')).toBe(false)
+  })
+
+  it('(e) integracao: depois do apply o Hub volta a aplicar; edicao manual comum continua travando', async () => {
+    const { db, data } = createFakeDb({
+      'processes/p1': { eta: '2099-02-01' },
+      // Hub ja' tinha base = valor do Portal (primeiro contato resolvido).
+      'integrationUpdates/p1': { ...HUB_BASE, lastApplied: { eta: '2099-02-01' } },
+      'nextShippingProposals/p1': proposal({ eta: '2099-02-05' }, [{ field: 'eta', from: '2099-02-01', to: '2099-02-05' }]),
+    })
+    const hub = (values, at) => applyIntegrationChanges({ db, sourceId: 'dbcorp-hub', processId: 'p1', values, at, mode: 'aplicar', serverTimestamp: () => 'TS' })
+
+    // Sem o rebaseline, o admin aplicando pela Next deixaria processo (02-05) !== lastApplied (02-01): Hub travado.
+    expect(diffProcessFields({ eta: '2099-02-05' }, { eta: '2099-02-09' }, { lastApplied: { eta: '2099-02-01' } }).rows[0].status).toBe('editado_a_mao')
+
+    await apply(db)
+    expect(data.get('processes/p1').eta).toBe('2099-02-05')
+
+    const afterNext = await hub({ eta: '2099-02-09' }, '2099-02-06 09:00')
+    expect(afterNext.outcome).toBe('aplicado')
+    expect(data.get('processes/p1')).toMatchObject({ eta: '2099-02-09', updatedById: 'integracao:dbcorp-hub' })
+    expect(data.get('integrationUpdates/p1').lastApplied.eta).toBe('2099-02-09')
+
+    // Edicao manual comum (nao pela Next) continua travando o Hub.
+    data.set('processes/p1', { ...data.get('processes/p1'), eta: '2099-02-12' })
+    const afterManual = await hub({ eta: '2099-02-15' }, '2099-02-07 09:00')
+    expect(afterManual).toMatchObject({ changes: 0, notApplied: 1 })
+    expect(data.get('processes/p1').eta).toBe('2099-02-12')
+  })
+})
+
+describe('rebaselineLastApplied (puro)', () => {
+  it('sem mudanca de valor devolve null (nada a gravar)', () => {
+    expect(rebaselineLastApplied({ lastApplied: { eta: '2099-02-05' } }, 'p1', { eta: '2099-02-05' })).toBeNull()
+    expect(rebaselineLastApplied(null, 'p1', {})).toBeNull()
+  })
+
+  it('so devolve campos em comum com o Hub', () => {
+    expect(pickRebaselineFields({ etd: 'a', eta: 'b', vesselImo: 'c', transshipmentEtd: 'd', etaOriginal: 'e', duimpNumber: 'f' })).toEqual({
+      etd: 'a',
+      eta: 'b',
+    })
   })
 })

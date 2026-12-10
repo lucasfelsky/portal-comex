@@ -10,6 +10,7 @@
 // `processo_inexistente`); o chamador traduz para HttpsError.
 
 import { FieldValue, getFirestore } from 'firebase-admin/firestore'
+import { INTEGRATION_UPDATES_COLLECTION, stageLastAppliedRebaseline } from '../integrations/rebaselineLastApplied.js'
 import { NEXT_SHIPPING_COLLECTIONS, NEXT_SHIPPING_PROCESS_FIELDS } from './nextShippingStore.js'
 
 export class ProposalError extends Error {
@@ -44,6 +45,9 @@ export function createNextShippingProposals({ db, serverTimestamp = () => FieldV
         const processSnapshot = await transaction.get(processRef)
         if (!processSnapshot.exists) throw new ProposalError('processo_inexistente')
         const current = processSnapshot.data() ?? {}
+        // Todas as leituras antes de qualquer escrita: o log do Hub e' lido aqui para rebaselinear `lastApplied`.
+        const updateRef = firestore().collection(INTEGRATION_UPDATES_COLLECTION).doc(processId)
+        const updateSnapshot = await transaction.get(updateRef)
 
         const changes = Array.isArray(proposal.changes) ? proposal.changes : []
         // Alguem editou o processo depois da sugestao: nao sobrescreve (a proxima consulta gera proposta nova).
@@ -66,6 +70,8 @@ export function createNextShippingProposals({ db, serverTimestamp = () => FieldV
           updatedByName: actor.name,
           updatedAt: serverTimestamp(),
         })
+        // Aplicado por um admin: o Hub volta a poder atualizar estes campos, tomando o valor gravado como referencia.
+        stageLastAppliedRebaseline({ transaction, updateRef, snapshot: updateSnapshot, processId, update })
         transaction.update(proposalRef, {
           status: 'applied',
           appliedById: actor.uid,
