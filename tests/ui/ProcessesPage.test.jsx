@@ -183,6 +183,7 @@ vi.mock('../../src/utils/postReceiptImages', () => ({
 
 import ProcessesPage from '../../src/pages/ProcessesPage'
 import * as exportModule from '../../src/utils/exportProcesses'
+import * as integrationUpdatesRepository from '../../src/services/integrationUpdatesRepository'
 import { getActiveProcess } from '../../src/utils/activeProcessContext'
 import { getLocalDateKey } from '../../src/features/processes/shipmentConfirmation'
 
@@ -241,6 +242,9 @@ beforeEach(() => {
   mockListProcesses.mockResolvedValue(PROCESSES)
   mockListProcessMessages.mockResolvedValue([])
   mockLoadErpReference.mockResolvedValue(null)
+  // Aviso "Atualizações": o admin consulta `integrationUpdates` ao montar; sem isto falaria com o Firestore de
+  // verdade. Espiado (e não vi.mock) porque o `erpReadOnlyGuard` conta os mocks desta suite em 18.
+  vi.spyOn(integrationUpdatesRepository, 'loadPendingIntegrationUpdates').mockResolvedValue(new Map())
 })
 
 afterEach(() => {
@@ -2477,5 +2481,130 @@ describe('ProcessesPage - exportacao repassa as flags de visibilidade por role',
     await waitFor(() => expect(exportSpy).toHaveBeenCalledTimes(1))
     expect(exportSpy.mock.calls[0][0]).toMatchObject(expected)
     expect(Object.keys(exportSpy.mock.calls[0][0])).toContain('canSeePoDetails')
+  })
+})
+
+// Aviso "Atualizações" das integrações (fatia 5): só admin consulta `integrationUpdates`. O repositório é
+// espiado (sem novo vi.mock: o `erpReadOnlyGuard` conta os mocks desta suite em 18).
+describe('ProcessesPage - aviso "Atualizações" das integrações', () => {
+  let loadSpy
+  const entry = (processId, rowCount = 2) => ({
+    processId,
+    lastAt: '2026-12-09 14:18',
+    groups: [],
+    rowCount,
+    sourceIds: ['dbcorp-hub'],
+    allApplied: true,
+  })
+
+  function setVisibility(state) {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
+    document.dispatchEvent(new Event('visibilitychange'))
+  }
+
+  beforeEach(() => {
+    loadSpy = vi.spyOn(integrationUpdatesRepository, 'loadPendingIntegrationUpdates').mockResolvedValue(new Map())
+  })
+  afterEach(() => {
+    loadSpy.mockRestore()
+    delete document.visibilityState
+  })
+
+  it.each(['user', 'logistica', 'compras', 'viewer', 'tecnico', 'faturamento'])(
+    '%s: não consulta os avisos (nem ao montar, nem ao voltar o foco) e não vê o botão',
+    async (role) => {
+      mockUseAuth.mockReturnValue({ profile: { uid: 'u-1', role } })
+      loadSpy.mockResolvedValue(new Map([['p-1', entry('p-1')]]))
+      const { container } = renderPage()
+      await waitFor(() => expect(screen.getAllByText(/PO 12345/).length).toBeGreaterThan(0))
+      setVisibility('visible')
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      expect(loadSpy).not.toHaveBeenCalled()
+      expect(container.querySelectorAll('.upd-ibtn')).toHaveLength(0)
+    }
+  )
+
+  it('admin: consulta ao montar e mostra o botão só no processo com aviso', async () => {
+    mockUseAuth.mockReturnValue({ profile: { uid: 'admin-1', role: 'admin' } })
+    loadSpy.mockResolvedValue(new Map([['p-1', entry('p-1', 2)]]))
+    const { container } = renderPage()
+    await waitFor(() => expect(screen.getAllByText(/PO 12345/).length).toBeGreaterThan(0))
+    await waitFor(() => expect(container.querySelectorAll('.upd-ibtn')).toHaveLength(1))
+    expect(loadSpy).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('button', { name: '2 atualizações de integrações' })).toBeInTheDocument()
+    // primeira carga: parado, sem gira + pulso
+    expect(container.querySelector('.upd-ibtn--fresh')).toBeNull()
+  })
+
+  it('admin: ao voltar o foco da janela reconsulta, e só o processo que PASSOU a pendente anima', async () => {
+    mockUseAuth.mockReturnValue({ profile: { uid: 'admin-1', role: 'admin' } })
+    loadSpy.mockResolvedValueOnce(new Map([['p-1', entry('p-1')]]))
+    const { container } = renderPage()
+    await waitFor(() => expect(container.querySelectorAll('.upd-ibtn')).toHaveLength(1))
+
+    loadSpy.mockResolvedValueOnce(new Map([['p-1', entry('p-1')], ['p-2', entry('p-2', 1)]]))
+    setVisibility('visible')
+    await waitFor(() => expect(container.querySelectorAll('.upd-ibtn')).toHaveLength(2))
+    expect(loadSpy).toHaveBeenCalledTimes(2)
+    const fresh = container.querySelectorAll('.upd-ibtn--fresh')
+    expect(fresh).toHaveLength(1)
+    expect(fresh[0]).toHaveAttribute('aria-label', '1 atualização de integrações')
+  })
+
+  it('admin: aba oculta não consulta', async () => {
+    mockUseAuth.mockReturnValue({ profile: { uid: 'admin-1', role: 'admin' } })
+    const { container } = renderPage()
+    await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(1))
+    setVisibility('hidden')
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(loadSpy).toHaveBeenCalledTimes(1)
+    expect(container.querySelectorAll('.upd-ibtn')).toHaveLength(0)
+  })
+
+  it('admin: erro na leitura não derruba a página nem mostra banner (só o console)', async () => {
+    mockUseAuth.mockReturnValue({ profile: { uid: 'admin-1', role: 'admin' } })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    loadSpy.mockRejectedValue(Object.assign(new Error('negado'), { code: 'permission-denied' }))
+    renderPage()
+    await waitFor(() => expect(screen.getAllByText(/PO 12345/).length).toBeGreaterThan(0))
+    await waitFor(() => expect(warn).toHaveBeenCalled())
+    expect(screen.getAllByText(/PO 67890/).length).toBeGreaterThan(0)
+    expect(screen.queryByText(/permissão/i)).not.toBeInTheDocument()
+    warn.mockRestore()
+  })
+})
+
+describe('ProcessesPage - aviso "Atualizações" com prefers-reduced-motion', () => {
+  it('admin: com movimento reduzido nenhum botão é marcado como novo, mesmo passando a pendente', async () => {
+    const original = window.matchMedia
+    window.matchMedia = (query) => ({
+      matches: query.includes('prefers-reduced-motion'),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    })
+    const spy = vi.spyOn(integrationUpdatesRepository, 'loadPendingIntegrationUpdates')
+    const base = { groups: [], rowCount: 1, sourceIds: ['dbcorp-hub'], allApplied: true, lastAt: '' }
+    spy.mockResolvedValueOnce(new Map([['p-1', { ...base, processId: 'p-1' }]]))
+    mockUseAuth.mockReturnValue({ profile: { uid: 'admin-1', role: 'admin' } })
+    const { container } = renderPage()
+    await waitFor(() => expect(container.querySelectorAll('.upd-ibtn')).toHaveLength(1))
+    spy.mockResolvedValueOnce(
+      new Map([
+        ['p-1', { ...base, processId: 'p-1' }],
+        ['p-2', { ...base, processId: 'p-2' }],
+      ])
+    )
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
+    document.dispatchEvent(new Event('visibilitychange'))
+    await waitFor(() => expect(container.querySelectorAll('.upd-ibtn')).toHaveLength(2))
+    expect(container.querySelectorAll('.upd-ibtn--fresh')).toHaveLength(0)
+    expect(container.querySelectorAll('.upd-ibtn--still')).toHaveLength(2)
+    delete document.visibilityState
+    window.matchMedia = original
   })
 })
