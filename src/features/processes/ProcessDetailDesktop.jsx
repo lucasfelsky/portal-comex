@@ -120,7 +120,7 @@ export function DetailHeaderCard({
   onCollectionStatusEditMode,
   integrationUpdates,
 }) {
-  const meta =[process.category, getProcessSubtitle(process, canSeeName).replace(/^PO:\s*/, 'PO '), process.destination]
+  const meta = [process.category, getProcessSubtitle(process, canSeeName).replace(/^PO:\s*/, 'PO '), process.destination]
     .filter(Boolean)
     .join(' · ')
   const favoriteLabel = isFavorite ? 'Desfavoritar' : 'Favoritar'

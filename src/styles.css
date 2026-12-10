@@ -29198,6 +29198,7 @@ body.ccf-kbd .mobile-bottom-nav {
 /* Pop-up: abre por hover, foco ou clique (classe upd-wrap--open). Sempre no DOM; fechado fica visibility: hidden. */
 .upd-pop {
   position: absolute;
+  line-height: 1.4;
   top: calc(100% + 14px);
   right: -4px;
   z-index: 30;
@@ -29268,13 +29269,13 @@ body.ccf-kbd .mobile-bottom-nav {
   margin: 0;
   font-family: var(--font-heading);
   font-size: 15px;
-  line-height: normal;
+  line-height: 1.4;
 }
 
 .upd-pop__head p {
   margin: 2px 0 0;
   font-size: 12px;
-  line-height: normal;
+  line-height: 1.4;
   color: var(--text-muted);
 }
 
