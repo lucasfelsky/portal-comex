@@ -35,6 +35,7 @@ async function runRound({ trigger, processId = null }) {
     notifier: createNextShippingNotifier(),
     trigger,
     processId,
+    onFailure: (failure) => logger.warn('Next Shipping: falha em um processo.', { trigger, ...failure }),
   })
   logger.info('Next Shipping processada.', { trigger, outcome: result.outcome, counts: result.counts })
   return result
