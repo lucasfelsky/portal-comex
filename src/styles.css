@@ -29684,3 +29684,192 @@ body.ccf-kbd .mobile-bottom-nav {
 .process-list > .process-swipe-row:last-child .upd-ibtn:not(.upd-ibtn--card).upd-ibtn--open .upd-mini {
   transform: none;
 }
+
+/* Aviso "Atualizações" no formulário de edição (fatia 7a, visual aprovado no mock): marcador logo abaixo de cada campo que a integração cobre (ETD, ETA, navio, viagem, DUIMP) e faixa no topo do formulário. Bloco escopado em upd-field, upd-mark, upd-banner e upd-in-draft, só tokens existentes, sem media query, sem hex e sem rgba (cores por var() e color-mix); sem animação nova (nada a reduzir). O marcador mora dentro do wrapper .erp-form-field, que no ETD/ETA fica dentro de .field: a regra global .field span (0,1,1: caixa alta, peso 700, tracking) pintaria o texto, então tudo aqui entra com 3 classes de especificidade. O destaque do campo aplicado no rascunho é uma classe no input existente (upd-in-draft), com o anel de foco preservado. O alvo de toque de 44 px vem da classe upd-field--touch / upd-banner--touch (decidida no JS por pointer: coarse). */
+.upd-field .upd-mark {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.3;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--ink-soft);
+}
+
+.upd-field .upd-mark span,
+.upd-field .upd-mark b,
+.upd-field .upd-mark s {
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.upd-field .upd-mark .upd-mark__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  padding: 2px 9px 2px 7px;
+  border: 1px solid color-mix(in srgb, var(--primary-700) 22%, transparent);
+  border-radius: var(--radius-full);
+  background: var(--primary-50);
+  color: var(--primary-700);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.upd-field .upd-mark--ask .upd-mark__pill {
+  border-color: color-mix(in srgb, var(--warning-700) 28%, transparent);
+  background: var(--warning-50);
+  color: var(--warning-700);
+}
+
+.upd-field .upd-mark--done .upd-mark__pill {
+  border-color: var(--border);
+  background: var(--neutral-50);
+  color: var(--neutral-700);
+}
+
+.upd-field .upd-mark .upd-mark__was,
+.upd-field .upd-mark .upd-mark__why {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.upd-field .upd-mark .upd-mark__was s {
+  text-decoration-color: color-mix(in srgb, var(--danger) 60%, transparent);
+}
+
+.upd-field .upd-mark .upd-mark__was b {
+  font-weight: 700;
+}
+
+.upd-field .upd-mark .upd-mark__why {
+  flex-basis: 100%;
+}
+
+.upd-field .upd-mark .upd-mark__btn {
+  padding: 2px 5px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 800;
+  letter-spacing: normal;
+  text-decoration: underline;
+  text-transform: none;
+  cursor: pointer;
+}
+
+.upd-field .upd-mark .upd-mark__btn:hover {
+  background: color-mix(in srgb, var(--focus-ring) 8%, transparent);
+}
+
+.upd-field .upd-mark .upd-mark__btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.upd-field--touch .upd-mark .upd-mark__btn {
+  display: inline-flex;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+}
+
+/* Campo com o valor do Hub aplicado no rascunho (ainda não salvo): mesma ideia do mock (.ef-in.draft). */
+.text-input.upd-in-draft {
+  border-color: var(--primary-700);
+  background: var(--primary-50);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 20%, transparent);
+}
+
+.text-input.upd-in-draft:focus {
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 1px var(--focus-ring);
+}
+
+/* Faixa no topo do formulário. */
+.upd-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--primary-700) 25%, transparent);
+  border-radius: 14px;
+  background: var(--primary-50);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.upd-banner:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.upd-banner--ok {
+  border-color: var(--border);
+  background: var(--surface-alt);
+  color: var(--ink-soft);
+}
+
+.upd-banner__text {
+  flex: 1;
+  min-width: 200px;
+}
+
+.upd-banner b {
+  font-weight: 800;
+}
+
+.upd-banner__link {
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--link-color);
+  font: inherit;
+  font-weight: 800;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.upd-banner__link:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--primary-700) 10%, transparent);
+}
+
+.upd-banner__link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.upd-banner__link:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+
+.upd-banner--touch .upd-banner__link {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+}
+
+.upd-banner__msg {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--danger-700);
+  font-size: 12px;
+}
+
+/* Modal do desktop: o banner é o 1º filho da grade e tira o :first-child do 1º grupo (sem filete duplicado em cima dele). */
+.process-form--dialog .pfd-panel > .upd-banner + .form-group {
+  padding-top: 0;
+  border-top: 0;
+}

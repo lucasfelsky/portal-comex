@@ -9,7 +9,8 @@ import {
   isLegacyParameterizedWithoutDate,
 } from './arrivalCustoms'
 import { getFieldA11yProps, getFieldErrorId } from '../../utils/fieldErrors'
-import ErpFormFieldHint from './ErpFormFieldHint'
+import { IntegrationFieldMark } from '../integrationUpdates/IntegrationFormMarks'
+import { integrationInputClass } from '../integrationUpdates/integrationFormModel'
 import PendingFieldHint from './PendingFieldHint'
 import { usePendingAttrs } from './processFormContext'
 
@@ -25,12 +26,15 @@ import { usePendingAttrs } from './processFormContext'
 // em linha cheia. As condicoes de exibicao de cada campo NAO mudam.
 // `erpHints` (opcional, so' admin em edicao): avisos "ERP" do formulario
 // (`buildErpFormHints`). Sem ele o DOM e' o de sempre.
+// `integrationMarks` (opcional, so' admin em edicao; fatia 7a): marcadores "Atualizacoes" do numero e do registro da
+// DUIMP no lugar do chip ERP desses campos (`useIntegrationFormMarks`).
 export default function ProcessCustomsFields({
   draft,
   onDraftChange,
   channelOptions,
   errors = {},
   erpHints = null,
+  integrationMarks = null,
 }) {
   const erpActive = Boolean(erpHints)
   const pending = usePendingAttrs()
@@ -51,18 +55,24 @@ export default function ProcessCustomsFields({
       <h4 className="form-group__title">Liberação (DUIMP)</h4>
 
       <div className="form-grid">
-        <ErpFormFieldHint active={erpActive} hint={erpHints?.fields?.duimpNumber} onDraftChange={onDraftChange}>
+        <IntegrationFieldMark
+          marks={integrationMarks}
+          field="duimpNumber"
+          erpActive={erpActive}
+          erpHint={erpHints?.fields?.duimpNumber}
+          onDraftChange={onDraftChange}
+        >
           <label className="field" {...pending('duimpNumber')}>
             <span>Nº da DUIMP</span>
             <input
-              className="text-input text-input--mono"
+              className={`text-input text-input--mono${integrationInputClass(integrationMarks, 'duimpNumber')}`}
               type="text"
               value={draft.duimpNumber}
               onChange={(event) => onDraftChange('duimpNumber', event.target.value)}
             />
             <PendingFieldHint field="duimpNumber" />
           </label>
-        </ErpFormFieldHint>
+        </IntegrationFieldMark>
 
         {hasParameterization ? (
           <label className="field" {...pending('parameterizationChannel')}>
@@ -83,15 +93,17 @@ export default function ProcessCustomsFields({
       </div>
 
       <div className="form-grid">
-        <ErpFormFieldHint
-          active={erpActive}
-          hint={erpHints?.fields?.duimpRegisteredAt}
+        <IntegrationFieldMark
+          marks={integrationMarks}
+          field="duimpRegisteredAt"
+          erpActive={erpActive}
+          erpHint={erpHints?.fields?.duimpRegisteredAt}
           onDraftChange={onDraftChange}
         >
           <label className="field" {...pending('duimpRegisteredAt')}>
             <span>Registro da DUIMP (data e hora)</span>
             <input
-              className="text-input"
+              className={`text-input${integrationInputClass(integrationMarks, 'duimpRegisteredAt')}`}
               type="datetime-local"
               value={draft.duimpRegisteredAt}
               onChange={(event) => onDraftChange('duimpRegisteredAt', event.target.value)}
@@ -113,7 +125,7 @@ export default function ProcessCustomsFields({
             ) : null}
             <PendingFieldHint field="duimpRegisteredAt" />
           </label>
-        </ErpFormFieldHint>
+        </IntegrationFieldMark>
 
         {hasRegistrationSignal ? (
           <label className="field" {...pending('parameterizedAt')}>

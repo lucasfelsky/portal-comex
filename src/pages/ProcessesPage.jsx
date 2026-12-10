@@ -891,6 +891,13 @@ export default function ProcessesPage() {
     [toast]
   )
 
+  // Formulario de edicao (so' admin; fatia 7a): liga os marcadores "Atualizacoes" no lugar do chip ERP dos campos que a
+  // integracao cobre. O "visto" reaproveita o handler do detalhe (tira o aviso da lista e avisa o admin).
+  const formIntegrationUpdates = useMemo(
+    () => (isAdmin ? { actor: profile, onSeen: handleIntegrationUpdatesSeen } : null),
+    [isAdmin, profile, handleIntegrationUpdatesSeen]
+  )
+
   useEffect(() => {
     latestDraftPostReceiptImagesRef.current = draft.postReceiptImages
   }, [draft.postReceiptImages])
@@ -2301,6 +2308,7 @@ export default function ProcessesPage() {
           fieldErrors={processFieldErrors}
           focusRequest={processFocusRequest}
           erpReference={formErpReference}
+          integrationUpdates={formIntegrationUpdates}
         />
       ) : null}
 

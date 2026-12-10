@@ -10,12 +10,22 @@
 import { getFieldA11yProps, getFieldErrorId } from '../../utils/fieldErrors'
 import { getHouseBlInputValue } from './houseBl.js'
 import ErpFormFieldHint from './ErpFormFieldHint'
+import { IntegrationFieldMark } from '../integrationUpdates/IntegrationFormMarks'
+import { integrationInputClass } from '../integrationUpdates/integrationFormModel'
 import PendingFieldHint from './PendingFieldHint'
 import { useProcessFormContext, usePendingAttrs } from './processFormContext'
 
 // `erpHints` (opcional, so' admin em edicao): avisos "ERP" do formulario
 // (`buildErpFormHints`). Sem ele o DOM e' o de sempre.
-export default function ProcessTransitFields({ draft, onDraftChange, errors = {}, erpHints = null }) {
+// `integrationMarks` (opcional, so' admin em edicao; fatia 7a): marcadores "Atualizacoes" de navio e viagem no lugar do
+// chip ERP desses campos (`useIntegrationFormMarks`).
+export default function ProcessTransitFields({
+  draft,
+  onDraftChange,
+  errors = {},
+  erpHints = null,
+  integrationMarks = null,
+}) {
   const erpActive = Boolean(erpHints)
   const pending = usePendingAttrs()
   // Refino F4d: no modal (desktop) o transbordo e' uma linha com switch (ProcessoForm.dc.html).
@@ -31,28 +41,36 @@ export default function ProcessTransitFields({ draft, onDraftChange, errors = {}
         <div className="form-grid">
           {isMaritime ? (
             <>
-              <ErpFormFieldHint active={erpActive} hint={erpHints?.fields?.vessel} onDraftChange={onDraftChange}>
+              <IntegrationFieldMark
+                marks={integrationMarks}
+                field="vesselName"
+                erpActive={erpActive}
+                erpHint={erpHints?.fields?.vessel}
+                onDraftChange={onDraftChange}
+              >
                 <label className="field" {...pending('vesselName')}>
                   <span>Navio</span>
                   <input
-                    className="text-input"
+                    className={`text-input${integrationInputClass(integrationMarks, 'vesselName')}`}
                     type="text"
                     value={draft.vesselName}
                     onChange={(event) => onDraftChange('vesselName', event.target.value)}
                   />
                   <PendingFieldHint field="vesselName" />
                 </label>
-              </ErpFormFieldHint>
-              <label className="field" {...pending('voyage')}>
-                <span>Viagem</span>
-                <input
-                  className="text-input text-input--mono"
-                  type="text"
-                  value={draft.voyage}
-                  onChange={(event) => onDraftChange('voyage', event.target.value)}
-                />
-                <PendingFieldHint field="voyage" />
-              </label>
+              </IntegrationFieldMark>
+              <IntegrationFieldMark marks={integrationMarks} field="voyage" onDraftChange={onDraftChange}>
+                <label className="field" {...pending('voyage')}>
+                  <span>Viagem</span>
+                  <input
+                    className={`text-input text-input--mono${integrationInputClass(integrationMarks, 'voyage')}`}
+                    type="text"
+                    value={draft.voyage}
+                    onChange={(event) => onDraftChange('voyage', event.target.value)}
+                  />
+                  <PendingFieldHint field="voyage" />
+                </label>
+              </IntegrationFieldMark>
               <label className="field">
                 <span>IMO do navio</span>
                 <input

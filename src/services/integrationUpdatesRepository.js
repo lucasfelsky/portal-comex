@@ -144,6 +144,23 @@ export async function loadIntegrationUpdate(processId) {
   return getVisibleIntegrationUpdate(normalizeIntegrationUpdate(snapshot.id ?? id, snapshot.data()))
 }
 
+// Aviso de UM processo para o formulário de edição (fatia 7a): igual a `loadIntegrationUpdate`, mas NÃO some quando
+// o documento já foi visto (`pending === false`): os marcadores âmbar ("o Hub discorda") continuam valendo enquanto o
+// Hub discordar do Portal, e os verdes dependem de `seenUpTo`. -> aviso visível + `seenUpTo` (texto do documento, ''
+// se nunca visto) ou `null` (sem Firebase, sem documento ou sem linha visível). Erro de leitura propaga.
+export async function loadIntegrationUpdateForForm(processId) {
+  const id = typeof processId === 'string' ? processId.trim() : ''
+  if (id === '' || !isFirebaseConfigured || !firestore) return null
+
+  const snapshot = await getDoc(doc(firestore, INTEGRATION_UPDATES_COLLECTION, id))
+  if (!snapshot.exists()) return null
+  const data = snapshot.data()
+  const normalized = normalizeIntegrationUpdate(snapshot.id ?? id, data)
+  const visible = getVisibleIntegrationUpdate(normalized ? { ...normalized, pending: true } : null)
+  if (!visible) return null
+  return { ...visible, seenUpTo: cleanText(data?.seenUpTo) }
+}
+
 // "Marcar como visto": o ÚNICO update que as rules (`integrationUpdates`, fatia 2) deixam o cliente fazer.
 // O conjunto de chaves é exatamente { pending, seenUpTo, seenAt, seenById, seenByName } com `pending: false`,
 // `seenUpTo` igual ao `lastAt` do documento (trava otimista: aviso novo no meio invalida o "visto"),
