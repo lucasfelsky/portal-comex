@@ -32,6 +32,7 @@ import { getProcessStage, PROCESS_STAGES } from './processStage'
 import { getPendingFields } from './pendingFields'
 import { getFreeTimeStatus } from './arrivalCustoms'
 import { DetailHeaderCard, DetailTabs } from './ProcessDetailDesktop'
+import IntegrationUpdatesButton from '../integrationUpdates/IntegrationUpdatesButton'
 import ProcessGeneralDesktop from './ProcessGeneralDesktop'
 import { ProcessItemsDesktop, ProcessRelatedItemDesktop } from './ProcessItemsDesktop'
 import ProcessMessagesPanel from './ProcessMessagesPanel'
@@ -133,9 +134,16 @@ export default function ProcessDetailView({
   nextShippingProposal,
   onApplyNextShippingProposal,
   onDismissNextShippingProposal,
+  onIntegrationUpdatesSeen,
 }) {
   const [isConfirmDeleteOpen, setIsConfirmDeleteOpen] = useState(false)
   const [isMoreOpen, setIsMoreOpen] = useState(false)
+  // Aviso "Atualizações" (só admin, arvore desktop): cartões do resumo que acendem enquanto o pop-up do botao esta aberto.
+  const [integrationHighlight, setIntegrationHighlight] = useState([])
+  const integrationUpdates = useMemo(
+    () => ({ actor: profile, onSeen: onIntegrationUpdatesSeen, onHighlightChange: setIntegrationHighlight }),
+    [profile, onIntegrationUpdatesSeen]
+  )
   // Mobile (<=720px): Favoritar e "..." sobem pra barra do topo (nav bar do
   // iOS); no desktop ficam na toolbar abaixo do titulo, como sempre.
   const isMobileLayout = useMobileLayout()
@@ -876,6 +884,7 @@ export default function ProcessDetailView({
           onEditMode={onEditMode}
           onPostReceiptEditMode={onPostReceiptEditMode}
           onCollectionStatusEditMode={onCollectionStatusEditMode}
+          integrationUpdates={integrationUpdates}
         />
         {deleteDialog}
         <DetailTabs tabs={tabs} activeKey={effectiveTab} panelId={panelId} onChange={onDetailTabChange} />
@@ -899,6 +908,7 @@ export default function ProcessDetailView({
               poSetHint={poSetHint}
               emptyPoSetHint={emptyPoSetHint}
               etdHint={etdHint}
+              highlightedCardKeys={integrationHighlight}
               onEditMode={isAdmin ? onEditMode : undefined}
               onOpenItems={() => onDetailTabChange('items')}
               onOpenDocuments={canViewHistory ? () => onDetailTabChange('documents') : undefined}
@@ -1085,6 +1095,21 @@ export default function ProcessDetailView({
       </div>
 
       {deleteDialog}
+
+      {/* Aviso "Atualizações" (só admin; tablet e celular): linha própria acima das abas, porque a toolbar do
+          celular vira a barra de ação fixa do rodapé. O pop-up abre por toque (1º toque abre, 2º fecha, toque fora
+          fecha). Linha vazia (leitura pendente/falhou, sombra invisível) some por CSS (:empty). */}
+      {isAdmin && selectedProcess?.id ? (
+        <div className="upd-detail-row">
+          <IntegrationUpdatesButton
+            processId={selectedProcess.id}
+            process={selectedProcess}
+            actor={integrationUpdates.actor}
+            onSeen={integrationUpdates.onSeen}
+            placement="stacked"
+          />
+        </div>
+      ) : null}
 
       <div className="detail-tab-select">
         <select

@@ -62,6 +62,7 @@ vi.mock('../../src/services/postReceiptImagesStorage', () => ({
 
 import ProcessForm from '../../src/features/processes/ProcessForm'
 import ProcessesPage from '../../src/pages/ProcessesPage'
+import * as integrationUpdatesRepository from '../../src/services/integrationUpdatesRepository'
 
 // --- matchMedia controlavel (desktop >= 1041px | mobile <= 720px) -----------
 function installMatchMedia({ desktop = true, mobile = false } = {}) {
@@ -212,6 +213,10 @@ let media
 beforeEach(() => {
   media = installMatchMedia({ desktop: true, mobile: false })
   vi.clearAllMocks()
+  // Aviso 'Atualizações': o admin consulta integrationUpdates ao montar; espiado (sem vi.mock novo) para nao falar com o Firestore de verdade.
+  vi.spyOn(integrationUpdatesRepository, 'loadPendingIntegrationUpdates').mockResolvedValue(new Map())
+  // Detalhe desktop como admin: o botão 'Atualizações' lê integrationUpdates/{id}; espiado para não falar com o Firestore de verdade.
+  vi.spyOn(integrationUpdatesRepository, 'loadIntegrationUpdate').mockResolvedValue(null)
 })
 afterEach(() => {
   window.matchMedia = ORIGINAL_MATCH_MEDIA

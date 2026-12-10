@@ -12,6 +12,7 @@ import { shouldHideProcessCardSchedule, shouldHideProcessStatusBadge } from './p
 import { shouldShowContainerQuantity } from './processCategories'
 import { formatContainerCount, formatPalletCount } from '../../utils/cargoUnits'
 import { formatShortDate } from './WeeklyArrivalsCard'
+import IntegrationRowFlag, { IntegrationRowSlot } from '../integrationUpdates/IntegrationRowFlag'
 import {
   buildProcessAlerts,
   formatDate,
@@ -75,9 +76,14 @@ function ArrivalRow({
   onToggleFavorite,
   onArchiveProcess,
   isArchivedRow = false,
+  integrationUpdate = null,
+  isIntegrationFresh = false,
+  reserveIntegrationSlot = false,
   className = '',
   style,
 }) {
+  // Aviso "Atualizações" das integrações: só admin, só com pelo menos 1 linha visível (o repositório já filtra).
+  const showIntegrationFlag = Boolean(isAdmin && integrationUpdate && integrationUpdate.rowCount > 0)
   // Arquivado automatico (recebido ha 7+ dias) nao tem "Restaurar": a leitura o arquivaria de novo.
   const canArchive = isAdmin && typeof onArchiveProcess === 'function' && !item.autoArchived
   // Estrela de favorito: entra com mola (scale 0 -> 1) so ao ativar.
@@ -97,7 +103,7 @@ function ArrivalRow({
   const showContainers = shouldShowContainerQuantity(item.category) && item.containerQuantity > 0
   const showPallets = item.palletQuantity > 0
 
-  const rowClass = `chg-row${isSelected ? ' chg-row--selected' : ''}${className ? ` ${className}` : ''}`
+  const rowClass = `chg-row${isSelected ? ' chg-row--selected' : ''}${className ? ` ${className}` : ''}${showIntegrationFlag && isIntegrationFresh ? ' upd-row--fresh' : ''}`
 
   return (
     <article
@@ -167,6 +173,11 @@ function ArrivalRow({
       ) : null}
 
       <div className="chg-row__actions" onClick={(event) => event.stopPropagation()}>
+        {showIntegrationFlag ? (
+          <IntegrationRowFlag entry={integrationUpdate} isFresh={isIntegrationFresh} />
+        ) : reserveIntegrationSlot ? (
+          <IntegrationRowSlot />
+        ) : null}
         {onToggleFavorite ? (
           <button
             type="button"
@@ -244,6 +255,9 @@ export default function ProcessListDesktop({
   canViewArchived,
   isShowingArchived,
   onToggleArchived,
+  // Aviso "Atualizações" (só admin): Map<processId, aviso> e Set dos ids que passaram a pendente na última leitura.
+  integrationUpdatesByProcessId,
+  integrationFreshIds,
 }) {
   const uid = useId()
   const ids = {
@@ -264,6 +278,13 @@ export default function ProcessListDesktop({
   else if (isShowingArchived) eyebrow = `${archivedCount} ${archivedCount === 1 ? 'processo arquivado' : 'processos arquivados'}`
   else eyebrow = `${total} ${total === 1 ? 'processo ativo' : 'processos ativos'} · ordem por ETA`
 
+  // Aviso "Atualizações": se ao menos uma linha da fila ativa tem o botão, as demais reservam o mesmo espaço
+  // (slot vazio) para as colunas de datas continuarem alinhadas. Sem nenhum aviso visível: nada muda.
+  const hasIntegrationFlagInList =
+    Boolean(isAdmin) &&
+    !isShowingArchived &&
+    filteredProcesses.some((item) => (integrationUpdatesByProcessId?.get(item.id)?.rowCount ?? 0) > 0)
+
   const renderRow = (item, archivedRow = false) => (
     <ArrivalRow
       key={item.id}
@@ -276,6 +297,11 @@ export default function ProcessListDesktop({
       onToggleFavorite={archivedRow ? undefined : onToggleFavorite}
       onArchiveProcess={onArchiveProcess}
       isArchivedRow={archivedRow}
+      integrationUpdate={
+        isAdmin && !archivedRow ? (integrationUpdatesByProcessId?.get(item.id) ?? null) : null
+      }
+      isIntegrationFresh={Boolean(integrationFreshIds?.has(item.id))}
+      reserveIntegrationSlot={hasIntegrationFlagInList && !archivedRow}
     />
   )
 

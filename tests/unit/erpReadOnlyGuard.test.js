@@ -460,11 +460,42 @@ describe('erpReadOnlyGuard - escrita da referencia (PR 3)', () => {
     expect(text).not.toContain('`processes')
   })
 
-  it('nenhuma function (functions/src) cita erpSnapshots nem erpProcessHints', () => {
-    const files = walk(path.resolve(ROOT, 'functions/src')).filter((file) => file.endsWith('.js'))
+  // Excecao NOMINAL (aviso "Atualizacoes", fatia 3): so' o adaptador do store do Hub le o vinculo processo <-> itens
+  // (`erpProcessHints`), SOMENTE leitura. `erpSnapshots` continua proibido em todos os arquivos, sem excecao.
+  const PROCESS_LINKS_READER = 'functions/src/erp/fupHubStore.js'
+  const functionFiles = () => walk(path.resolve(ROOT, 'functions/src')).filter((file) => file.endsWith('.js'))
+  const relative = (file) => path.relative(ROOT, file).split(path.sep).join('/')
+
+  it('nenhuma function (functions/src) cita erpSnapshots; erpProcessHints so no store do Hub (excecao nominal)', () => {
+    const files = functionFiles()
     expect(files.length).toBeGreaterThan(5)
-    const offenders = files.filter((file) => /erpSnapshots|erpProcessHints/.test(fs.readFileSync(file, 'utf8')))
-    expect(offenders.map((file) => path.basename(file))).toEqual([])
+    const snapshots = files.filter((file) => /erpSnapshots/.test(fs.readFileSync(file, 'utf8')))
+    expect(snapshots.map(relative)).toEqual([])
+    const hints = files.filter((file) => /erpProcessHints/.test(fs.readFileSync(file, 'utf8')))
+    expect(hints.map(relative)).toEqual([PROCESS_LINKS_READER])
+  })
+
+  it('a excecao e so leitura: o store cita erpProcessHints uma unica vez (constante) e so em .select(...).get()', () => {
+    const code = stripCommentsRegex(fs.readFileSync(path.resolve(ROOT, PROCESS_LINKS_READER), 'utf8'))
+    expect(code.match(/erpProcessHints/g)).toHaveLength(1)
+    expect(code).toMatch(/const PROCESS_LINKS_COLLECTION = 'erpProcessHints'/)
+    const uses = code.split('PROCESS_LINKS_COLLECTION').slice(1)
+    // 1 declaracao + 1 uso: `.collection(CONST).select(...).get()`; nada de .set/.update/.delete/batch/transacao.
+    expect(code.match(/PROCESS_LINKS_COLLECTION/g)).toHaveLength(2)
+    expect(uses[1]).toMatch(/^\)\s*\.select\([^)]*\)\s*\.get\(\)/)
+    const readerBody = code.slice(code.indexOf('async readProcessLinks'), code.indexOf('async applyProcessUpdate'))
+    expect(readerBody.length).toBeGreaterThan(50)
+    expect(readerBody.match(/\.collection\(/g)).toHaveLength(1)
+    expect(readerBody).not.toMatch(/\.doc\(|\.update\(|\.delete\(|\.create\(|batch|runTransaction|FieldValue/)
+    // `.set(`/`.add(` so' em estruturas locais (Map `links`, Set `ids`), nunca sobre referencia do Firestore.
+    for (const match of readerBody.matchAll(/(\w+)\.(?:set|add)\(/g)) expect(['links', 'ids']).toContain(match[1])
+  })
+
+  it('nenhum outro arquivo de functions/src referencia o vinculo (a guarda continua valendo para o resto)', () => {
+    const others = functionFiles().filter((file) => relative(file) !== PROCESS_LINKS_READER)
+    expect(others.length).toBeGreaterThan(5)
+    const offenders = others.filter((file) => /erpSnapshots|erpProcessHints/.test(fs.readFileSync(file, 'utf8')))
+    expect(offenders.map(relative)).toEqual([])
   })
 
   it('o modal recebe a gravacao por callback injetado (onSaveReference) e nao importa o servico', () => {

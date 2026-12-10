@@ -72,6 +72,8 @@ describe('loadFupHubMeta', () => {
     expect(meta).toEqual({
       asOf: '',
       lastGoodAsOf: '',
+      hubSyncedAt: '',
+      lastGoodHubSyncedAt: '',
       hubStatus: '',
       hubReason: '',
       hubItemCount: null,
@@ -91,6 +93,8 @@ describe('loadFupHubMeta', () => {
       metaSnapshot({
         asOf: '2099-01-15 08:57:03',
         lastGoodAsOf: ' 2099-01-14 12:30:00 ',
+        hubSyncedAt: '2099-01-15 09:03:10',
+        lastGoodHubSyncedAt: ' 2099-01-15 09:03:10 ',
         hubStatus: 'ok',
         hubReason: '',
         hubItemCount: 12,
@@ -106,6 +110,8 @@ describe('loadFupHubMeta', () => {
     expect(await loadFupHubMeta()).toEqual({
       asOf: '2099-01-15 08:57:03',
       lastGoodAsOf: '2099-01-14 12:30:00',
+      hubSyncedAt: '2099-01-15 09:03:10',
+      lastGoodHubSyncedAt: '2099-01-15 09:03:10',
       hubStatus: 'ok',
       hubReason: '',
       hubItemCount: 12,
@@ -124,6 +130,8 @@ describe('loadFupHubMeta', () => {
       metaSnapshot({
         asOf: 20990115,
         lastGoodAsOf: { x: 1 },
+        hubSyncedAt: 20990115,
+        lastGoodHubSyncedAt: { x: 1 },
         hubStatus: 'erro',
         hubReason: mojibake('falha na conexão com o servidor'),
         hubItemCount: '12',
@@ -135,6 +143,8 @@ describe('loadFupHubMeta', () => {
     const meta = await loadFupHubMeta()
     expect(meta.asOf).toBe('')
     expect(meta.lastGoodAsOf).toBe('')
+    expect(meta.hubSyncedAt).toBe('')
+    expect(meta.lastGoodHubSyncedAt).toBe('')
     expect(meta.hubReason).toBe('falha na conexão com o servidor')
     expect(meta.hubItemCount).toBeNull()
     expect(meta.activeCount).toBeNull()
@@ -271,7 +281,9 @@ describe('loadFupPlanilhaRows', () => {
 
 describe('refreshFupHubNow', () => {
   it('chama a callable refreshFupFromHub com timeout longo e SEM forceDrop por padrao', async () => {
-    callableMock.mockResolvedValue({ data: { outcome: 'gravado', asOf: '2099-01-15 08:57:03', counts: { read: 3 } } })
+    callableMock.mockResolvedValue({
+      data: { outcome: 'gravado', asOf: '2099-01-15 08:57:03', dataAsOf: '2099-01-15 08:58:30', counts: { read: 3 } },
+    })
     const { refreshFupHubNow, FUP_HUB_REFRESH_CALLABLE_TIMEOUT_MS } = await loadRepository()
     const result = await refreshFupHubNow()
 
@@ -279,7 +291,12 @@ describe('refreshFupHubNow', () => {
     expect(FUP_HUB_REFRESH_CALLABLE_TIMEOUT_MS).toBeGreaterThan(120000)
     expect(callableMock).toHaveBeenCalledTimes(1)
     expect(callableMock).toHaveBeenCalledWith({})
-    expect(result).toEqual({ outcome: 'gravado', asOf: '2099-01-15 08:57:03', counts: { read: 3 } })
+    expect(result).toEqual({
+      outcome: 'gravado',
+      asOf: '2099-01-15 08:57:03',
+      dataAsOf: '2099-01-15 08:58:30',
+      counts: { read: 3 },
+    })
   })
 
   it('forceDrop so e enviado quando for exatamente true; force idem', async () => {
@@ -295,11 +312,11 @@ describe('refreshFupHubNow', () => {
     }
   })
 
-  it('resposta vazia ou malformada vira { outcome: "", asOf: "", counts: null }', async () => {
+  it('resposta vazia ou malformada vira { outcome: "", asOf: "", dataAsOf: "", counts: null }', async () => {
     const { refreshFupHubNow } = await loadRepository()
-    for (const response of [undefined, null, {}, { data: null }, { data: { outcome: 7, asOf: 8, counts: 'x' } }]) {
+    for (const response of [undefined, null, {}, { data: null }, { data: { outcome: 7, asOf: 8, dataAsOf: 9, counts: 'x' } }]) {
       callableMock.mockResolvedValueOnce(response)
-      expect(await refreshFupHubNow()).toEqual({ outcome: '', asOf: '', counts: null })
+      expect(await refreshFupHubNow()).toEqual({ outcome: '', asOf: '', dataAsOf: '', counts: null })
     }
   })
 

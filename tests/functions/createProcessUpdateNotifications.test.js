@@ -30,6 +30,9 @@ vi.mock('firebase-functions/logger', () => mocks.firebaseLogger())
 vi.mock('nodemailer', () => mocks.nodemailer())
 
 const { createProcessUpdateNotifications } = await import('../../functions/index.js')
+const { applyIntegrationChanges, INTEGRATION_ACTOR_PREFIX } = await import(
+  '../../functions/src/integrations/applyIntegrationChanges.js'
+)
 
 const PROCESS_ID = 'proc-1'
 
@@ -1873,5 +1876,102 @@ describe('rotulo do processo por destinatario (categorias restritas)', () => {
     expect(payload).toBeDefined()
     expect(payload.title).toBe('Processo atualizado: PO 9036')
     expect(payload.body).not.toContain('Cliente Sigiloso')
+  })
+})
+
+// Virada da fatia 3b (aviso "Atualizacoes"): o aplicador do Hub grava `processes/{id}` com o ator sentinela
+// `integracao:dbcorp-hub` (Admin SDK). Este trigger sai sem notificar porque nao existe perfil para esse id
+// (`getUserProfile` -> null): sem notificacao in-app, e-mail ou push "favorito atualizado" em nome de um humano.
+describe('createProcessUpdateNotifications - ator sentinela do Hub (aplicador da fatia 3b)', () => {
+  const HUB_PROCESS = {
+    ...PROCESS_BASE,
+    forwarderName: 'agente-exemplo',
+    etd: '2099-01-05',
+    eta: '2099-02-10',
+    vesselName: 'ALFA STAR',
+    voyage: 'V.999',
+    duimpNumber: '',
+    duimpRegisteredAt: '',
+    updatedById: 'uid-humano',
+    updatedByName: 'Pessoa Exemplo',
+  }
+
+  // Roda o aplicador REAL (db falso em memoria) e devolve { before, after } como o Firestore entregaria ao trigger.
+  async function applyHubValues(values) {
+    const path = `processes/${PROCESS_ID}`
+    const store = new Map([[path, structuredClone(HUB_PROCESS)]])
+    const db = {
+      collection: (name) => ({ doc: (id) => ({ path: `${name}/${id}` }) }),
+      async runTransaction(callback) {
+        const staged = []
+        const transaction = {
+          get: async (ref) => ({ exists: store.has(ref.path), data: () => structuredClone(store.get(ref.path)) }),
+          update: (ref, patch) => staged.push({ path: ref.path, data: { ...store.get(ref.path), ...patch } }),
+          set: (ref, data) => staged.push({ path: ref.path, data }),
+        }
+        const result = await callback(transaction)
+        for (const entry of staged) store.set(entry.path, entry.data)
+        return result
+      },
+    }
+    await applyIntegrationChanges({
+      db,
+      sourceId: 'dbcorp-hub',
+      processId: PROCESS_ID,
+      values,
+      at: '2099-01-15 08:58',
+      mode: 'aplicar',
+      protectFirstContact: false, // aqui interessa a reacao do trigger a uma escrita da sentinela, nao a protecao
+      serverTimestamp: () => 'SERVER_TS',
+    })
+    return { before: HUB_PROCESS, after: store.get(path) }
+  }
+
+  const HUB_VALUES = {
+    etd: '2099-01-02',
+    eta: '2099-02-17',
+    vesselName: 'OMEGA STAR',
+    voyage: 'V.123',
+    duimpNumber: '99/123456-0',
+    duimpRegisteredAt: '2099-01-22T00:00',
+  }
+
+  it('o aplicador grava updatedById com o prefixo da sentinela e o nome curto da fonte (nunca um uid humano)', async () => {
+    const { after } = await applyHubValues(HUB_VALUES)
+    expect(after.updatedById).toBe('integracao:dbcorp-hub')
+    expect(after.updatedById.startsWith(INTEGRATION_ACTOR_PREFIX)).toBe(true)
+    expect(after.updatedById).not.toBe(HUB_PROCESS.updatedById)
+    expect(after.updatedByName).toBe('ADMB Hub')
+  })
+
+  it('update do Hub (ETA/ETD/navio/DUIMP aplicados) NAO notifica ninguem, nem admins nem favoritos', async () => {
+    setupFirestoreChain({
+      users: [
+        { id: 'admin-1', data: ADMIN_USER },
+        { id: 'fan-1', data: FAVORITER_USER },
+      ],
+    })
+    const { before, after } = await applyHubValues(HUB_VALUES)
+
+    await handler(makeEvent(before, after))
+
+    expect(mockBatch.set).not.toHaveBeenCalled()
+    expect(mockBatch.commit).not.toHaveBeenCalled()
+    expect(mockFirestoreApi.add).not.toHaveBeenCalled()
+  })
+
+  it('controle: a MESMA mudanca feita por um admin humano notifica o favorito (so a sentinela silencia)', async () => {
+    setupFirestoreChain({
+      users: [
+        { id: 'admin-1', data: ADMIN_USER },
+        { id: 'fan-1', data: FAVORITER_USER },
+      ],
+    })
+    const { before, after } = await applyHubValues({ eta: '2099-02-17', etd: '2099-01-02' })
+
+    await handler(makeEvent(before, { ...after, updatedById: 'admin-1', updatedByName: 'Admin Root' }))
+
+    expect(mockBatch.set).toHaveBeenCalledTimes(1)
+    expect(mockBatch.set.mock.calls[0][1]).toMatchObject({ type: 'favorite_process_updated', recipientUserId: 'fan-1' })
   })
 })

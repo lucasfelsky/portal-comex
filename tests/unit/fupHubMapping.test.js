@@ -3,15 +3,18 @@ import { describe, expect, it } from 'vitest'
 import { DBCORP_COLUMNS } from '../../src/features/erp/dbcorpColumns.js'
 import {
   FUP_HUB_FINANCE_COLUMNS,
+  FUP_HUB_FINGERPRINT_COLUMNS,
   FUP_HUB_OPERATIONAL_COLUMNS,
   FUP_HUB_OPERATIONAL_HUB_COLUMNS,
   FUP_HUB_SYNC_COLUMNS,
   FUP_HUB_VIEWS,
   assertExpectedColumns,
   buildFinanceSelect,
+  buildFingerprintSelect,
   buildOperationalSelect,
   buildSyncSelect,
   mapFinanceRow,
+  mapFingerprintRow,
   mapOperationalRow,
   mapSyncRow,
   normalizeBrasiliaTimestamp,
@@ -19,10 +22,12 @@ import {
 import {
   HUB_FINANCE_FIELDS,
   HUB_FINANCIAL_SENTINELS,
+  HUB_FINGERPRINT_FIELDS,
   HUB_OPERATIONAL_FIELDS,
   HUB_SYNC_FIELDS,
   HUB_SYNTHETIC_AS_OF,
   makeHubFinanceRaw,
+  makeHubFingerprintRaw,
   makeHubOperationalRaw,
   makeHubSyncRaw,
 } from '../fixtures/erp/fupHubSynthetic.js'
@@ -315,5 +320,71 @@ describe('FUP Hub - colunas divergentes', () => {
   it('lista de campos ausente ou vazia tambem diverge', () => {
     expect(() => assertExpectedColumns(undefined, FUP_HUB_SYNC_COLUMNS)).toThrow(/colunas_divergentes/)
     expect(() => assertExpectedColumns([], FUP_HUB_SYNC_COLUMNS)).toThrow(/colunas_divergentes/)
+  })
+})
+
+describe('FUP Hub - impressao digital', () => {
+  const sql = buildFingerprintSelect()
+
+  it('o SELECT e de 1 linha, sem SET, sem parametro, sem SELECT * e sem ORDER BY solto', () => {
+    expect(sql).not.toMatch(/\bSET\b/i)
+    expect(sql).not.toMatch(/\$\d/)
+    expect(sql).not.toMatch(/SELECT\s+\*/i)
+    expect(sql).toContain(`FROM ${FUP_HUB_VIEWS.operational}`)
+    expect(sql).toContain(`FROM ${FUP_HUB_VIEWS.finance}`)
+    expect(sql).not.toContain(FUP_HUB_VIEWS.sync)
+    expect(sql).toContain("string_agg(t::text, '|' ORDER BY t.item_ped_cp_id)")
+    expect(sql).not.toMatch(/::text AS (?!op_count|fin_count)/)
+    for (const name of FUP_HUB_FINGERPRINT_COLUMNS) expect(sql).toContain(` AS ${name}`)
+  })
+
+  it('contem as 28 colunas operacionais e as 19 financeiras, cruas, na ordem das listas', () => {
+    const inner = [...sql.matchAll(/SELECT ([a-z0-9_, ]+) FROM (comex\.[a-z_]+)\)/g)]
+    expect(inner).toHaveLength(4)
+    const operational = FUP_HUB_OPERATIONAL_HUB_COLUMNS.join(', ')
+    const finance = FUP_HUB_FINANCE_COLUMNS.join(', ')
+    expect(inner.map((match) => [match[1], match[2]])).toEqual([
+      [operational, FUP_HUB_VIEWS.operational],
+      [operational, FUP_HUB_VIEWS.operational],
+      [finance, FUP_HUB_VIEWS.finance],
+      [finance, FUP_HUB_VIEWS.finance],
+    ])
+  })
+
+  it('nao le nenhuma coluna fora das listas (colunas extras da view, ped_*, etd/eta textuais)', () => {
+    const allowed = new Set([...FUP_HUB_OPERATIONAL_HUB_COLUMNS, ...FUP_HUB_FINANCE_COLUMNS])
+    const inner = [...sql.matchAll(/SELECT ([a-z0-9_, ]+) FROM comex\.[a-z_]+\)/g)].map((match) => match[1])
+    expect(inner).toHaveLength(4)
+    for (const list of inner) {
+      for (const name of list.split(', ')) expect(allowed.has(name)).toBe(true)
+    }
+    expect(sql).not.toMatch(/\bped_/)
+    expect(sql).not.toMatch(/\betd\b/)
+    expect(sql).not.toMatch(/\beta\b/)
+    expect(sql).not.toMatch(/alterado_em|atualizado_em/)
+  })
+
+  it('a fixture tem exatamente as 4 colunas da impressao digital', () => {
+    expect(HUB_FINGERPRINT_FIELDS).toEqual([...FUP_HUB_FINGERPRINT_COLUMNS])
+    expect(assertExpectedColumns(HUB_FINGERPRINT_FIELDS, FUP_HUB_FINGERPRINT_COLUMNS)).toBe(true)
+  })
+
+  it('mapeia uma linha valida para op:<n>:<md5>|fin:<n>:<md5>', () => {
+    expect(mapFingerprintRow(makeHubFingerprintRaw())).toBe(`op:12:${'0'.repeat(32)}|fin:12:${'1'.repeat(32)}`)
+  })
+
+  it('tabela vazia (md5 vazio) e contagem numerica sao aceitas', () => {
+    expect(mapFingerprintRow(makeHubFingerprintRaw({ op_count: 0, op_hash: '' }))).toBe(`op:0:|fin:12:${'1'.repeat(32)}`)
+  })
+
+  it('contagem nao numerica, md5 invalido ou campo ausente viram vazio (desconhecida)', () => {
+    expect(mapFingerprintRow(makeHubFingerprintRaw({ op_count: 'doze' }))).toBe('')
+    expect(mapFingerprintRow(makeHubFingerprintRaw({ fin_count: '-1' }))).toBe('')
+    expect(mapFingerprintRow(makeHubFingerprintRaw({ op_hash: 'xyz' }))).toBe('')
+    expect(mapFingerprintRow(makeHubFingerprintRaw({ fin_hash: 'A'.repeat(32) }))).toBe('')
+    expect(mapFingerprintRow(makeHubFingerprintRaw({ fin_hash: '1'.repeat(31) }))).toBe('')
+    expect(mapFingerprintRow(makeHubFingerprintRaw({ op_hash: null }))).toBe('')
+    expect(mapFingerprintRow({ op_count: '1' })).toBe('')
+    expect(mapFingerprintRow(null)).toBe('')
   })
 })

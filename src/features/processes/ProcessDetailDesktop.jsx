@@ -7,6 +7,7 @@ import { getStatusTagClass } from './processStatusView'
 import { getProcessStage, PROCESS_STAGES } from './processStage'
 import { getProcessSubtitle, getProcessTitle } from './processLabels'
 import { isMaritimeCategory } from './processCategories'
+import IntegrationUpdatesButton from '../integrationUpdates/IntegrationUpdatesButton'
 
 // Refino visual F4c — cabecalho, timeline e abas do detalhe (Processo.dc.html),
 // arvore DESKTOP (>= 1041px). Escolhida pelo ProcessDetailView por matchMedia;
@@ -117,6 +118,7 @@ export function DetailHeaderCard({
   onEditMode,
   onPostReceiptEditMode,
   onCollectionStatusEditMode,
+  integrationUpdates,
 }) {
   const meta = [process.category, getProcessSubtitle(process, canSeeName).replace(/^PO:\s*/, 'PO '), process.destination]
     .filter(Boolean)
@@ -183,6 +185,15 @@ export function DetailHeaderCard({
             <button type="button" className="secondary-button pdv-btn" onClick={onCollectionStatusEditMode}>
               Status de coleta
             </button>
+          ) : null}
+          {isAdmin ? (
+            <IntegrationUpdatesButton
+              processId={process.id}
+              process={process}
+              actor={integrationUpdates?.actor}
+              onSeen={integrationUpdates?.onSeen}
+              onHighlightChange={integrationUpdates?.onHighlightChange}
+            />
           ) : null}
           {isAdmin ? (
             <button type="button" className="primary-button pdv-btn pdv-btn--primary" onClick={onEditMode}>

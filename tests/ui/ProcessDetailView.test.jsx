@@ -2,11 +2,17 @@
 // card de LEITURA (sem <input>/<textarea>) na aba "Processo" do detalhe,
 // visível a partir de "Coleta Agendada" (inclusive) em diante — usa
 // `isCollectionScheduledOrBeyondStatus` (módulo REAL, sem mock).
-import { afterEach, describe, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import ProcessDetailView from '../../src/features/processes/ProcessDetailView'
 import { getProcessStage } from '../../src/features/processes/processStage'
+import * as integrationUpdatesRepository from '../../src/services/integrationUpdatesRepository'
+
+// Aviso 'Atualizações': o admin no detalhe desktop lê integrationUpdates/{id}; espiado (sem vi.mock novo) para nao falar com o Firestore de verdade.
+beforeEach(() => {
+  vi.spyOn(integrationUpdatesRepository, 'loadIntegrationUpdate').mockResolvedValue(null)
+})
 
 const identRow = (pattern) => (_content, element) =>
   Boolean(element?.classList?.contains('detail-ident__row')) &&

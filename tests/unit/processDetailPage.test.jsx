@@ -60,6 +60,7 @@ vi.mock('../../src/services/postReceiptImagesStorage', () => ({
 }))
 
 import ProcessesPage from '../../src/pages/ProcessesPage'
+import * as integrationUpdatesRepository from '../../src/services/integrationUpdatesRepository'
 
 function installMatchMedia({ desktop = true, mobile = false, reduced = false } = {}) {
   const state = { desktop, mobile, reduced }
@@ -142,6 +143,10 @@ async function openDetail(container, user) {
 
 beforeEach(() => {
   installMatchMedia({ desktop: true, mobile: false })
+  // Aviso 'Atualizações': o admin consulta integrationUpdates ao montar; espiado (sem vi.mock novo) para nao falar com o Firestore de verdade.
+  vi.spyOn(integrationUpdatesRepository, 'loadPendingIntegrationUpdates').mockResolvedValue(new Map())
+  // Detalhe desktop como admin: o botão 'Atualizações' lê integrationUpdates/{id}; espiado para não falar com o Firestore de verdade.
+  vi.spyOn(integrationUpdatesRepository, 'loadIntegrationUpdate').mockResolvedValue(null)
   mockUseAuth.mockReset()
   mockListProcesses.mockReset()
   mockUseAuth.mockReturnValue({
@@ -423,5 +428,50 @@ describe('F5 - detalhe empilhado (mobile) dentro da ProcessesPage', () => {
     await openDetail(container, user)
     expect(container.querySelector('.m-stack')).toBeNull()
     expect(container.querySelector('.m-hero')).toBeNull()
+  })
+})
+// Fatia 6: "Marcar como visto" no detalhe desktop (admin) tira o aviso da Fila SEM recarregar os processos.
+describe('Fatia 6 - aviso "Atualizações": do detalhe para a Fila', () => {
+  const syntheticEntry = {
+    processId: 'p-1',
+    lastAt: '2026-12-09 14:18',
+    sourceIds: ['dbcorp-hub'],
+    rowCount: 1,
+    allApplied: true,
+    groups: [
+      {
+        source: 'dbcorp-hub',
+        at: '2026-12-09 14:18',
+        mode: 'aplicar',
+        rows: [
+          { field: 'eta', label: 'ETA', before: '2027-01-09', after: '2027-01-07', deltaDays: -2, cardKey: 'eta', status: 'aplicado', note: '' },
+        ],
+      },
+    ],
+  }
+
+  it('visto no detalhe: grava com o lastAt carregado, mostra o toast, o botão vira "Em dia" e a Fila perde o aviso ao voltar', async () => {
+    const user = userEvent.setup()
+    integrationUpdatesRepository.loadPendingIntegrationUpdates.mockResolvedValue(new Map([['p-1', { ...syntheticEntry, rowCount: 1 }]]))
+    integrationUpdatesRepository.loadIntegrationUpdate.mockResolvedValueOnce(syntheticEntry).mockResolvedValue(null)
+    const markSpy = vi.spyOn(integrationUpdatesRepository, 'markIntegrationUpdatesSeen').mockResolvedValue(undefined)
+    const { container } = renderPage()
+    await waitFor(() => expect(container.querySelectorAll('.upd-ibtn')).toHaveLength(1))
+    await openDetail(container, user)
+
+    await user.click(await screen.findByRole('button', { name: /Atualizações/ }))
+    await user.click(screen.getByRole('button', { name: /Marcar como visto/ }))
+
+    await waitFor(() =>
+      expect(markSpy).toHaveBeenCalledWith('p-1', '2026-12-09 14:18', { actor: expect.objectContaining({ uid: 'u-1', name: 'Lucas' }) })
+    )
+    expect(await screen.findByText('Atualizações marcadas como vistas.')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Em dia' })).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: 'Voltar' }))
+    await waitFor(() => expect(container.querySelectorAll('.chg-row')).toHaveLength(1))
+    expect(container.querySelectorAll('.upd-ibtn')).toHaveLength(0)
+    // a lista não foi recarregada para isso
+    expect(mockListProcesses).toHaveBeenCalledTimes(1)
   })
 })

@@ -46,11 +46,12 @@
     ]
   },
   "srcFeatures": {
-    "directories": 4,
+    "directories": 5,
     "_directories_list": [
       "admin",
       "controle",
       "erp",
+      "integrationUpdates",
       "processes"
     ]
   },
@@ -58,7 +59,7 @@
     "count": 13
   },
   "srcServices": {
-    "count": 32,
+    "count": 33,
     "_list": [
       "announcementsRepository.js",
       "auditRepository.js",
@@ -78,6 +79,7 @@
       "fcmService.js",
       "forecastSettingsRepository.js",
       "fupHubRepository.js",
+      "integrationUpdatesRepository.js",
       "itemPackagingCatalogRepository.js",
       "managedUsersRepository.js",
       "newsMediaStorage.js",
@@ -116,7 +118,7 @@
     ]
   },
   "firestore": {
-    "topLevelCollections": 26,
+    "topLevelCollections": 27,
     "subcollections": 4,
     "_topLevel_list": [
       "announcements",
@@ -136,6 +138,7 @@
       "externalNews",
       "externalNewsDlq",
       "forecastSettings",
+      "integrationUpdates",
       "news",
       "nextShippingProposals",
       "nextShippingShipments",
@@ -154,11 +157,11 @@
     ]
   },
   "tests": {
-    "totalFiles": 90,
+    "totalFiles": 91,
     "_breakdown": {
       "firebase": 6,
       "functions": 18,
-      "ui": 66
+      "ui": 67
     }
   },
   "_l26_comment": "Checks de CONTEUDO (L26, 2026-07-23). Antes o script validava so' cardinalidade e passava 9/9 enquanto 31 arquivos do vault estavam com drift. Ao atualizar qualquer bloco abaixo, atualize TAMBEM o arquivo da vault que a mensagem de erro indica.",

@@ -28901,3 +28901,805 @@ body.ccf-kbd .mobile-bottom-nav {
 .ccf-total .ccf-note b {
   white-space: nowrap;
 }
+
+
+/* Aviso "Atualizações" das integrações na Fila de chegadas (variante A do mock aprovado): botão redondo de 38 px no grupo de ações, junto de favoritar e arquivar. Bloco escopado em upd-ibtn, upd-mini e upd-row--fresh, só tokens existentes, sem media query: o movimento reduzido é tratado no JS (a página não marca "fresh" e o botão ganha upd-ibtn--still). A animação (gira + pulso) só roda com upd-ibtn--fresh. */
+
+.upd-ibtn {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-self: center;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  margin-right: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 99px;
+  background: var(--primary-50);
+  color: var(--primary-700);
+  font-family: inherit;
+  text-align: left;
+  letter-spacing: normal;
+  text-transform: none;
+  cursor: pointer;
+  transition: background-color 150ms;
+}
+
+.upd-ibtn--still .upd-mini {
+  transition: none;
+}
+
+.upd-ibtn:hover {
+  background: color-mix(in srgb, var(--primary) 12%, var(--primary-50));
+  color: var(--primary-700);
+}
+
+.upd-ibtn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.upd-ibtn svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+.upd-ibtn__dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--primary);
+  border: 2px solid var(--surface);
+  box-sizing: border-box;
+}
+
+.upd-src-dot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--c, currentColor);
+}
+
+/* Tooltip leve: fontes + contagem (aberto por JS: mouse em cima, foco por teclado ou fixado por clique/toque, classe upd-ibtn--open). */
+.upd-mini {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 10px);
+  z-index: 20;
+  display: grid;
+  gap: 3px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: var(--ink);
+  color: var(--surface);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate(-50%, -4px) scale(0.96);
+  transform-origin: 50% 0;
+  transition:
+    opacity 0.16s,
+    transform 0.24s var(--ease-spring),
+    visibility 0s 0.24s;
+}
+
+.upd-mini::before {
+  content: "";
+  position: absolute;
+  top: -4px;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--ink);
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.upd-ibtn .upd-mini span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: inherit;
+  line-height: inherit;
+}
+
+.upd-ibtn .upd-mini .upd-mini__count {
+  opacity: 0.75;
+  font-weight: 500;
+}
+
+.upd-ibtn--open .upd-mini {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0) scale(1);
+  transition-delay: 0s;
+}
+
+/* Entrada: só quando o processo passou a pendente entre duas leituras. */
+.upd-ibtn--fresh {
+  animation: upd-flag-in 0.7s var(--ease-spring) both;
+}
+
+.upd-ibtn--fresh::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 2px solid var(--primary);
+  opacity: 0;
+  animation: upd-ring 2.4s ease-out 2;
+}
+
+.upd-ibtn--fresh svg {
+  animation: upd-spin 0.9s var(--ease-spring) 0.1s 1 both;
+}
+
+.upd-row--fresh {
+  animation: upd-row-in 1.6s ease;
+}
+
+@keyframes upd-flag-in {
+  from {
+    transform: scale(0) rotate(-120deg);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes upd-ring {
+  0% {
+    opacity: 0.7;
+    transform: scale(0.7);
+  }
+  80%,
+  100% {
+    opacity: 0;
+    transform: scale(1.35);
+  }
+}
+
+@keyframes upd-spin {
+  from {
+    transform: rotate(-200deg) scale(0.6);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes upd-row-in {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 70%, transparent);
+    background-color: var(--primary-50);
+  }
+  40% {
+    box-shadow: 0 0 0 10px transparent;
+  }
+  100% {
+    box-shadow: none;
+  }
+}
+
+.upd-ibtn-slot {
+  display: block;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  margin-right: 4px;
+  pointer-events: none;
+}
+
+.chg-row:has(.upd-ibtn--open),
+.chg-row:has(.upd-ibtn:hover),
+.chg-row:has(.upd-ibtn:focus-visible) {
+  position: relative;
+  z-index: 3;
+}
+
+/* Aviso "Atualizações" no detalhe do processo (F4c desktop, variante A do mock aprovado): botão compacto com contador ao lado de "Editar processo", pop-up animado (stagger por grupo, "antes" riscado -> "agora" destacado, chip de delta, faixa "Fontes deste processo", rodapé com "Marcar como visto"), estado "Em dia" e contorno verde nos cartões do resumo. Bloco escopado em upd-wrap, upd-btn, upd-pop, upd-grp, upd-prow e upd-stat, só tokens existentes, sem media query, sem hex e sem rgba: o movimento reduzido é tratado no JS (upd-wrap--still e upd-stat--still). Reaproveita os keyframes upd-ring e upd-spin do bloco da Fila de chegadas. */
+
+.upd-wrap {
+  position: relative;
+}
+
+.upd-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 44px;
+  padding: 0 14px 0 12px;
+  border: 1px solid color-mix(in srgb, var(--primary-700) 30%, transparent);
+  border-radius: 12px;
+  background: var(--primary-50);
+  color: var(--primary-700);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: normal;
+  letter-spacing: normal;
+  text-transform: none;
+  cursor: pointer;
+  transition:
+    box-shadow 0.2s,
+    border-color 0.2s,
+    transform 0.25s var(--ease-spring);
+}
+
+.upd-btn svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+.upd-btn__spin {
+  animation: upd-spin 0.9s var(--ease-spring) 0.1s 1 both;
+}
+
+.upd-btn__n {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 99px;
+  background: var(--ink);
+  color: var(--surface);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.upd-btn::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border: 2px solid var(--primary);
+  border-radius: 15px;
+  opacity: 0;
+  pointer-events: none;
+  animation: upd-ring 2.4s ease-out 2;
+}
+
+.upd-wrap:hover .upd-btn:not(:disabled),
+.upd-wrap:focus-within .upd-btn:not(:disabled),
+.upd-wrap--open .upd-btn:not(:disabled) {
+  border-color: var(--primary-700);
+  box-shadow: var(--shadow-md);
+  transform: translateY(-1px);
+}
+
+.upd-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.upd-btn--empty {
+  border-color: var(--border);
+  background: var(--surface-alt);
+  color: var(--ink-soft);
+  cursor: default;
+}
+
+.upd-btn--empty::after {
+  display: none;
+}
+
+.upd-wrap--still .upd-btn,
+.upd-wrap--still .upd-btn::after,
+.upd-wrap--still .upd-btn__spin {
+  animation: none;
+  transition: none;
+}
+
+/* Pop-up: abre por hover, foco ou clique (classe upd-wrap--open). Sempre no DOM; fechado fica visibility: hidden. */
+.upd-pop {
+  position: absolute;
+  line-height: 1.4;
+  top: calc(100% + 14px);
+  right: -4px;
+  z-index: 30;
+  width: min(430px, 86vw);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow:
+    var(--shadow-lg),
+    0 0 0 1px color-mix(in srgb, var(--navy) 8%, transparent);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-10px) scale(0.9);
+  transform-origin: calc(100% - 64px) -10px;
+  transition:
+    opacity 0.18s ease,
+    transform 0.34s var(--ease-spring),
+    visibility 0s 0.34s;
+}
+
+/* Ponte invisível sobre o vão de 14 px entre o botão e o pop-up: ir do botão ao pop-up com o mouse não fecha. */
+.upd-pop::after {
+  content: "";
+  position: absolute;
+  top: -16px;
+  right: 0;
+  left: 0;
+  height: 16px;
+}
+
+.upd-pop::before {
+  content: "";
+  position: absolute;
+  top: -7px;
+  right: 56px;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  background: var(--primary-50);
+  box-shadow: -2px -2px 3px color-mix(in srgb, var(--navy) 5%, transparent);
+  transform: rotate(45deg);
+}
+
+.upd-wrap--open > .upd-pop {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition-delay: 0s;
+}
+
+.upd-wrap--still .upd-pop {
+  transition: none;
+}
+
+.upd-pop__in {
+  position: relative;
+  overflow: hidden;
+  border-radius: inherit;
+  background: var(--surface);
+}
+
+.upd-pop__head {
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(135deg, var(--primary-50), var(--surface));
+}
+
+.upd-pop__head h3 {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.upd-pop__head p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.upd-pop__body {
+  max-height: 340px;
+  padding: 6px 0;
+  overflow: auto;
+}
+
+.upd-grp {
+  padding: 8px 16px 4px;
+}
+
+.upd-grp__h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+.upd-grp__h time {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text-muted);
+}
+
+.upd-prow {
+  display: grid;
+  grid-template-columns: 100px 1fr;
+  align-items: start;
+  gap: 10px;
+  padding: 9px 0;
+  border-bottom: 1px dashed var(--border);
+}
+
+.upd-grp .upd-prow:last-child {
+  border-bottom: 0;
+}
+
+.upd-prow__f {
+  padding-top: 2px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+
+.upd-prow__v {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.upd-old {
+  color: var(--text-muted);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--danger) 60%, transparent);
+}
+
+.upd-arrow {
+  display: inline-flex;
+  color: var(--primary-700);
+}
+
+.upd-arrow svg {
+  width: 15px;
+  height: 15px;
+}
+
+.upd-new {
+  padding: 0 2px;
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--primary) 38%, transparent),
+    color-mix(in srgb, var(--primary) 38%, transparent)
+  );
+  background-position: 0 90%;
+  background-repeat: no-repeat;
+  background-size: 0% 55%;
+  font-weight: 800;
+}
+
+.upd-wrap--open .upd-new {
+  background-size: 100% 55%;
+  transition: background-size 0.5s ease 0.35s;
+}
+
+.upd-wrap--still .upd-new {
+  background-size: 100% 55%;
+  transition: none;
+}
+
+.upd-delta {
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: var(--warning-50);
+  color: var(--warning-700);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.upd-delta--good {
+  background: var(--success-50);
+  color: var(--success-700);
+}
+
+/* Linha "editado à mão": o valor do Portal ficou como estava; o do aviso não foi aplicado. */
+.upd-kept {
+  font-weight: 700;
+}
+
+.upd-prow__sent {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.upd-delta--held {
+  background: var(--neutral-50);
+  color: var(--neutral-700);
+}
+
+.upd-prow__note {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.upd-pop__srcs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
+}
+
+.upd-pop__srcs-title {
+  margin-right: 4px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+.upd-src-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--c) 12%, var(--surface));
+  color: color-mix(in srgb, var(--c) 70%, var(--ink));
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.upd-pop__msg {
+  margin: 0;
+  padding: 8px 16px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.upd-pop__msg--error {
+  color: var(--danger-700);
+}
+
+.upd-pop__msg--stale {
+  background: var(--warning-50);
+  color: var(--warning-700);
+}
+
+.upd-pop__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-alt);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.upd-seen-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 99px;
+  background: var(--surface);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: normal;
+  letter-spacing: normal;
+  text-transform: none;
+  cursor: pointer;
+}
+
+.upd-seen-btn svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.upd-seen-btn:hover:not(:disabled) {
+  border-color: var(--primary-700);
+  background: var(--primary-50);
+}
+
+.upd-seen-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.upd-seen-btn:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+/* Entrada escalonada: cabeçalho, grupos, fontes e rodapé sobem em sequência (--i vem do JSX). */
+.upd-pop .upd-grp,
+.upd-pop__head,
+.upd-pop__foot,
+.upd-pop__srcs {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+.upd-wrap--open > .upd-pop .upd-pop__head,
+.upd-wrap--open > .upd-pop .upd-grp,
+.upd-wrap--open > .upd-pop .upd-pop__foot,
+.upd-wrap--open > .upd-pop .upd-pop__srcs {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 0.28s ease,
+    transform 0.38s var(--ease-spring);
+  transition-delay: calc(70ms + var(--i, 0) * 70ms);
+}
+
+.upd-wrap--still .upd-pop .upd-grp,
+.upd-wrap--still .upd-pop__head,
+.upd-wrap--still .upd-pop__foot,
+.upd-wrap--still .upd-pop__srcs {
+  opacity: 1;
+  transform: none;
+  transition: none;
+}
+
+/* Cartões do resumo que o aviso alimenta, enquanto o pop-up está aberto. */
+.process-detail-view .pdv-stat.upd-stat--hl {
+  border-color: var(--primary-700);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 28%, transparent);
+  animation: upd-stat-hl 0.3s ease;
+}
+
+.process-detail-view .pdv-stat.upd-stat--still {
+  animation: none;
+}
+
+@keyframes upd-stat-hl {
+  from {
+    border-color: var(--border);
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+/* Aviso "Atualizações" no tablet e no celular (fatia 7c, decisão 3: toque abre e fecha). Bloco escopado em upd-ibtn--card, upd-detail-row e upd-wrap--stacked, só tokens existentes, sem media query, sem hex e sem rgba: a largura do pop-up e do balão vem de min(), calc() e porcentagem (nunca passam da tela), e o movimento reduzido segue no JS (upd-ibtn--still e upd-wrap--still). Cartão da lista no celular: o botão vira um ponto de 34 px no canto do cartão, antes da estrela (alvo de toque de 44 px pelo ::before, como a estrela), e o balão abre logo abaixo, ancorado à direita do cartão. */
+
+/* O balão é um span dentro de .process-item (linha do tablet) e .m-pc (cartão do celular): a regra do legado .process-item span (especificidade 0,1,1) pintaria o texto de --ink-soft e com line-height 1.5 sobre o fundo --ink (contraste de 1,9 a 3,3 para 1). Aqui o par texto/fundo e a altura de linha do balão voltam a valer (0,2,0); os spans filhos já são neutralizados por .upd-ibtn .upd-mini span (cor e linha herdadas) e a linha de contagem por .upd-mini__count. */
+.upd-ibtn .upd-mini {
+  color: var(--surface);
+  line-height: 1.4;
+}
+
+.upd-ibtn--card {
+  align-self: flex-start;
+  width: 34px;
+  height: 34px;
+  margin: -6px 0 0 auto;
+}
+
+.upd-ibtn--card::before {
+  content: "";
+  position: absolute;
+  inset: -5px;
+}
+
+.upd-ibtn--card .upd-ibtn__dot {
+  top: 3px;
+  right: 3px;
+}
+
+.upd-ibtn--card .upd-mini {
+  top: calc(100% + 6px);
+  right: -42px;
+  left: auto;
+  width: max-content;
+  max-width: min(240px, calc(100vw - 80px));
+  white-space: normal;
+  transform: translateY(-4px) scale(0.96);
+  transform-origin: calc(100% - 59px) 0;
+}
+
+.upd-ibtn--card .upd-mini::before {
+  left: auto;
+  right: 55px;
+  transform: rotate(45deg);
+}
+
+.upd-ibtn--card.upd-ibtn--open .upd-mini {
+  transform: none;
+}
+
+/* Detalhe empilhado (tablet e celular): o botão mora numa linha própria acima das abas e o pop-up se ancora à linha inteira (o wrapper deixa de ser o bloco de referência), com no máximo a largura dela. */
+.upd-detail-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin: 6px 0;
+}
+
+.upd-detail-row:empty {
+  display: none;
+}
+
+.upd-wrap--stacked {
+  position: static;
+}
+
+.upd-wrap--stacked .upd-pop {
+  right: auto;
+  left: 0;
+  width: min(430px, 100%);
+  transform-origin: 40px -10px;
+}
+
+.upd-wrap--stacked .upd-pop::before {
+  right: auto;
+  left: 28px;
+}
+
+.upd-wrap--stacked .upd-pop__body {
+  max-height: min(340px, 45vh);
+  overscroll-behavior: contain;
+}
+
+.upd-wrap--stacked .upd-prow {
+  grid-template-columns: minmax(0, 92px) minmax(0, 1fr);
+}
+
+.upd-wrap--stacked .upd-pop__foot {
+  flex-wrap: wrap;
+}
+
+.upd-wrap--stacked .upd-seen-btn {
+  min-height: 44px;
+  padding: 0 16px;
+}
+
+/* Linha do tablet (arvore legada, .process-item): a lista (.process-list) tem overflow hidden no tablet (cantos arredondados do grupo), que cortava o balao centrado sob o botao (~5 px na direita; na ultima linha, ~45 px embaixo). O overflow fica como esta e o balao muda de lado: ancorado a direita do botao (cresce para a esquerda, nunca passa da borda direita da linha) e, so na ultima linha da lista, abre PARA CIMA, onde ha espaco (o botao fica na metade de baixo da coluna de datas). A seta acompanha (direita; embaixo na ultima linha). Fora do escopo: o cartao do celular (upd-ibtn--card) e a Fila de chegadas do computador (.chg-row), que nao usam .process-item/.upd-ibtn sem --card nesta arvore. */
+.process-item .upd-ibtn:not(.upd-ibtn--card) .upd-mini {
+  right: 0;
+  left: auto;
+  transform: translateY(-4px) scale(0.96);
+  transform-origin: calc(100% - 19px) 0;
+}
+
+.process-item .upd-ibtn:not(.upd-ibtn--card) .upd-mini::before {
+  right: 15px;
+  left: auto;
+  transform: rotate(45deg);
+}
+
+.process-item .upd-ibtn:not(.upd-ibtn--card).upd-ibtn--open .upd-mini {
+  transform: none;
+}
+
+.process-list > .process-swipe-row:last-child .upd-ibtn:not(.upd-ibtn--card) .upd-mini {
+  top: auto;
+  bottom: calc(100% + 10px);
+  transform: translateY(4px) scale(0.96);
+  transform-origin: calc(100% - 19px) 100%;
+}
+
+.process-list > .process-swipe-row:last-child .upd-ibtn:not(.upd-ibtn--card) .upd-mini::before {
+  top: auto;
+  bottom: -4px;
+}
+
+.process-list > .process-swipe-row:last-child .upd-ibtn:not(.upd-ibtn--card).upd-ibtn--open .upd-mini {
+  transform: none;
+}

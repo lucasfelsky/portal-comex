@@ -4901,6 +4901,131 @@ describeEmulator('firestore.rules (emulador)', () => {
     })
   })
 
+  // ----------------------------------------------------------------
+  // Aviso "Atualizacoes" das integracoes: `integrationUpdates/{processId}` e'
+  // gravado SO' pelo Admin SDK. Admin le; o unico update do cliente e' o
+  // "marcar como visto" (5 campos, seenUpTo == lastAt). Dados sinteticos.
+  // ----------------------------------------------------------------
+  describe('integrationUpdates (aviso das integracoes, so admin)', () => {
+    const PATH = 'integrationUpdates/proc-1'
+    const LAST_AT = '2099-01-15 09:30'
+    const baseDoc = () => ({
+      processId: 'proc-1',
+      pending: true,
+      lastAt: LAST_AT,
+      seenUpTo: null,
+      sources: ['fonte-exemplo'],
+      groups: [{ source: 'fonte-exemplo', at: LAST_AT, rows: [] }],
+    })
+    const seedDoc = () => seed((db) => setDoc(doc(db, PATH), baseDoc()))
+    const seenPayload = (overrides = {}) => ({
+      pending: false,
+      seenUpTo: LAST_AT,
+      seenAt: serverTimestamp(),
+      seenById: 'admin-1',
+      seenByName: 'Admin',
+      ...overrides,
+    })
+
+    // uid e name REAIS de cada papel (iguais aos do token), para que o payload do
+    // "visto" seja valido em tudo menos no papel. O anonimo nao tem uid/name.
+    const nonAdminRoles = () => [
+      { label: 'logistica', uid: 'log-1', name: 'Logistica', db: logistics('log-1') },
+      { label: 'user', uid: 'user-1', name: 'Usuario Teste', db: approvedUser('user-1') },
+      { label: 'compras', uid: 'compras-1', name: 'Compras Teste', db: approvedUser('compras-1', { role: 'compras', name: 'Compras Teste' }) },
+      { label: 'viewer', uid: 'viewer-1', name: 'Viewer Teste', db: approvedUser('viewer-1', { role: 'viewer', name: 'Viewer Teste' }) },
+      { label: 'tecnico', uid: 'tecnico-1', name: 'Tecnico Teste', db: approvedUser('tecnico-1', { role: 'tecnico', name: 'Tecnico Teste' }) },
+      { label: 'faturamento', uid: 'fat-1', name: 'Faturamento Teste', db: approvedUser('fat-1', { role: 'faturamento', name: 'Faturamento Teste' }) },
+    ]
+    const nonAdmins = () => [
+      ...nonAdminRoles().map(({ label, db }) => [label, db]),
+      ['anonimo', anon()],
+    ]
+
+    it('integration-updates: admin le o documento e lista a colecao (inclusive pending == true)', async () => {
+      await seedDoc()
+      const db = admin()
+      await assertSucceeds(getDoc(doc(db, PATH)))
+      await assertSucceeds(getDocs(collection(db, 'integrationUpdates')))
+      await assertSucceeds(getDocs(query(collection(db, 'integrationUpdates'), where('pending', '==', true))))
+    })
+
+    it('integration-updates: logistica, user, compras, viewer, tecnico, faturamento e anonimo nao leem nem listam', async () => {
+      await seedDoc()
+      for (const [, db] of nonAdmins()) {
+        await assertFails(getDoc(doc(db, PATH)))
+        await assertFails(getDocs(collection(db, 'integrationUpdates')))
+        await assertFails(getDocs(query(collection(db, 'integrationUpdates'), where('pending', '==', true))))
+      }
+    })
+
+    it('integration-updates: admin marca como visto com seenUpTo igual ao lastAt', async () => {
+      await seedDoc()
+      await assertSucceeds(updateDoc(doc(admin('admin-1'), PATH), seenPayload()))
+      const snapshot = await assertSucceeds(getDoc(doc(admin(), PATH)))
+      if (snapshot.data().pending !== false) throw new Error('pending deveria ser false')
+    })
+
+    it('integration-updates: seenUpTo diferente do lastAt (aviso novo no meio) e negado', async () => {
+      await seedDoc()
+      await assertFails(updateDoc(doc(admin('admin-1'), PATH), seenPayload({ seenUpTo: '2099-01-15 09:00' })))
+      await assertFails(updateDoc(doc(admin('admin-1'), PATH), seenPayload({ seenUpTo: null })))
+    })
+
+    it('integration-updates: chave extra no update e negada (hasOnly)', async () => {
+      await seedDoc()
+      await assertFails(updateDoc(doc(admin('admin-1'), PATH), seenPayload({ lastAt: '2099-02-01 10:00' })))
+      await assertFails(updateDoc(doc(admin('admin-1'), PATH), seenPayload({ groups: [] })))
+      await assertFails(updateDoc(doc(admin('admin-1'), PATH), seenPayload({ extra: 1 })))
+    })
+
+    it('integration-updates: pending true, seenAt fora do request.time e seenById/seenByName de outro sao negados', async () => {
+      await seedDoc()
+      const db = admin('admin-1')
+      await assertFails(updateDoc(doc(db, PATH), seenPayload({ pending: true })))
+      await assertFails(updateDoc(doc(db, PATH), seenPayload({ seenAt: new Date('2099-01-15T12:00:00Z') })))
+      await assertFails(updateDoc(doc(db, PATH), seenPayload({ seenById: 'admin-outro' })))
+      await assertFails(updateDoc(doc(db, PATH), seenPayload({ seenByName: 'Outro Nome' })))
+    })
+
+    it('integration-updates: nao-admin nao marca como visto, mesmo com payload valido para o seu proprio uid/name (o admin passa com a mesma montagem)', async () => {
+      for (const { uid, name, db } of nonAdminRoles()) {
+        const payload = seenPayload({ seenById: uid, seenByName: name })
+        // Prova de nao-vacuidade: o mesmo payload, vindo de um admin com esse uid/name, passa.
+        await seedDoc()
+        await assertSucceeds(updateDoc(doc(admin(uid, { name }), PATH), payload))
+        // Doc reaberto e o mesmo payload com o papel nao-admin: so o papel explica a negacao.
+        await seedDoc()
+        await assertFails(updateDoc(doc(db, PATH), payload))
+      }
+      // Anonimo: sem auth nao ha uid valido; controle extra (nega por ausencia de auth).
+      await seedDoc()
+      await assertFails(updateDoc(doc(anon(), PATH), seenPayload()))
+    })
+
+    it('integration-updates: deleteField() em campo do visto ou em lastAt e negado', async () => {
+      await seedDoc()
+      const db = admin('admin-1')
+      await assertFails(updateDoc(doc(db, PATH), seenPayload({ seenUpTo: deleteField() })))
+      await assertFails(updateDoc(doc(db, PATH), seenPayload({ seenByName: deleteField() })))
+      await assertFails(updateDoc(doc(db, PATH), seenPayload({ lastAt: deleteField() })))
+      // Controle: o payload sem deleteField() passa neste mesmo doc.
+      await assertSucceeds(updateDoc(doc(db, PATH), seenPayload()))
+    })
+
+    it('integration-updates: nenhum cliente (nem admin) cria ou apaga', async () => {
+      await seedDoc()
+      const contexts = [['admin', admin('admin-1')], ...nonAdmins()]
+      for (const [, db] of contexts) {
+        await assertFails(setDoc(doc(db, 'integrationUpdates/proc-novo'), baseDoc()))
+        await assertFails(setDoc(doc(db, PATH), baseDoc()))
+        await assertFails(deleteDoc(doc(db, PATH)))
+      }
+      const snapshot = await assertSucceeds(getDoc(doc(admin(), PATH)))
+      if (!snapshot.exists() || snapshot.data().pending !== true) throw new Error('o documento foi alterado')
+    })
+  })
+
   // D6 revista: SO' config/cargoReportRecipients esta aberto (tela /admin/relatorio-carga).
   // Validacao de shape feita por join(',') + regex por lista (rules nao iteram listas).
   describe('config/cargoReportRecipients (tela admin, D6 revista)', () => {
