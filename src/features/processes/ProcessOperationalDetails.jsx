@@ -29,6 +29,8 @@ import {
 import { isMaritimeCategory, isAirCategory, isLclDtaTransit } from './processCategories'
 import { hasReceiptDivergence } from './receiptDivergence'
 import VesselTrackingButton from './VesselTrackingButton'
+import NextShippingProposalCard from './NextShippingProposalCard'
+import NextShippingRefreshButton from './NextShippingRefreshButton'
 import { getVesselTrackingTarget } from './vesselTracking'
 import { formatContainerCount, formatPalletCount } from '../../utils/cargoUnits'
 
@@ -551,7 +553,17 @@ export function ProcessCargoDetails({
 // maritimos o BL e' uma linha so' ("House BL", leitura `houseBl || masterBl`).
 const BL_ROW_LABELS = { houseBl: 'House BL', masterBl: 'House BL', mawb: 'MAWB', hawb: 'HAWB' }
 
-export function ProcessTransitDetails({ process, showEmptyPlaceholder = false, erpHints, step = 2, placeholderStep }) {
+export function ProcessTransitDetails({
+  process,
+  showEmptyPlaceholder = false,
+  erpHints,
+  step = 2,
+  placeholderStep,
+  onRefreshNextShipping,
+  nextShippingProposal,
+  onApplyNextShippingProposal,
+  onDismissNextShippingProposal,
+}) {
   const trackingTarget = getVesselTrackingTarget(process)
   const fields = erpHints?.fields
   const houseBl = getHouseBl(process)
@@ -583,7 +595,7 @@ export function ProcessTransitDetails({ process, showEmptyPlaceholder = false, e
   const blRowHint = (field) => (blHint && blFirstFilled === field ? blHint : null)
   const houseBlRowHint = blRowHint('houseBl') ?? blRowHint('masterBl')
 
-  if (!hasTransit && !process?.transshipment && !hasErpRows) {
+  if (!hasTransit && !process?.transshipment && !hasErpRows && !nextShippingProposal) {
     return showEmptyPlaceholder ? (
       <DetailBlockPlaceholder
         title="Embarque e trânsito"
@@ -648,9 +660,15 @@ export function ProcessTransitDetails({ process, showEmptyPlaceholder = false, e
           </DetailRow>
         ) : null}
       </DetailList>
-      {trackingTarget ? (
+      <NextShippingProposalCard
+        proposal={nextShippingProposal}
+        onApply={onApplyNextShippingProposal}
+        onDismiss={onDismissNextShippingProposal}
+      />
+      {trackingTarget || typeof onRefreshNextShipping === 'function' ? (
         <div className="detail-block__actions process-transit__actions">
-          <VesselTrackingButton process={process} />
+          {trackingTarget ? <VesselTrackingButton process={process} /> : null}
+          <NextShippingRefreshButton onRefresh={onRefreshNextShipping} />
         </div>
       ) : null}
     </DetailBlock>

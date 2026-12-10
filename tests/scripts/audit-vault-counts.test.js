@@ -67,11 +67,11 @@ describe('audit-vault-counts', () => {
     expect(result.stdout).toMatch(/src\/components\/ top-level = 26/)
     expect(result.stdout).toMatch(/src\/features\/ directories = 5/)
     expect(result.stdout).toMatch(/src\/pages\/ count = 13/)
-    expect(result.stdout).toMatch(/src\/services\/ count = 32/)
+    expect(result.stdout).toMatch(/src\/services\/ count = 33/)
     expect(result.stdout).toMatch(/src\/utils\/ count = 16/)
-    expect(result.stdout).toMatch(/firestore\.rules top-level = 24/)
+    expect(result.stdout).toMatch(/firestore\.rules top-level = 27/)
     expect(result.stdout).toMatch(/firestore\.rules subcollections = 4/)
-    expect(result.stdout).toMatch(/tests\/ total = 88/)
+    expect(result.stdout).toMatch(/tests\/ total = 91/)
   })
 
   describe('detecao de drift', () => {

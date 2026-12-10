@@ -30,6 +30,12 @@ import {
   refreshFupHubNow,
   storeFupPlanilhaRows,
 } from '../services/fupHubRepository'
+import {
+  applyNextShippingProposal,
+  dismissNextShippingProposal,
+  loadNextShippingProposal,
+  refreshNextShippingNow,
+} from '../services/nextShippingRepository'
 import { createAuditEvent } from '../services/auditRepository'
 import Spinner from '../components/Spinner'
 import { setActiveProcess } from '../utils/activeProcessContext'
@@ -742,6 +748,8 @@ export default function ProcessesPage() {
   const [messagesError, setMessagesError] = useState('')
   const [processMessages, setProcessMessages] = useState([])
   const [isLoadingMessages, setIsLoadingMessages] = useState(false)
+  const [nextShippingProposal, setNextShippingProposal] = useState(null)
+  const [nextShippingReloadKey, setNextShippingReloadKey] = useState(0)
   const [isSendingMessage, setIsSendingMessage] = useState(false)
   const [deletingMessageId, setDeletingMessageId] = useState('')
   const [isImportingItems, setIsImportingItems] = useState(false)
@@ -1212,6 +1220,28 @@ export default function ProcessesPage() {
     }
   }, [selectedProcess?.id, viewMode])
 
+  // Sugestao pendente da Next Shipping para o processo aberto (so' admin). Falha de leitura nao bloqueia a tela:
+  // sem proposta visivel o admin ainda pode consultar a Next pelo botao.
+  useEffect(() => {
+    if (!isAdmin || viewMode !== 'detail' || !selectedProcess?.id) {
+      setNextShippingProposal(null)
+      return undefined
+    }
+
+    let isMounted = true
+    loadNextShippingProposal(selectedProcess.id)
+      .then((proposal) => {
+        if (isMounted) setNextShippingProposal(proposal)
+      })
+      .catch(() => {
+        if (isMounted) setNextShippingProposal(null)
+      })
+
+    return () => {
+      isMounted = false
+    }
+  }, [isAdmin, selectedProcess?.id, viewMode, nextShippingReloadKey])
+
   function handleDraftChange(field, value) {
     setDraft((current) => {
       if (field === 'category') {
@@ -1563,6 +1593,44 @@ export default function ProcessesPage() {
     setProcesses(refreshed)
     setSelectedProcessId(nextSelectedId)
     return refreshed
+  }
+
+  // "Atualizar pela Next Shipping" no processo aberto (so' admin). So' esse processo. A Next nao altera o processo:
+  // se trouxe algo novo, vira uma sugestao que aparece no card (recarregada aqui) para o admin aplicar ou ignorar.
+  async function handleRefreshNextShipping() {
+    if (!isAdmin || !selectedProcess?.id) return { outcome: '', counts: null }
+    const result = await refreshNextShippingNow({ processId: selectedProcess.id })
+    setNextShippingReloadKey((key) => key + 1)
+    return result
+  }
+
+  // Aplicar grava as datas/navio no processo (servidor, com o admin como autor) e recarrega a lista.
+  async function handleApplyNextShippingProposal() {
+    if (!isAdmin || !selectedProcess?.id || !nextShippingProposal) return
+    try {
+      await applyNextShippingProposal({ processId: selectedProcess.id, signature: nextShippingProposal.signature })
+    } catch (error) {
+      // Sugestao velha ou processo editado: recarrega a sugestao para o card nao manter botoes que vao falhar de novo.
+      setNextShippingReloadKey((key) => key + 1)
+      throw error
+    }
+    setNextShippingProposal(null)
+    try {
+      await refreshProcesses(selectedProcess.id)
+    } catch {
+      // Ja aplicado: falha ao recarregar a lista nao pode aparecer como falha de "Aplicar" (a lista atualiza no proximo acesso).
+    }
+  }
+
+  async function handleDismissNextShippingProposal() {
+    if (!isAdmin || !selectedProcess?.id || !nextShippingProposal) return
+    try {
+      await dismissNextShippingProposal({ processId: selectedProcess.id, signature: nextShippingProposal.signature })
+    } catch (error) {
+      setNextShippingReloadKey((key) => key + 1)
+      throw error
+    }
+    setNextShippingProposal(null)
   }
 
   async function handleSaveProcess() {
@@ -2393,6 +2461,10 @@ export default function ProcessesPage() {
           onDeleteProcess={handleDeleteProcess}
           onSendMessage={handleSendMessage}
           onDeleteMessage={handleDeleteMessage}
+          onRefreshNextShipping={isAdmin ? handleRefreshNextShipping : undefined}
+          nextShippingProposal={isAdmin ? nextShippingProposal : undefined}
+          onApplyNextShippingProposal={isAdmin ? handleApplyNextShippingProposal : undefined}
+          onDismissNextShippingProposal={isAdmin ? handleDismissNextShippingProposal : undefined}
           onIntegrationUpdatesSeen={isAdmin ? handleIntegrationUpdatesSeen : undefined}
         />
       ) : null}

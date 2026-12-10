@@ -591,6 +591,26 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    // Integracao Next Shipping (Cloud): gravados SO' pelas Cloud Functions (Admin SDK ignora as rules).
+    // `nextShippingSync/latest` = meta da ultima rodada; `nextShippingShipments/{processId}` = foto do
+    // embarque (status, ultimo FUP, containers, datas). Cliente nunca escreve: read so isAdmin().
+    match /nextShippingSync/{docId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /nextShippingShipments/{processId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // `nextShippingProposals/{processId}` = sugestao da Next (campos novos) que um admin aplica ou ignora.
+    // A decisao passa por Cloud Function; o cliente so' le (admin).
+    match /nextShippingProposals/{processId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
     // Aviso "Atualizacoes" das integracoes: log por processo gravado SO' pelas
     // Cloud Functions (Admin SDK ignora as rules). Cliente nunca cria nem apaga.
     // O admin so' pode "marcar como visto": hasOnly nos 5 campos do visto,

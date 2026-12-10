@@ -70,6 +70,9 @@ function getDrawerVisual(type) {
       return { icon: 'alert-triangle', tone: 'danger' }
     case 'process_daily_alerts':
       return { icon: 'alert-triangle', tone: 'warn' }
+    case 'next_shipping_update':
+      // sugestao da Next Shipping aguardando o admin aplicar ou ignorar
+      return { icon: 'nav-arrivals', tone: 'warn' }
     case 'support_ticket_resolved':
       return { icon: 'message', tone: 'ok' }
     default:
