@@ -153,11 +153,11 @@
     ]
   },
   "tests": {
-    "totalFiles": 87,
+    "totalFiles": 88,
     "_breakdown": {
       "firebase": 6,
       "functions": 17,
-      "ui": 64
+      "ui": 65
     }
   },
   "_l26_comment": "Checks de CONTEUDO (L26, 2026-07-23). Antes o script validava so' cardinalidade e passava 9/9 enquanto 31 arquivos do vault estavam com drift. Ao atualizar qualquer bloco abaixo, atualize TAMBEM o arquivo da vault que a mensagem de erro indica.",

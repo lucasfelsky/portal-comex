@@ -27,9 +27,25 @@ function formatQuantity(value) {
   return Number.isFinite(number) && value !== '' && value != null ? number.toLocaleString('pt-BR') : String(value ?? '')
 }
 
-function SummaryCard({ label, tone, value, mono, valueTone, hint, children }) {
+// Aviso "Atualizações" (pop-up aberto): contorno verde nos cartões que as linhas do aviso alimentam (`cardKey`).
+// Movimento reduzido: sem a animação de entrada (`upd-stat--still`; o CSS do bloco não usa media query).
+function prefersReducedMotion() {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+  return Boolean(window.matchMedia('(prefers-reduced-motion: reduce)')?.matches)
+}
+
+// Chaves de `cardKey` (servidor e mock) que acendem cada cartão do resumo.
+const CARD_KEYS = {
+  destination: ['porto', 'destination'],
+  etdEta: ['etdeta', 'etd', 'eta'],
+  delivery: ['prev'],
+  channel: ['canal'],
+}
+
+function SummaryCard({ label, tone, value, mono, valueTone, hint, highlighted, children }) {
+  const highlightClass = highlighted ? ` upd-stat--hl${prefersReducedMotion() ? ' upd-stat--still' : ''}` : ''
   return (
-    <div className={`pdv-stat${tone ? ` pdv-stat--${tone}` : ''}`}>
+    <div className={`pdv-stat${tone ? ` pdv-stat--${tone}` : ''}${highlightClass}`}>
       <span className="pdv-stat__label">{label}</span>
       <span className={`pdv-stat__value${mono ? ' pdv-stat__value--mono' : ''}${valueTone ? ` pdv-stat__value--${valueTone}` : ''}`}>
         {value}
@@ -101,10 +117,12 @@ export default function ProcessGeneralDesktop({
   poSetHint,
   emptyPoSetHint,
   etdHint,
+  highlightedCardKeys,
   onEditMode,
   onOpenItems,
   onOpenDocuments,
 }) {
+  const isHighlighted = (keys) => Array.isArray(highlightedCardKeys) && keys.some((key) => highlightedCardKeys.includes(key))
   const isConsolidated = process.category === 'CONSOLIDADO'
   const etaUpdated = hasUpdatedEta(process)
   const deliveryKey = getEstimatedDeliveryKey(process)
@@ -162,6 +180,7 @@ export default function ProcessGeneralDesktop({
           label={getDestinationLabel(process.category)}
           value={process.destination || '-'}
           hint={process.terminalName ? `Terminal: ${process.terminalName}` : null}
+          highlighted={isHighlighted(CARD_KEYS.destination)}
         >
           <ErpHint hint={getErpRowHint(erpHints.fields.destination, process)} />
         </SummaryCard>
@@ -177,6 +196,7 @@ export default function ProcessGeneralDesktop({
             </>
           }
           hint={etaUpdated ? `ETA original: ${short(process.etaOriginal) || EMPTY}` : null}
+          highlighted={isHighlighted(CARD_KEYS.etdEta)}
         >
           <ErpHint hint={etdHint} />
           <ErpHint hint={getErpRowHint(erpHints.fields.eta, process)} />
@@ -190,8 +210,15 @@ export default function ProcessGeneralDesktop({
               ? 'Data definida manualmente por um admin.'
               : 'Data calculada automaticamente pelo sistema.'
           }
+          highlighted={isHighlighted(CARD_KEYS.delivery)}
         />
-        <SummaryCard label="Canal" value={channel || EMPTY} valueTone={CHANNEL_TONE[channel]} hint={channelHint} />
+        <SummaryCard
+          label="Canal"
+          value={channel || EMPTY}
+          valueTone={CHANNEL_TONE[channel]}
+          hint={channelHint}
+          highlighted={isHighlighted(CARD_KEYS.channel)}
+        />
       </div>
 
       {isConsolidated && consolidatedOrders.length > 0 ? (

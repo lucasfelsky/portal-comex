@@ -22,6 +22,7 @@ vi.mock('../../src/services/processDocumentsRepository', () => ({
 }))
 
 import ProcessDetailView from '../../src/features/processes/ProcessDetailView'
+import * as integrationUpdatesRepository from '../../src/services/integrationUpdatesRepository'
 import { getTimelineStageDates } from '../../src/features/processes/ProcessDetailDesktop'
 
 // --- matchMedia controlavel (desktop >= 1041px | mobile <= 720px) -----------
@@ -138,6 +139,8 @@ function renderDetail(overrides = {}) {
 let media
 beforeEach(() => {
   media = installMatchMedia({ desktop: true, mobile: false })
+  // Aviso 'Atualizações': o admin consulta integrationUpdates ao montar o cabeçalho; espiado (sem vi.mock novo) para nao falar com o Firestore de verdade.
+  vi.spyOn(integrationUpdatesRepository, 'loadIntegrationUpdate').mockResolvedValue(null)
 })
 
 afterEach(() => {
@@ -218,11 +221,11 @@ describe('F4c - cabecalho (Processo.dc.html)', () => {
     expect(props.onEditMode).toHaveBeenCalledTimes(1)
 
     expect(screen.getByRole('button', { name: 'Mais ações' })).toBeInTheDocument()
-    // ordem do mock: favorito, Status de coleta, Editar processo, Mais acoes
+    // ordem do mock: favorito, Status de coleta, "Em dia" (aviso das integrações), Editar processo, Mais acoes
     const labels = [...container.querySelectorAll('.pdv-head__actions button')].map(
       (button) => button.getAttribute('aria-label') || button.textContent.trim()
     )
-    expect(labels).toEqual(['Favoritar', 'Status de coleta', 'Editar processo', 'Mais ações'])
+    expect(labels).toEqual(['Favoritar', 'Status de coleta', 'Em dia', 'Editar processo', 'Mais ações'])
   })
 
   it('favoritado: "Desfavoritar" com aria-pressed e fundo de destaque', () => {
@@ -291,6 +294,76 @@ describe('F4c - cabecalho (Processo.dc.html)', () => {
     const second = await screen.findByRole('alertdialog')
     await user.click(within(second).getByRole('button', { name: 'Excluir' }))
     expect(props.onDeleteProcess).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('Fatia 6 - aviso "Atualizações" no cabeçalho e destaque nos cartões', () => {
+  const entry = {
+    processId: 'p-1',
+    lastAt: '2026-12-09 14:18',
+    rowCount: 1,
+    sourceIds: ['dbcorp-hub'],
+    allApplied: true,
+    groups: [
+      {
+        source: 'dbcorp-hub',
+        at: '2026-12-09 14:18',
+        mode: 'aplicar',
+        rows: [
+          {
+            field: 'eta',
+            label: 'ETA',
+            before: '2026-10-18',
+            after: '2026-10-20',
+            deltaDays: 2,
+            cardKey: 'eta',
+            status: 'aplicado',
+            note: '',
+          },
+        ],
+      },
+    ],
+  }
+
+  it('admin sem aviso: "Em dia" desabilitado antes de "Editar processo"; consulta o doc do processo 1 vez', async () => {
+    renderDetail()
+    const button = await screen.findByRole('button', { name: 'Em dia' })
+    expect(button).toBeDisabled()
+    expect(button.getAttribute('title')).toContain('ADMB Hub')
+    expect(integrationUpdatesRepository.loadIntegrationUpdate).toHaveBeenCalledTimes(1)
+    expect(integrationUpdatesRepository.loadIntegrationUpdate).toHaveBeenCalledWith('p-1')
+    const edit = screen.getByRole('button', { name: 'Editar processo' })
+    expect(button.compareDocumentPosition(edit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('admin com aviso: botão "Atualizações" com contador; abrir o pop-up acende o cartão ETD / ETA (e só ele) e fechar apaga', async () => {
+    integrationUpdatesRepository.loadIntegrationUpdate.mockResolvedValue(entry)
+    const user = userEvent.setup()
+    const { container } = renderDetail()
+    const trigger = await screen.findByRole('button', { name: /Atualizações/ })
+    expect(trigger).toHaveTextContent('1')
+    expect(container.querySelectorAll('.pdv-stat.upd-stat--hl')).toHaveLength(0)
+    await user.click(trigger)
+    const lit = [...container.querySelectorAll('.pdv-stat.upd-stat--hl')]
+    expect(lit).toHaveLength(1)
+    expect(lit[0].querySelector('.pdv-stat__label')).toHaveTextContent('ETD / ETA')
+    await user.keyboard('{Escape}')
+    expect(container.querySelectorAll('.pdv-stat.upd-stat--hl')).toHaveLength(0)
+  })
+
+  it('nao-admin: sem botão e sem consulta', async () => {
+    renderDetail({ isAdmin: false, profile: { name: 'Ana', role: 'logistica' } })
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(screen.queryByRole('button', { name: /Atualizações|Em dia/ })).not.toBeInTheDocument()
+    expect(integrationUpdatesRepository.loadIntegrationUpdate).not.toHaveBeenCalled()
+  })
+
+  it('tablet/mobile (arvore legada): o botão não aparece nem consulta (fatia 7 decide o toque)', async () => {
+    media.setDesktop(false)
+    renderDetail()
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(screen.queryByRole('button', { name: /Atualizações|Em dia/ })).not.toBeInTheDocument()
+    expect(integrationUpdatesRepository.loadIntegrationUpdate).not.toHaveBeenCalled()
   })
 })
 
