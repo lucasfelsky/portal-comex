@@ -341,12 +341,60 @@ describe('aplicar pela Next destrava o Hub (rebaseline de integrationUpdates.las
     await apply(both.db)
     expect(both.data.get('integrationUpdates/p1').lastApplied).toEqual({ vesselName: 'MV TESTE', voyage: '12E' })
 
-    const onlyName = createFakeDb({
+    const neither = createFakeDb({
+      'processes/p1': { eta: '2099-02-01', vesselName: 'MV ANTIGO', voyage: '11W' },
+      'nextShippingProposals/p1': proposal({ eta: '2099-02-05' }, [{ field: 'eta', from: '2099-02-01', to: '2099-02-05' }]),
+    })
+    await apply(neither.db)
+    expect(neither.data.get('integrationUpdates/p1').lastApplied).toEqual({ eta: '2099-02-05' })
+  })
+
+  it('(a) proposta so com navio e viagem igual: lastApplied traz os dois (o faltante vem do processo)', async () => {
+    const { db, data } = createFakeDb({
       'processes/p1': { vesselName: '', voyage: '12E' },
       'nextShippingProposals/p1': proposal({ vesselName: 'MV TESTE' }, [{ field: 'vesselName', from: '', to: 'MV TESTE' }]),
     })
-    await apply(onlyName.db)
-    expect(onlyName.writes.some(([, path]) => path.startsWith('integrationUpdates/'))).toBe(false)
+    await apply(db)
+    expect(data.get('integrationUpdates/p1')).toEqual({ ...HUB_BASE, lastApplied: { vesselName: 'MV TESTE', voyage: '12E' } })
+
+    // Simetrico: so' a viagem muda, o navio ja' e' igual.
+    const onlyVoyage = createFakeDb({
+      'processes/p1': { vesselName: 'MV TESTE', voyage: '' },
+      'nextShippingProposals/p1': proposal({ voyage: '12E' }, [{ field: 'voyage', from: '', to: '12E' }]),
+    })
+    await apply(onlyVoyage.db)
+    expect(onlyVoyage.data.get('integrationUpdates/p1').lastApplied).toEqual({ vesselName: 'MV TESTE', voyage: '12E' })
+  })
+
+  it('par completado respeita edicao manual ja registrada na base (nao a adota como referencia)', async () => {
+    const { db, data, writes } = createFakeDb({
+      'processes/p1': { vesselName: '', voyage: '12E-manual' },
+      // Base do Hub registra outra viagem: o processo foi editado a mao depois.
+      'integrationUpdates/p1': { ...HUB_BASE, lastApplied: { voyage: '12E-hub' } },
+      'nextShippingProposals/p1': proposal({ vesselName: 'MV TESTE' }, [{ field: 'vesselName', from: '', to: 'MV TESTE' }]),
+    })
+    await apply(db)
+    expect(touchedIntegration(writes)).toBe(false)
+    expect(data.get('integrationUpdates/p1').lastApplied).toEqual({ voyage: '12E-hub' })
+  })
+
+  it('(b) depois do par completado o Hub aplica navio novo; edicao manual posterior continua travando', async () => {
+    const { db, data } = createFakeDb({
+      'processes/p1': { vesselName: '', voyage: '12E' },
+      'nextShippingProposals/p1': proposal({ vesselName: 'MV TESTE' }, [{ field: 'vesselName', from: '', to: 'MV TESTE' }]),
+    })
+    const hub = (values, at) =>
+      applyIntegrationChanges({ db, sourceId: 'dbcorp-hub', processId: 'p1', values, at, mode: 'aplicar', serverTimestamp: () => 'TS' })
+    await apply(db)
+
+    const afterNext = await hub({ vesselName: 'MV NOVO', voyage: '13E' }, '2099-02-06 09:00')
+    expect(afterNext.outcome).toBe('aplicado')
+    expect(data.get('processes/p1')).toMatchObject({ vesselName: 'MV NOVO', voyage: '13E', updatedById: 'integracao:dbcorp-hub' })
+
+    data.set('processes/p1', { ...data.get('processes/p1'), vesselName: 'MV MANUAL' })
+    const afterManual = await hub({ vesselName: 'MV OUTRO' }, '2099-02-07 09:00')
+    expect(afterManual).toMatchObject({ changes: 0, notApplied: 1 })
+    expect(data.get('processes/p1').vesselName).toBe('MV MANUAL')
   })
 
   it('(d) ignorar e proposta nao aplicada nao mexem em integrationUpdates', async () => {

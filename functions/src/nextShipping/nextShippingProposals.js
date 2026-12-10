@@ -71,7 +71,7 @@ export function createNextShippingProposals({ db, serverTimestamp = () => FieldV
           updatedAt: serverTimestamp(),
         })
         // Aplicado por um admin: o Hub volta a poder atualizar estes campos, tomando o valor gravado como referencia.
-        stageLastAppliedRebaseline({ transaction, updateRef, snapshot: updateSnapshot, processId, update })
+        stageLastAppliedRebaseline({ transaction, updateRef, snapshot: updateSnapshot, processId, update, processData: current })
         transaction.update(proposalRef, {
           status: 'applied',
           appliedById: actor.uid,
