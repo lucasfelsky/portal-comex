@@ -30,7 +30,16 @@
 //    do Hub de cada processo afetado (não só os alterados: conflito entre itens do mesmo processo é avaliado com o
 //    conjunto completo) -> `store.applyProcessUpdate` em `INTEGRATION_APPLY_MODE`. Em 'sombra' só grava o log
 //    `integrationUpdates/{processId}`, nunca `processes`. Falha aqui NÃO aborta nem muda o `outcome` (o dado do Hub já
-//    foi gravado): conta em `counts.processErrors` e fica só o código curto no meta. `sem_mudanca` nunca chega aqui.
+//    foi gravado): conta em `counts.processErrors` e fica só o código curto no meta. `sem_mudanca` só chega aqui com o marcador (4c).
+// 4c. `hookPending` (meta): o gancho só roda com item gravado, mas a rodada pode morrer entre os itens e o gancho (ou o
+//    gancho falhar): a rodada seguinte veria `rowHash` igual / impressão digital igual e pularia o aviso para sempre.
+//    Por isso o meta ganha `hookPending: true` (+ `hookPendingDataAsOf`) ANTES de gravar os itens (cobre também a morte
+//    no meio dos lotes de itens), e o meta final grava `hookPending: processErrors > 0`. Meta anterior com
+//    `hookPending === true` ou `processErrors > 0` -> o gancho REPROCESSA todos os processos vinculados com o conjunto
+//    completo de itens atuais, mesmo em `sem_mudanca` (nesse caso os itens vêm de `reader.readOperational()`, sem
+//    gravar nada nos itens). Reprocessar é idempotente: o aplicador compara com o estado atual do processo e com
+//    `diffSignatures`. Sem o marcador, nada disso roda (a leitura de todos os vínculos custa 1 leitura por hint).
+//    `shouldRunFullRound` também enxerga o marcador (ver lá).
 // Nada aqui loga ou grava valor de item em mensagem de erro/outcome: só contagens e códigos curtos. Falha de
 // leitura grava `abortDetail` = { driverCode, stage } (formato validado), nunca host, usuário, URL ou mensagem.
 
@@ -48,6 +57,9 @@ export const INTEGRATION_APPLY_MODE = 'sombra'
 export const INTEGRATION_SOURCE_ID = 'dbcorp-hub'
 // Processos gravados em paralelo (uma transação por processo): limita a duração da rodada com o lease aberto.
 export const INTEGRATION_CONCURRENCY = 8
+// Gancho pendente: intervalo mínimo entre tentativas forçadas pela consulta leve (`shouldRunFullRound`), para que um
+// erro persistente não vire 1 rodada completa por minuto. É o ritmo do Hub (5 min): nunca mais caro que antes da fatia 4.
+export const FUP_HUB_HOOK_RETRY_MS = 5 * 60 * 1000
 
 // Agenda do intradiário: a cada minuto, 07:00-18:59 pelo cron (seg-sex, Brasília); `isWithinFupHubWindow` corta
 // depois das 18:10 (cron não expressa "até 18:10" num único texto). O minuto é só uma consulta leve a `vw_fup_sync`
@@ -152,10 +164,22 @@ function processErrorCode(error) {
   return 'processo_falhou'
 }
 
+// O store tem os 2 métodos do gancho? (store mínimo de teste não tem: o gancho e o marcador `hookPending` não rodam.)
+function hasProcessHook(store) {
+  return typeof store.readProcessLinks === 'function' && typeof store.applyProcessUpdate === 'function'
+}
+
+// Meta anterior pede reprocesso: marcador gravado antes do gancho, ou falha registrada pela rodada anterior (também
+// cobre o meta gravado antes de existir o marcador).
+export function isHookPending(meta) {
+  return meta?.hookPending === true || Number(meta?.processErrors) > 0
+}
+
 // Gancho do aviso "Atualizações". Nunca lança: devolve o código do primeiro erro (ou null) e mexe só em `counts`.
 // `currentRows` = Map<itemId, row canônico> com TODOS os itens ativos da rodada (o conjunto atual do Hub).
-async function applyProcessUpdates({ store, changedIds, currentRows, at, counts }) {
-  if (typeof store.readProcessLinks !== 'function' || typeof store.applyProcessUpdate !== 'function') return null
+// `reprocessAll` (meta anterior com gancho pendente): todos os processos vinculados entram, não só os dos `changedIds`.
+async function applyProcessUpdates({ store, changedIds, currentRows, at, counts, reprocessAll = false }) {
+  if (!hasProcessHook(store)) return null
   let firstError = null
   const fail = (error) => {
     counts.processErrors += 1
@@ -169,7 +193,7 @@ async function applyProcessUpdates({ store, changedIds, currentRows, at, counts 
     affected = new Map()
     for (const [processId, itemIds] of links instanceof Map ? links : new Map()) {
       const ids = (Array.isArray(itemIds) ? itemIds : []).map(String).filter((id) => FUP_HUB_ID_PATTERN.test(id))
-      if (ids.some((id) => changed.has(id))) affected.set(processId, ids)
+      if (reprocessAll ? ids.length > 0 : ids.some((id) => changed.has(id))) affected.set(processId, ids)
     }
   } catch (error) {
     fail(error)
@@ -209,13 +233,72 @@ async function applyProcessUpdates({ store, changedIds, currentRows, at, counts 
   return firstError
 }
 
+// Reprocesso em `sem_mudanca` (nenhum item foi lido nesta rodada): o conjunto atual do Hub vem de `readOperational`
+// (mesma fonte e mesmas guardas de id/repetição da rodada completa; nada é gravado nos itens). Nunca lança.
+async function reprocessFromReader({ reader, store, at, counts }) {
+  if (!hasProcessHook(store)) return null
+  let currentRows
+  try {
+    const operational = await reader.readOperational()
+    const valid = operational.filter((row) => FUP_HUB_ID_PATTERN.test(String(row?.itemId ?? '')))
+    const index = indexById(valid, (row) => row.itemId)
+    if (valid.length === 0 || index.duplicated) {
+      counts.processErrors += 1
+      return 'itens_invalidos'
+    }
+    currentRows = index.byId
+  } catch (error) {
+    counts.processErrors += 1
+    return processErrorCode(error)
+  }
+  return applyProcessUpdates({ store, changedIds: [], currentRows, at, counts, reprocessAll: true })
+}
+
+// Carimbo de texto livre do Firestore/Hub só entra no meta se tiver o formato de data (como `abortDetail`): nunca texto livre.
+const STAMP_PATTERN = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?$/
+function safeStamp(value) {
+  return typeof value === 'string' && STAMP_PATTERN.test(value) ? value : ''
+}
+
+// Trecho do meta que fecha (ou mantém) o marcador. Gancho sem erro -> `hookPending: false`. Com erro, o marcador
+// continua e guarda o `dataAsOf` da PRIMEIRA rodada que ficou pendente (desde quando o processo está sem o aviso).
+// Histórico de falhas (o meta só guarda a última rodada): `processErrorsTotal` cumulativo (soma por rodada; só há um
+// escritor por vez, o lease), `lastProcessErrorAt` (carimbo do dado do Hub da última rodada com erro, 'YYYY-MM-DD HH:mm',
+// Brasília) e `processErrorsSince` (quando o contador passou a existir; gravado uma vez). Só contagens, códigos e carimbos.
+function hookMetaPatch({ counts, processErrorCodeValue, previousMeta, dataAsOf }) {
+  const pending = counts.processErrors > 0
+  const stamp = safeStamp(dataAsOf)
+  const since = isHookPending(previousMeta) ? safeStamp(previousMeta?.hookPendingDataAsOf) || stamp : stamp
+  const previousTotal = Number(previousMeta?.processErrorsTotal)
+  const code =
+    typeof processErrorCodeValue === 'string' && SAFE_PROCESS_ERROR.test(processErrorCodeValue)
+      ? processErrorCodeValue
+      : pending
+        ? 'processo_falhou'
+        : null
+  return {
+    processesLinked: counts.processesLinked,
+    processesUpdated: counts.processesUpdated,
+    processesConflicted: counts.processesConflicted,
+    processErrors: counts.processErrors,
+    processErrorCode: code,
+    processErrorsTotal: (Number.isFinite(previousTotal) && previousTotal > 0 ? previousTotal : 0) + counts.processErrors,
+    ...(safeStamp(previousMeta?.processErrorsSince) || !stamp ? {} : { processErrorsSince: stamp.slice(0, 16) }),
+    ...(pending && stamp ? { lastProcessErrorAt: stamp.slice(0, 16) } : {}),
+    hookPending: pending,
+    hookPendingDataAsOf: pending && since ? since : null,
+  }
+}
+
 // Rodadas que deixam o dado do Hub todo processado (itens gravados ou já iguais): só elas avançam o cache.
 const CACHE_ADVANCE_OUTCOMES = new Set(['gravado', 'sem_mudanca'])
 
 // Cache do último `hubSyncedAt` processado COM SUCESSO. Vive no módulo da função (instância quente, `maxInstances: 1`);
 // `metaLoaded` garante que o meta é lido no máximo 1x por instância (cold start).
+// `hookPending`/`hookRetryAt`: gancho do aviso pendente (ver 4c) e o instante (ms) a partir do qual a consulta leve pode
+// forçar a rodada completa para reprocessá-lo.
 export function createFupHubRoundCache() {
-  return { hubSyncedAt: '', metaLoaded: false }
+  return { hubSyncedAt: '', metaLoaded: false, hookPending: false, hookRetryAt: 0 }
 }
 
 // Consulta leve antes do lease (caminho da agenda): 1 linha de `vw_fup_sync` no mesmo `reader` da rodada completa
@@ -226,7 +309,13 @@ export function createFupHubRoundCache() {
 // completa terminar bem; ver `advanceFupHubRoundCache`). Erro na consulta leve NÃO é engolido: volta como
 // `reason: 'consulta_leve_falhou'` + código curto seguro, e a rodada completa (que reaproveita a mesma conexão ou o
 // mesmo erro de conexão) trata o `hub_falhou`/aborto como sempre.
-export async function shouldRunFullRound({ reader, store, cache }) {
+//
+// Gancho pendente (`hookPending` no meta ou `processErrors > 0`): o carimbo igual NÃO basta. Senão a atualização do Hub
+// que ficou sem o aviso esperaria o próximo dado novo do Hub (de madrugada ou da segunda-feira, fora da janela). Com o
+// marcador (visto no cold start ou deixado por uma rodada desta instância) a consulta leve devolve
+// `{ run: true, reason: 'gancho_pendente' }`, no máximo 1x a cada `FUP_HUB_HOOK_RETRY_MS` (erro persistente não vira
+// 1 rodada completa por minuto). Sem marcador nada muda: nenhuma leitura extra, cache e custo como antes.
+export async function shouldRunFullRound({ reader, store, cache, now = Date.now }) {
   let sync
   try {
     sync = await reader.readSync()
@@ -264,6 +353,15 @@ export async function shouldRunFullRound({ reader, store, cache }) {
     ) {
       cache.hubSyncedAt = meta.hubSyncedAt
     }
+    // O marcador vale mesmo com o Hub não 'ok' no meta (o gancho continua devendo): 1a tentativa imediata.
+    if (isHookPending(meta)) {
+      cache.hookPending = true
+      cache.hookRetryAt = 0
+    }
+  }
+
+  if (cache.hookPending === true && now() >= (Number(cache.hookRetryAt) || 0)) {
+    return { run: true, reason: 'gancho_pendente', hubSyncedAt }
   }
 
   if (cache.hubSyncedAt && cache.hubSyncedAt === hubSyncedAt) {
@@ -276,11 +374,24 @@ export async function shouldRunFullRound({ reader, store, cache }) {
 // chega aqui) deixam o cache como está: a próxima tentativa roda de novo. `hub_falhou` ZERA o cache: o meta passou a
 // dizer que o Hub não está ok, então mesmo que ele volte com o mesmo `hubSyncedAt` a rodada completa precisa regravar
 // o meta. Devolve true se avançou.
-export function updateFupHubRoundCache(cache, decision, result) {
+// `gravado`/`sem_mudanca` também refletem o gancho: com `counts.processErrors > 0` o meta ficou com `hookPending: true`
+// (próxima tentativa só depois de `FUP_HUB_HOOK_RETRY_MS`); sem erro o marcador cai. Os demais desfechos não mexem nele
+// (o meta também não foi tocado).
+export function updateFupHubRoundCache(cache, decision, result, now = Date.now) {
   if (result?.outcome === 'hub_falhou') {
     cache.hubSyncedAt = ''
     cache.metaLoaded = true
     return false
+  }
+  if (CACHE_ADVANCE_OUTCOMES.has(result?.outcome)) {
+    const pending = Number(result?.counts?.processErrors) > 0
+    cache.hookPending = pending
+    cache.hookRetryAt = pending ? now() + FUP_HUB_HOOK_RETRY_MS : 0
+  }
+  // Aborto (Hub/consulta fora do ar) também adia a próxima retentativa do gancho: sem isso, o marcador pendente
+  // puxaria uma rodada completa por minuto enquanto o Hub não volta.
+  if (cache.hookPending === true && String(result?.outcome ?? '').startsWith('abortado:')) {
+    cache.hookRetryAt = now() + FUP_HUB_HOOK_RETRY_MS
   }
   if (!decision?.hubSyncedAt || !CACHE_ADVANCE_OUTCOMES.has(result?.outcome)) return false
   cache.hubSyncedAt = decision.hubSyncedAt
@@ -300,6 +411,7 @@ export async function runFupHubSync({ reader, store, trigger = 'agenda', force =
 
   try {
     const meta = (await store.readMeta()) ?? {}
+    const hookWasPending = isHookPending(meta)
 
     // `hub`: o sync já lido quando a rodada do Hub estava ok - o meta passa a refletir isso (sem `hubStatus`
     // velho). Sem `hub` (não deu para ler o sync) o estado do Hub não é tocado.
@@ -352,7 +464,20 @@ export async function runFupHubSync({ reader, store, trigger = 'agenda', force =
       return abort(safeCode(error), { asOf, dataAsOf, hub: sync, error })
     }
     if (!force && fingerprint !== '' && fingerprint === meta.lastGoodFingerprint) {
+      // Gancho pendente da rodada anterior: reprocessa os vínculos mesmo sem mudança nos itens (ver 4c). Sem marcador,
+      // `hookPatch` fica vazio e o meta é o de sempre.
+      let hookPatch = {}
+      if (hookWasPending && hasProcessHook(store)) {
+        const codeValue = await reprocessFromReader({ reader, store, at: dataAsOf.slice(0, 16), counts })
+        hookPatch = hookMetaPatch({ counts, processErrorCodeValue: codeValue, previousMeta: meta, dataAsOf })
+      } else if (meta.processErrorsTotal === undefined && hasProcessHook(store)) {
+        // Primeira rodada depois do deploy do contador: cria `processErrorsTotal`/`processErrorsSince` já aqui (o relatório
+        // trata meta sem esses campos como indeterminado).
+        const { processErrorsTotal, processErrorsSince } = hookMetaPatch({ counts, processErrorCodeValue: null, previousMeta: meta, dataAsOf })
+        hookPatch = { processErrorsTotal, ...(processErrorsSince ? { processErrorsSince } : {}) }
+      }
       await store.writeMeta({
+        ...hookPatch,
         asOf,
         ...(hubSyncedAt ? { hubSyncedAt } : {}),
         lastGoodHubSyncedAt: dataAsOf,
@@ -437,6 +562,18 @@ export async function runFupHubSync({ reader, store, trigger = 'agenda', force =
       .filter(([id, state]) => state?.active === true && !operationalIndex.byId.has(id))
       .map(([id]) => id)
 
+    // Marcador do gancho ANTES de gravar os itens: se a função morrer entre os lotes de itens, entre os itens e o gancho
+    // ou durante o gancho, a rodada seguinte vê `hookPending` e reprocessa (ver 4c). Um erro aqui lança antes de
+    // qualquer item gravado: a próxima rodada simplesmente repete tudo.
+    const hookCanRun = hasProcessHook(store)
+    if (hookCanRun && itemEntries.length > 0) {
+      await store.writeMeta({
+        hookPending: true,
+        hookPendingDataAsOf:
+          (hookWasPending ? safeStamp(meta.hookPendingDataAsOf) : '') || safeStamp(dataAsOf) || null,
+      })
+    }
+
     if (itemEntries.length > 0) await store.writeItems(itemEntries)
     if (financeEntries.length > 0) await store.writeFinance(financeEntries)
     if (missing.length > 0) await store.inactivate(missing, { asOf: dataAsOf })
@@ -447,13 +584,15 @@ export async function runFupHubSync({ reader, store, trigger = 'agenda', force =
 
     // 4b. Aviso "Atualizações": só com item gravado; o dado do Hub já está salvo, então nada aqui muda o outcome.
     let processErrorCodeValue = null
-    if (itemEntries.length > 0) {
+    // Também roda (reprocessando todos os vínculos) se o meta anterior deixou o gancho pendente.
+    if (itemEntries.length > 0 || hookWasPending) {
       processErrorCodeValue = await applyProcessUpdates({
         store,
         changedIds: itemEntries.map((entry) => entry.id),
         currentRows: operationalIndex.byId,
         at: dataAsOf.slice(0, 16),
         counts,
+        reprocessAll: hookWasPending,
       })
     }
 
@@ -473,11 +612,7 @@ export async function runFupHubSync({ reader, store, trigger = 'agenda', force =
         financeWrittenCount: counts.financeWritten,
         reactivatedCount: counts.reactivated,
         discardedInvalid: counts.discardedInvalid,
-        processesLinked: counts.processesLinked,
-        processesUpdated: counts.processesUpdated,
-        processesConflicted: counts.processesConflicted,
-        processErrors: counts.processErrors,
-        processErrorCode: processErrorCodeValue,
+        ...hookMetaPatch({ counts, processErrorCodeValue, previousMeta: meta, dataAsOf }),
         outcome: 'gravado',
         trigger,
         abortDetail: null,

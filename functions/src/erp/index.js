@@ -40,6 +40,8 @@ const fupHubRoundCache = createFupHubRoundCache()
 export function resetFupHubRoundCacheForTest() {
   fupHubRoundCache.hubSyncedAt = ''
   fupHubRoundCache.metaLoaded = false
+  fupHubRoundCache.hookPending = false
+  fupHubRoundCache.hookRetryAt = 0
 }
 
 // Uma rodada: leitor novo (1 conexao) + store Admin SDK. Log so' com contagens e codigos.
@@ -69,7 +71,13 @@ async function runRound({ trigger, force, forceDrop, lightCheck = false }) {
     if (lightCheck) updateFupHubRoundCache(fupHubRoundCache, decision, result)
     if (result.outcome === 'sem_mudanca') {
       // Intradiário: a maioria das rodadas completas e' sem mudança. Uma linha curta, só com o carimbo do dado.
-      logger.info('FUP do Hub sem mudança.', { trigger, dataAsOf: result.dataAsOf })
+      // `processErrors` só aparece quando o gancho foi reprocessado e falhou (contagem; nunca valor de item).
+      const processErrors = Number(result.counts?.processErrors) || 0
+      logger.info('FUP do Hub sem mudança.', {
+        trigger,
+        dataAsOf: result.dataAsOf,
+        ...(processErrors > 0 ? { processErrors } : {}),
+      })
     } else {
       logger.info('FUP do Hub processada.', {
         trigger,
