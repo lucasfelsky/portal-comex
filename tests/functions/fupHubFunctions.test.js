@@ -147,6 +147,29 @@ describe('syncFupFromHub - execucao', () => {
     })
   })
 
+  it('rodada com falha do gancho de processos continua processada: o log leva so os contadores', async () => {
+    const counts = {
+      ...RESULT_OK.counts,
+      processesLinked: 2,
+      processesUpdated: 1,
+      processesConflicted: 0,
+      processErrors: 1,
+    }
+    runFupHubSyncMock.mockResolvedValueOnce({ ...RESULT_OK, counts })
+
+    await expect(syncFupFromHub.run({})).resolves.toBeUndefined()
+
+    expect(mockLogger.info).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ outcome: 'gravado', counts }))
+    expect(mockLogger.error).not.toHaveBeenCalled()
+    expect(mockLogger.warn).not.toHaveBeenCalled()
+    expect(everythingLogged()).not.toContain('990001')
+  })
+
+  it('a agenda e o botao manual nao injetam aplicador nem modo: o gancho vive no store (sombra por constante)', async () => {
+    await syncFupFromHub.run({})
+    expect(Object.keys(runFupHubSyncMock.mock.calls[0][0]).sort()).toEqual(['force', 'forceDrop', 'reader', 'store', 'trigger'])
+  })
+
   it('sem_mudanca, hub_falhou e em_andamento nao quebram a execucao', async () => {
     for (const outcome of ['sem_mudanca', 'hub_falhou', 'em_andamento']) {
       runFupHubSyncMock.mockResolvedValueOnce({ ...RESULT_OK, outcome })

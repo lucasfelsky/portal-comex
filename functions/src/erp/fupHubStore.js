@@ -11,8 +11,13 @@
 // docs) para que um item que volte com o mesmo conteúdo seja regravado como ativo.
 //
 // Lotes <= 400 escritas. `serverTimestamp` so' em `checkedAt` (toda rodada) e `syncedAt` (rodada que gravou).
+//
+// Aviso "Atualizacoes" (fatia 3): `readProcessLinks` LE o vinculo processo <-> itens do DBCorp, gravado pelo cliente
+// no "Importar do DBCorp" (colecao `erpProcessHints`, so' leitura aqui: nenhuma escrita nela) e `applyProcessUpdate`
+// delega ao gravador generico (`integrations/applyIntegrationChanges.js`), que em modo 'sombra' so' grava o log.
 
 import { FieldValue, getFirestore } from 'firebase-admin/firestore'
+import { applyIntegrationChanges } from '../integrations/applyIntegrationChanges.js'
 
 export const FUP_HUB_COLLECTIONS = Object.freeze({
   sync: 'erpFupSync',
@@ -22,6 +27,9 @@ export const FUP_HUB_COLLECTIONS = Object.freeze({
 
 export const FUP_HUB_META_DOC = 'latest'
 export const FUP_HUB_BATCH_SIZE = 400
+
+// Vinculo processo <-> itens (retrato da ultima importacao manual). SOMENTE LEITURA neste modulo.
+const PROCESS_LINKS_COLLECTION = 'erpProcessHints'
 
 export function createFupHubStore({ db, serverTimestamp = () => FieldValue.serverTimestamp(), now = () => Date.now() } = {}) {
   const firestore = () => db ?? getFirestore()
@@ -117,6 +125,29 @@ export function createFupHubStore({ db, serverTimestamp = () => FieldValue.serve
         operations.push((batch) => batch.set(finance.doc(id), { active: false, rowHash: null }, { merge: true }))
       }
       await commitInBatches(operations)
+    },
+
+    // Vinculo processo -> ids dos itens do DBCorp. Le so' `shipment.items` de cada hint (id do doc = id do processo).
+    // Hint sem item util nao entra no mapa; ids repetidos no mesmo hint sao descartados.
+    async readProcessLinks() {
+      const snapshot = await firestore().collection(PROCESS_LINKS_COLLECTION).select('shipment.items').get()
+      const links = new Map()
+      for (const entry of snapshot.docs ?? []) {
+        const items = entry.data()?.shipment?.items
+        if (!Array.isArray(items)) continue
+        const ids = new Set()
+        for (const item of items) {
+          const id = typeof item?.itemId === 'number' ? String(item.itemId) : typeof item?.itemId === 'string' ? item.itemId.trim() : ''
+          if (id !== '') ids.add(id)
+        }
+        if (ids.size > 0) links.set(entry.id, [...ids])
+      }
+      return links
+    },
+
+    // Aplica (ou, em 'sombra', so' registra) os valores do Hub de UM processo. -> { outcome, changes, notApplied }.
+    async applyProcessUpdate({ sourceId, processId, values, at, mode }) {
+      return applyIntegrationChanges({ db: firestore(), sourceId, processId, values, at, mode, serverTimestamp })
     },
 
     async writeMeta(patch, { synced = false } = {}) {

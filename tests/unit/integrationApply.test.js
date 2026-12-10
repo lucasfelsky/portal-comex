@@ -230,6 +230,19 @@ describe('applyIntegrationChanges - modo aplicar', () => {
     expect(updatedById).not.toBe('uid-humano')
   })
 
+  it('em modo aplicar o autor e exatamente a sentinela integracao:dbcorp-hub, mesmo com um uid real no processo, e o log fica com lastAt em texto', async () => {
+    const db = createFakeDb({ [processPath]: baseProcess({ updatedById: 'uid-real-0001', updatedByName: 'Pessoa Real' }) })
+    await run(db, { values: { eta: '2099-02-17', vesselName: 'OMEGA STAR II' } })
+    const process = db.store.get(processPath)
+    expect(process.updatedById).toBe('integracao:dbcorp-hub')
+    expect(process.updatedByName).toBe('ADMB Hub')
+    expect(JSON.stringify(process)).not.toContain('uid-real-0001')
+    const log = db.store.get(updatePath)
+    expect(typeof log.lastAt).toBe('string')
+    expect(log.lastAt).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/)
+    expect(log.groups.at(-1).mode).toBe('aplicar')
+  })
+
   it('idempotente: a 2ª chamada com os mesmos valores acha 0 mudanças e não escreve nada', async () => {
     const db = createFakeDb({ [processPath]: baseProcess() })
     await run(db)
