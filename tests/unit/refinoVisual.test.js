@@ -1633,6 +1633,8 @@ describe('F3 - consumidores de .ghost-button (secundario nao pode virar fantasma
   'features/processes/ProcessForm.jsx': [7, 5, 0],
   // F4d: o rodape do modal (ProcessFormDialog) tem 1 fantasma (Voltar); Salvar = .secondary-button, Avancar = .primary-button.
   'features/processes/ProcessFormDialog.jsx': [1, 0, 0],
+  'features/processes/NextShippingRefreshButton.jsx': [1, 1, 0],
+  'features/processes/NextShippingProposalCard.jsx': [1, 1, 0],
   'features/processes/ProcessHistoryPanel.jsx': [1, 1, 0],
   // F4b: o desktop vive em ProcessListDesktop: Arquivados = fantasma; Exportar/Importar = .secondary-button.
   'features/processes/ProcessListDesktop.jsx': [1, 0, 0],
