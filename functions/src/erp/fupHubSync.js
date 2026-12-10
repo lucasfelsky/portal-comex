@@ -21,15 +21,29 @@
 // Carimbo mostrado ao usuário: `dataAsOf` = `dados_sincronizados_em` do Hub (a hora do dado, em Brasília), com a
 // carga (`asOf`) de fallback. Por item, `asOf`/`lastSeenAsOf` = `dataAsOf` da última GRAVAÇÃO do doc; item ativo e
 // inalterado não é regravado e continua `active: true` ("visto por último" = `lastGoodHubSyncedAt` do meta).
+// 4b. Aviso "Atualizações" (só rodada `gravado` com item gravado; DEPOIS dos itens/financeiro e ANTES do meta): ids
+//    alterados -> processos vinculados ao DBCorp (`store.readProcessLinks`) -> valores consolidados com os itens ATUAIS
+//    do Hub de cada processo afetado (não só os alterados: conflito entre itens do mesmo processo é avaliado com o
+//    conjunto completo) -> `store.applyProcessUpdate` em `INTEGRATION_APPLY_MODE`. Em 'sombra' só grava o log
+//    `integrationUpdates/{processId}`, nunca `processes`. Falha aqui NÃO aborta nem muda o `outcome` (o dado do Hub já
+//    foi gravado): conta em `counts.processErrors` e fica só o código curto no meta. `sem_mudanca` nunca chega aqui.
 // Nada aqui loga ou grava valor de item em mensagem de erro/outcome: só contagens e códigos curtos. Falha de
 // leitura grava `abortDetail` = { driverCode, stage } (formato validado), nunca host, usuário, URL ou mensagem.
 
 import { createHash } from 'node:crypto'
+import { resolveFupHubProcessValues } from '../integrations/fupHubProcessValues.js'
 
 export const FUP_HUB_ID_PATTERN = /^[0-9]{1,12}$/
 export const FUP_HUB_MAX_DROP = 0.2
 // Acima do timeout das functions (120 s): rodada que morreu sem liberar não trava a próxima por muito tempo.
 export const FUP_HUB_LEASE_MS = 150000
+
+// Modo do aplicador do aviso "Atualizações". 'sombra' = só grava o log (nunca `processes`). Virar 'aplicar' é decisão
+// do Lucas, depois de conferir o log em sombra: PR de 1 linha.
+export const INTEGRATION_APPLY_MODE = 'sombra'
+export const INTEGRATION_SOURCE_ID = 'dbcorp-hub'
+// Processos gravados em paralelo (uma transação por processo): limita a duração da rodada com o lease aberto.
+export const INTEGRATION_CONCURRENCY = 8
 
 // Agenda do intradiário: a cada 5 min, 07:00-18:55 pelo cron (seg-sex, Brasília); `isWithinFupHubWindow` corta
 // depois das 18:10 (cron não expressa "até 18:10" num único texto).
@@ -105,8 +119,89 @@ function indexById(rows, idOf) {
 
 // `written` = itens operacionais realmente gravados; `financeWritten` = docs financeiros realmente gravados;
 // `reactivated` = itens inativos que voltaram a ser ativos.
+// `processesLinked` = processos vinculados a algum item gravado na rodada; `processesUpdated` = processos em que o
+// aplicador registrou mudança (em 'sombra': mudança prevista, nada gravado no processo); `processesConflicted` =
+// processos com campo em conflito entre itens (campo não enviado ao aplicador); `processErrors` = falhas do gancho.
 function emptyCounts() {
-  return { read: 0, written: 0, financeWritten: 0, reactivated: 0, inactivated: 0, discardedInvalid: 0 }
+  return {
+    read: 0,
+    written: 0,
+    financeWritten: 0,
+    reactivated: 0,
+    inactivated: 0,
+    discardedInvalid: 0,
+    processesLinked: 0,
+    processesUpdated: 0,
+    processesConflicted: 0,
+    processErrors: 0,
+  }
+}
+
+const SAFE_PROCESS_ERROR = /^[a-z][a-z0-9_-]{2,40}$/
+
+// Código curto do erro do gancho (o `code` do Admin SDK ou o código literal do aplicador). Nunca a mensagem livre.
+function processErrorCode(error) {
+  for (const candidate of [error?.code, error?.message]) {
+    if (typeof candidate === 'string' && SAFE_PROCESS_ERROR.test(candidate)) return candidate
+  }
+  return 'processo_falhou'
+}
+
+// Gancho do aviso "Atualizações". Nunca lança: devolve o código do primeiro erro (ou null) e mexe só em `counts`.
+// `currentRows` = Map<itemId, row canônico> com TODOS os itens ativos da rodada (o conjunto atual do Hub).
+async function applyProcessUpdates({ store, changedIds, currentRows, at, counts }) {
+  if (typeof store.readProcessLinks !== 'function' || typeof store.applyProcessUpdate !== 'function') return null
+  let firstError = null
+  const fail = (error) => {
+    counts.processErrors += 1
+    firstError ??= processErrorCode(error)
+  }
+
+  let affected
+  try {
+    const links = await store.readProcessLinks()
+    const changed = new Set(changedIds)
+    affected = new Map()
+    for (const [processId, itemIds] of links instanceof Map ? links : new Map()) {
+      const ids = (Array.isArray(itemIds) ? itemIds : []).map(String).filter((id) => FUP_HUB_ID_PATTERN.test(id))
+      if (ids.some((id) => changed.has(id))) affected.set(processId, ids)
+    }
+  } catch (error) {
+    fail(error)
+    return firstError
+  }
+  counts.processesLinked = affected.size
+  if (affected.size === 0) return null
+
+  let queue
+  try {
+    const items = new Map([...currentRows].map(([id, row]) => [id, { ...row, active: true }]))
+    const { values, conflicts } = resolveFupHubProcessValues({ links: affected, items })
+    counts.processesConflicted = conflicts.size
+    queue = [...values]
+  } catch (error) {
+    fail(error)
+    return firstError
+  }
+  const worker = async () => {
+    while (queue.length > 0) {
+      const [processId, processValues] = queue.shift()
+      try {
+        const result = await store.applyProcessUpdate({
+          sourceId: INTEGRATION_SOURCE_ID,
+          processId,
+          values: processValues,
+          at,
+          mode: INTEGRATION_APPLY_MODE,
+        })
+        if (result?.outcome === 'aplicado' || result?.outcome === 'sombra') counts.processesUpdated += 1
+      } catch (error) {
+        fail(error)
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(INTEGRATION_CONCURRENCY, queue.length) }, worker))
+  return firstError
 }
 
 // reader: { readSync, readFingerprint, readOperational, readFinance, end? }
@@ -266,6 +361,18 @@ export async function runFupHubSync({ reader, store, trigger = 'agenda', force =
     counts.financeWritten = financeEntries.length
     counts.inactivated = missing.length
 
+    // 4b. Aviso "Atualizações": só com item gravado; o dado do Hub já está salvo, então nada aqui muda o outcome.
+    let processErrorCodeValue = null
+    if (itemEntries.length > 0) {
+      processErrorCodeValue = await applyProcessUpdates({
+        store,
+        changedIds: itemEntries.map((entry) => entry.id),
+        currentRows: operationalIndex.byId,
+        at: dataAsOf.slice(0, 16),
+        counts,
+      })
+    }
+
     await store.writeMeta(
       {
         asOf,
@@ -282,6 +389,11 @@ export async function runFupHubSync({ reader, store, trigger = 'agenda', force =
         financeWrittenCount: counts.financeWritten,
         reactivatedCount: counts.reactivated,
         discardedInvalid: counts.discardedInvalid,
+        processesLinked: counts.processesLinked,
+        processesUpdated: counts.processesUpdated,
+        processesConflicted: counts.processesConflicted,
+        processErrors: counts.processErrors,
+        processErrorCode: processErrorCodeValue,
         outcome: 'gravado',
         trigger,
         abortDetail: null,

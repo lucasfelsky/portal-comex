@@ -3,6 +3,20 @@
 import { readFileSync } from 'node:fs'
 import { X509Certificate, createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
+
+// Passa direto para o modulo real; so' lanca quando um teste liga a chave (guarda do gancho: funcao pura que lanca
+// nao pode abortar a rodada do Hub).
+const resolveGuard = vi.hoisted(() => ({ throwNext: false }))
+vi.mock('../../functions/src/integrations/fupHubProcessValues.js', async (importOriginal) => {
+  const original = await importOriginal()
+  return {
+    ...original,
+    resolveFupHubProcessValues: (...args) => {
+      if (resolveGuard.throwNext) throw new Error('boom 4321.99')
+      return original.resolveFupHubProcessValues(...args)
+    },
+  }
+})
 import {
   FUP_HUB_CA_FILE,
   FUP_HUB_DRIVER_CODE,
@@ -26,6 +40,8 @@ import {
 import {
   FUP_HUB_LEASE_MS,
   FUP_HUB_SCHEDULE,
+  INTEGRATION_APPLY_MODE,
+  INTEGRATION_SOURCE_ID,
   FUP_HUB_WINDOW_END_MINUTES,
   hashFupDoc,
   isWithinFupHubWindow,
@@ -160,7 +176,18 @@ describe('runFupHubSync - rodada ok', () => {
     expect(result.outcome).toBe('gravado')
     expect(result.asOf).toBe(AS_OF_1)
     expect(result.dataAsOf).toBe(HUB_AT_1)
-    expect(result.counts).toEqual({ read: 3, written: 3, financeWritten: 3, reactivated: 0, inactivated: 0, discardedInvalid: 0 })
+    expect(result.counts).toEqual({
+      read: 3,
+      written: 3,
+      financeWritten: 3,
+      reactivated: 0,
+      inactivated: 0,
+      discardedInvalid: 0,
+      processesLinked: 0,
+      processesUpdated: 0,
+      processesConflicted: 0,
+      processErrors: 0,
+    })
     expect([...store.data.items.keys()].sort()).toEqual(raws.map((raw) => raw.item_ped_cp_id).sort())
     expect([...store.data.finance.keys()].sort()).toEqual(raws.map((raw) => raw.item_ped_cp_id).sort())
     const [id] = store.data.items.keys()
@@ -1472,5 +1499,357 @@ describe('createFupHubStore (Admin SDK, db falso)', () => {
     })
     expect(db.docs.get('erpFupFinance/990001')).toEqual({ total: 10, active: false, rowHash: null })
     for (const operation of db.batches.flat()) expect(operation.options).toEqual({ merge: true })
+  })
+})
+
+// ---------- aviso "Atualizacoes" (fatia 3): gancho pos-gravacao, modo sombra ----------
+
+const LINK_DI = { di_num: '99/123456-0', di_emissao: '2099-01-22' }
+
+// Store em memoria + os 2 metodos do gancho (vinculo e aplicador) como mocks.
+function makeIntegrationStore(links = new Map()) {
+  const store = makeMemoryStore()
+  store.links = links
+  store.readProcessLinks = vi.fn(async () => store.links)
+  store.applyProcessUpdate = vi.fn(async () => ({ outcome: 'sombra', changes: 1, notApplied: 0 }))
+  return store
+}
+
+// 2 itens com o MESMO embarque (navio, ETD, ETA, DI iguais) e 1 item solto.
+function makeLinkedItems() {
+  const shared = { ...LINK_DI, etd_data: '2098-12-04', eta_data: '2099-01-20' }
+  const raws = [makeHubOperationalRaw(shared), makeHubOperationalRaw(shared), makeHubOperationalRaw()]
+  const finances = raws.map((raw) => makeHubFinanceRaw({ item_ped_cp_id: raw.item_ped_cp_id, pedido: raw.pedido }))
+  return { raws, finances, ids: raws.map((raw) => raw.item_ped_cp_id) }
+}
+
+describe('runFupHubSync - gancho do aviso Atualizacoes (modo sombra)', () => {
+  it('o modo e a fonte do gancho: sombra e dbcorp-hub', () => {
+    expect(INTEGRATION_APPLY_MODE).toBe('sombra')
+    expect(INTEGRATION_SOURCE_ID).toBe('dbcorp-hub')
+  })
+
+  it('gravado com vinculo: chama o aplicador por processo, em sombra, com `at` em Brasilia (YYYY-MM-DD HH:mm)', async () => {
+    const { raws, finances, ids } = makeLinkedItems()
+    const store = makeIntegrationStore(new Map([['proc-a', [ids[0], ids[1]]]]))
+
+    const result = await runFupHubSync({ reader: makeFakeReader({ raws, finances }), store })
+
+    expect(result.outcome).toBe('gravado')
+    expect(store.readProcessLinks).toHaveBeenCalledTimes(1)
+    expect(store.applyProcessUpdate).toHaveBeenCalledTimes(1)
+    expect(store.applyProcessUpdate).toHaveBeenCalledWith({
+      sourceId: 'dbcorp-hub',
+      processId: 'proc-a',
+      values: {
+        etd: '2098-12-04',
+        eta: '2099-01-20',
+        vesselName: 'OMEGA STAR',
+        voyage: 'V.123',
+        duimpNumber: '99/123456-0',
+        duimpRegisteredAt: '2099-01-22T00:00',
+      },
+      at: '2099-01-15 08:58',
+      mode: 'sombra',
+    })
+    expect(result.counts).toMatchObject({ processesLinked: 1, processesUpdated: 1, processesConflicted: 0, processErrors: 0 })
+    expect(store.data.meta).toMatchObject({
+      outcome: 'gravado',
+      processesLinked: 1,
+      processesUpdated: 1,
+      processesConflicted: 0,
+      processErrors: 0,
+      processErrorCode: null,
+    })
+  })
+
+  it('a ordem e: itens gravados -> gancho -> meta', async () => {
+    const { raws, finances, ids } = makeLinkedItems()
+    const store = makeIntegrationStore(new Map([['proc-a', [ids[0]]]]))
+    await runFupHubSync({ reader: makeFakeReader({ raws, finances }), store })
+    const order = (mock) => mock.mock.invocationCallOrder[0]
+    expect(order(store.writeItems)).toBeLessThan(order(store.readProcessLinks))
+    expect(order(store.applyProcessUpdate)).toBeLessThan(order(store.writeMeta))
+  })
+
+  it('sem_mudanca NAO chama o aplicador nem le o vinculo', async () => {
+    const { raws, finances, ids } = makeLinkedItems()
+    const store = makeIntegrationStore(new Map([['proc-a', [ids[0]]]]))
+    const reader = makeFakeReader({ raws, finances })
+    await runFupHubSync({ reader, store })
+    store.readProcessLinks.mockClear()
+    store.applyProcessUpdate.mockClear()
+
+    const result = await runFupHubSync({ reader, store })
+
+    expect(result.outcome).toBe('sem_mudanca')
+    expect(store.readProcessLinks).not.toHaveBeenCalled()
+    expect(store.applyProcessUpdate).not.toHaveBeenCalled()
+  })
+
+  it('hub_falhou e abortos nao leem o vinculo', async () => {
+    const { raws, finances, ids } = makeLinkedItems()
+    const store = makeIntegrationStore(new Map([['proc-a', [ids[0]]]]))
+    const failing = makeFakeReader({ raws, finances, sync: { ultima_rodada_status: 'erro' } })
+    expect((await runFupHubSync({ reader: failing, store })).outcome).toBe('hub_falhou')
+    const empty = makeFakeReader({ raws: [], finances: [] })
+    expect((await runFupHubSync({ reader: empty, store })).outcome).toBe('abortado:lista_vazia')
+    expect(store.readProcessLinks).not.toHaveBeenCalled()
+    expect(store.applyProcessUpdate).not.toHaveBeenCalled()
+  })
+
+  it('gravado sem nenhum item gravado (so financeiro mudou) nao le o vinculo', async () => {
+    const { raws, finances, ids } = makeLinkedItems()
+    const store = makeIntegrationStore(new Map([['proc-a', [ids[0]]]]))
+    const reader = makeFakeReader({ raws, finances })
+    await runFupHubSync({ reader, store })
+    store.readProcessLinks.mockClear()
+    store.applyProcessUpdate.mockClear()
+    reader.state.finances = finances.map((row) => ({ ...row, preco_fob: '9.9990000000' }))
+
+    const result = await runFupHubSync({ reader, store })
+
+    expect(result.outcome).toBe('gravado')
+    expect(result.counts.written).toBe(0)
+    expect(result.counts.financeWritten).toBe(3)
+    expect(store.readProcessLinks).not.toHaveBeenCalled()
+    expect(store.applyProcessUpdate).not.toHaveBeenCalled()
+  })
+
+  it('gravado sem processo vinculado aos itens alterados: nao chama o aplicador', async () => {
+    const { raws, finances } = makeLinkedItems()
+    const store = makeIntegrationStore(new Map([['proc-a', ['990900']]]))
+    const result = await runFupHubSync({ reader: makeFakeReader({ raws, finances }), store })
+    expect(result.outcome).toBe('gravado')
+    expect(store.readProcessLinks).toHaveBeenCalledTimes(1)
+    expect(store.applyProcessUpdate).not.toHaveBeenCalled()
+    expect(result.counts).toMatchObject({ processesLinked: 0, processesUpdated: 0, processesConflicted: 0, processErrors: 0 })
+  })
+
+  it('o item nao alterado do mesmo processo entra no conjunto (conflito de ETA entre itens)', async () => {
+    const { raws, finances, ids } = makeLinkedItems()
+    const store = makeIntegrationStore(
+      new Map([
+        ['proc-a', [ids[0], ids[1]]],
+        ['proc-solto', [ids[2]]],
+      ])
+    )
+    const reader = makeFakeReader({ raws, finances })
+    await runFupHubSync({ reader, store })
+    store.applyProcessUpdate.mockClear()
+
+    // So' o 1o item muda de ETA: o 2o (inalterado) continua com a ETA antiga -> conflito no processo.
+    reader.state.raws = [{ ...raws[0], eta_data: '2099-03-01' }, raws[1], raws[2]]
+    const result = await runFupHubSync({ reader, store })
+
+    expect(result.counts).toMatchObject({ written: 1, processesLinked: 1, processesConflicted: 1 })
+    expect(store.applyProcessUpdate).toHaveBeenCalledTimes(1)
+    const call = store.applyProcessUpdate.mock.calls[0][0]
+    expect(call.processId).toBe('proc-a')
+    // ETA em conflito NAO e' enviada; o resto do embarque segue.
+    expect(call.values).not.toHaveProperty('eta')
+    expect(call.values).toMatchObject({ etd: '2098-12-04', vesselName: 'OMEGA STAR' })
+  })
+
+  it('um processo vinculado a itens de 2 linhas do Hub: os dois itens mudam e o valor novo e enviado', async () => {
+    const { raws, finances, ids } = makeLinkedItems()
+    const store = makeIntegrationStore(new Map([['proc-a', [ids[0], ids[1]]]]))
+    const reader = makeFakeReader({ raws, finances })
+    await runFupHubSync({ reader, store })
+    store.applyProcessUpdate.mockClear()
+
+    reader.state.raws = [{ ...raws[0], eta_data: '2099-03-01' }, { ...raws[1], eta_data: '2099-03-01' }, raws[2]]
+    const result = await runFupHubSync({ reader, store })
+
+    expect(result.counts).toMatchObject({ written: 2, processesLinked: 1, processesUpdated: 1, processesConflicted: 0 })
+    expect(store.applyProcessUpdate).toHaveBeenCalledTimes(1)
+    expect(store.applyProcessUpdate.mock.calls[0][0].values.eta).toBe('2099-03-01')
+  })
+
+  it('item inativo no Hub nao entra no conjunto do processo', async () => {
+    const { raws, finances, ids } = makeLinkedItems()
+    const store = makeIntegrationStore(new Map([['proc-a', [ids[0], ids[1]]]]))
+    const reader = makeFakeReader({ raws, finances })
+    await runFupHubSync({ reader, store })
+    store.applyProcessUpdate.mockClear()
+
+    // O 2o item some da vw_fup (inativo; `forceDrop` ignora a guarda de queda) e o 1o muda a ETA: so' o 1o conta, sem conflito.
+    reader.state.raws = [{ ...raws[0], eta_data: '2099-03-01' }, raws[2]]
+    reader.state.finances = [finances[0], finances[2]]
+    const result = await runFupHubSync({ reader, store, forceDrop: true })
+
+    expect(result.counts).toMatchObject({ inactivated: 1, processesConflicted: 0, processErrors: 0 })
+    expect(store.applyProcessUpdate.mock.calls[0][0].values.eta).toBe('2099-03-01')
+  })
+
+  it('erro do aplicador NAO muda o outcome, conta em processErrors e nao vaza id nem mensagem', async () => {
+    const { raws, finances, ids } = makeLinkedItems()
+    const store = makeIntegrationStore(
+      new Map([
+        ['proc-a', [ids[0]]],
+        ['proc-b', [ids[2]]],
+      ])
+    )
+    store.applyProcessUpdate.mockImplementation(async ({ processId }) => {
+      if (processId === 'proc-a') throw new Error(`falha com item ${ids[0]} e valor 4321.99 de agente real`)
+      return { outcome: 'sombra', changes: 1, notApplied: 0 }
+    })
+
+    const result = await runFupHubSync({ reader: makeFakeReader({ raws, finances }), store })
+
+    expect(result.outcome).toBe('gravado')
+    expect(result.abortDetail).toBeNull()
+    expect(result.counts).toMatchObject({ processesLinked: 2, processesUpdated: 1, processErrors: 1 })
+    expect(store.data.meta).toMatchObject({ outcome: 'gravado', processErrors: 1, processErrorCode: 'processo_falhou' })
+    expect(store.data.items.size).toBe(3)
+    const serialized = JSON.stringify(store.data.meta)
+    expect(serialized).not.toContain(ids[0])
+    expect(serialized).not.toContain('4321.99')
+  })
+
+  it('funcao pura de consolidacao que lanca NAO aborta a rodada: outcome gravado, processErrors conta, meta gravado', async () => {
+    const { raws, finances, ids } = makeLinkedItems()
+    const store = makeIntegrationStore(new Map([['proc-a', [ids[0]]]]))
+    const reader = makeFakeReader({ raws, finances })
+    resolveGuard.throwNext = true
+    try {
+      const result = await runFupHubSync({ reader, store })
+      expect(result.outcome).toBe('gravado')
+      expect(result.abortDetail).toBeNull()
+      expect(result.counts).toMatchObject({ processErrors: 1, processesUpdated: 0 })
+      expect(store.applyProcessUpdate).not.toHaveBeenCalled()
+      expect(store.data.items.size).toBe(3)
+      expect(store.data.meta).toMatchObject({ outcome: 'gravado', processErrors: 1 })
+      expect(JSON.stringify(store.data.meta)).not.toContain('4321.99')
+    } finally {
+      resolveGuard.throwNext = false
+    }
+  })
+
+  it('code do SDK e codigo literal do aplicador passam; mensagem livre nao', async () => {
+    const { raws, finances, ids } = makeLinkedItems()
+    const store = makeIntegrationStore(new Map([['proc-a', [ids[0]]]]))
+    store.applyProcessUpdate.mockRejectedValue(Object.assign(new Error('x'), { code: 'permission-denied' }))
+    const first = await runFupHubSync({ reader: makeFakeReader({ raws, finances }), store })
+    expect(first.outcome).toBe('gravado')
+    expect(store.data.meta.processErrorCode).toBe('permission-denied')
+
+    const other = makeIntegrationStore(new Map([['proc-a', [ids[0]]]]))
+    other.applyProcessUpdate.mockRejectedValue(new Error('data_invalida'))
+    await runFupHubSync({ reader: makeFakeReader({ raws, finances }), store: other })
+    expect(other.data.meta.processErrorCode).toBe('data_invalida')
+  })
+
+  it('falha ao ler o vinculo NAO aborta: itens e meta gravados, processErrors 1', async () => {
+    const { raws, finances } = makeLinkedItems()
+    const store = makeIntegrationStore()
+    store.readProcessLinks.mockRejectedValue(new Error('indisponivel com detalhe sensivel'))
+
+    const result = await runFupHubSync({ reader: makeFakeReader({ raws, finances }), store })
+
+    expect(result.outcome).toBe('gravado')
+    expect(result.counts).toMatchObject({ written: 3, processesLinked: 0, processErrors: 1 })
+    expect(store.data.items.size).toBe(3)
+    expect(store.data.meta).toMatchObject({ outcome: 'gravado', processErrors: 1, processErrorCode: 'processo_falhou' })
+    expect(store.applyProcessUpdate).not.toHaveBeenCalled()
+  })
+
+  it('store sem os metodos do gancho (store minimo) segue como antes', async () => {
+    const { raws, finances } = makeLinkedItems()
+    const store = makeMemoryStore()
+    const result = await runFupHubSync({ reader: makeFakeReader({ raws, finances }), store })
+    expect(result.outcome).toBe('gravado')
+    expect(result.counts).toMatchObject({ processesLinked: 0, processesUpdated: 0, processesConflicted: 0, processErrors: 0 })
+  })
+})
+
+describe('runFupHubSync + createFupHubStore - modo sombra com db falso', () => {
+  const PROCESS = {
+    name: 'Processo sintético',
+    forwarderName: 'agente-exemplo',
+    etd: '2098-12-01',
+    eta: '2099-02-10',
+    vesselName: 'OMEGA STAR',
+    voyage: 'V.123',
+    updatedById: 'uid-humano',
+  }
+
+  // Registra as colecoes tocadas (leitura ou escrita) para provar o que NAO foi lido.
+  function trackCollections(db) {
+    const touched = new Set()
+    const original = db.collection
+    db.collection = (name) => {
+      touched.add(name)
+      return original(name)
+    }
+    return touched
+  }
+
+  it('sombra grava so o log em integrationUpdates; o processo fica igual', async () => {
+    const { raws, finances, ids } = makeLinkedItems()
+    const hint = { shipment: { items: [{ itemId: ids[0] }, { itemId: Number(ids[1]) }, { itemId: '' }] } }
+    const db = makeFakeDb({ 'erpProcessHints/proc-a': hint, 'processes/proc-a': { ...PROCESS } })
+    const store = createFupHubStore({ db, serverTimestamp: () => 'TS' })
+
+    const result = await runFupHubSync({ reader: makeFakeReader({ raws, finances }), store })
+
+    expect(result.outcome).toBe('gravado')
+    expect(result.counts).toMatchObject({ processesLinked: 1, processesUpdated: 1, processErrors: 0 })
+    expect(db.docs.get('processes/proc-a')).toEqual(PROCESS)
+    const log = db.docs.get('integrationUpdates/proc-a')
+    expect(log).toMatchObject({ processId: 'proc-a', pending: true, lastAt: '2099-01-15 08:58', sources: ['dbcorp-hub'] })
+    expect(typeof log.lastAt).toBe('string')
+    expect(log.groups[0]).toMatchObject({ source: 'dbcorp-hub', mode: 'sombra' })
+    expect(log.groups[0].rows.map((row) => row.field)).toEqual(['etd', 'eta', 'duimpNumber', 'duimpRegisteredAt'])
+    expect(log.groups[0].rows.every((row) => row.status === 'sombra')).toBe(true)
+    expect(db.docs.get('erpProcessHints/proc-a')).toEqual(hint)
+    expect(db.docs.get('erpFupSync/latest')).toMatchObject({ processesLinked: 1, processesUpdated: 1, outcome: 'gravado' })
+  })
+
+  it('gravado sem processo vinculado nao le nem escreve em processes', async () => {
+    const { raws, finances } = makeLinkedItems()
+    const db = makeFakeDb({ 'erpProcessHints/proc-a': { shipment: { items: [{ itemId: '990900' }] } } })
+    const touched = trackCollections(db)
+    const store = createFupHubStore({ db, serverTimestamp: () => 'TS' })
+
+    const result = await runFupHubSync({ reader: makeFakeReader({ raws, finances }), store })
+
+    expect(result.outcome).toBe('gravado')
+    expect(touched.has('erpProcessHints')).toBe(true)
+    expect(touched.has('processes')).toBe(false)
+    expect(touched.has('integrationUpdates')).toBe(false)
+  })
+
+  it('sem_mudanca nao toca o vinculo nem processes', async () => {
+    const { raws, finances, ids } = makeLinkedItems()
+    const db = makeFakeDb({
+      'erpProcessHints/proc-a': { shipment: { items: [{ itemId: ids[0] }] } },
+      'processes/proc-a': { ...PROCESS },
+    })
+    const store = createFupHubStore({ db, serverTimestamp: () => 'TS' })
+    const reader = makeFakeReader({ raws, finances })
+    await runFupHubSync({ reader, store })
+    const touched = trackCollections(db)
+
+    const result = await runFupHubSync({ reader, store })
+
+    expect(result.outcome).toBe('sem_mudanca')
+    expect(touched.has('erpProcessHints')).toBe(false)
+    expect(touched.has('processes')).toBe(false)
+  })
+
+  it('readProcessLinks: so le, ignora hint sem itens e devolve ids em texto sem repetir', async () => {
+    const db = makeFakeDb({
+      'erpProcessHints/proc-a': { shipment: { items: [{ itemId: '990001' }, { itemId: 990002 }, { itemId: '990001' }, {}] } },
+      'erpProcessHints/proc-b': { shipment: { items: [] } },
+      'erpProcessHints/proc-c': { shipment: {} },
+      'erpProcessHints/proc-d': {},
+      'processes/proc-x': { name: 'nao e hint' },
+    })
+    const before = new Map(db.docs)
+    const links = await createFupHubStore({ db }).readProcessLinks()
+    expect([...links.entries()]).toEqual([['proc-a', ['990001', '990002']]])
+    expect(db.docs).toEqual(before)
+    expect(db.batches).toEqual([])
   })
 })
