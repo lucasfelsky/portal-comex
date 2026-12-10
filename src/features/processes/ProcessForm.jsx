@@ -29,7 +29,7 @@ import ProcessItemDangerousGoodsFields from './ProcessItemDangerousGoodsFields'
 import LicensesEditor from './LicensesEditor'
 import PurchaseOrdersEditor from './PurchaseOrdersEditor'
 import ErpFormFieldHint from './ErpFormFieldHint'
-import { IntegrationFieldMark, IntegrationFormBanner } from '../integrationUpdates/IntegrationFormMarks'
+import { IntegrationFieldMark, IntegrationFormBanner, IntegrationFormLegend } from '../integrationUpdates/IntegrationFormMarks'
 import { integrationInputClass } from '../integrationUpdates/integrationFormModel'
 import useIntegrationFormMarks from '../integrationUpdates/useIntegrationFormMarks'
 import PendingFieldHint from './PendingFieldHint'
@@ -958,6 +958,7 @@ export default function ProcessForm({
       >
         <IntegrationFormBanner marks={integrationMarks} />
         {steps[currentStep].render()}
+        <IntegrationFormLegend marks={integrationMarks} />
       </ProcessFormDialog>
     )
   }
@@ -1019,6 +1020,7 @@ export default function ProcessForm({
       <div className="detail-stack wizard-panel" onClickCapture={onClickCapture}>
         <IntegrationFormBanner marks={integrationMarks} />
         {steps[currentStep].render()}
+        <IntegrationFormLegend marks={integrationMarks} />
       </div>
 
       {errorCount > 0 ? (

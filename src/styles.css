@@ -29873,3 +29873,30 @@ body.ccf-kbd .mobile-bottom-nav {
   padding-top: 0;
   border-top: 0;
 }
+
+/* Legenda no fim do formulário (mock aprovado, .ef-legend): o que cada marca significa. */
+.upd-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 0 0 6px;
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.upd-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.upd-legend .upd-legend__ask {
+  color: var(--warning-700);
+}
+
+.upd-legend svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}

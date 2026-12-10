@@ -775,3 +775,70 @@ describe('foco e acessibilidade', () => {
     expect(container.textContent).not.toMatch(/\p{Extended_Pictographic}/u)
   })
 })
+
+describe('legenda no fim do formulário (mock aprovado)', () => {
+  const legendOf = (container) => container.querySelector('.upd-legend')
+
+  function matchDesktop() {
+    window.matchMedia = vi.fn().mockImplementation((query) => ({
+      matches: query.includes('min-width: 1041px'),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    }))
+  }
+
+  it('com aviso: mostra os três itens com o texto do mock, depois do conteúdo do passo', async () => {
+    const { container } = await openForm()
+    await waitFor(() => expect(legendOf(container)).not.toBeNull())
+    const legend = legendOf(container)
+    const items = [...legend.querySelectorAll('span')].map((item) => item.textContent)
+    expect(items).toEqual(['atualizado pela integração', 'Hub discorda, aguarda decisão', 'aplicado no rascunho'])
+    expect(legend.querySelectorAll('svg')).toHaveLength(3)
+    expect(legend.querySelector('.upd-legend__ask')).toHaveTextContent('Hub discorda, aguarda decisão')
+    expect(bannerOf(container).compareDocumentPosition(legend) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('aparece também no modal do desktop', async () => {
+    matchDesktop()
+    await openForm()
+    // o modal vai para um portal (fora do container do render)
+    await waitFor(() => expect(legendOf(document)).not.toBeNull())
+    expect(legendOf(document)).toHaveTextContent('atualizado pela integração')
+    expect(bannerOf(document).compareDocumentPosition(legendOf(document)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('sem documento: não aparece', async () => {
+    mockGetDoc.mockResolvedValue({ id: 'p-1', exists: () => false, data: () => undefined })
+    const { container } = await openForm({ groups: null })
+    await waitFor(() => expect(mockGetDoc).toHaveBeenCalled())
+    expect(legendOf(container)).toBeNull()
+  })
+
+  it('não-admin e criação: não aparece e não lê o documento', async () => {
+    const { container } = await openForm({ integrationUpdates: null })
+    expect(mockGetDoc).not.toHaveBeenCalled()
+    expect(legendOf(container)).toBeNull()
+
+    serveGroups(MOCK_GROUPS)
+    const created = render(
+      <Harness
+        initial={makeDraft(BASE_DRAFT)}
+        viewMode="create"
+        integrationUpdates={{ actor: ACTOR, onSeen: vi.fn() }}
+      />
+    )
+    expect(mockGetDoc).not.toHaveBeenCalled()
+    expect(legendOf(created.container)).toBeNull()
+  })
+
+  it('permission-denied: não aparece', async () => {
+    mockGetDoc.mockRejectedValue(Object.assign(new Error('negado'), { code: 'permission-denied' }))
+    const { container } = await openForm({ groups: null })
+    await waitFor(() => expect(mockGetDoc).toHaveBeenCalled())
+    expect(legendOf(container)).toBeNull()
+  })
+})

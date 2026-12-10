@@ -229,3 +229,25 @@ export function IntegrationFormBanner({ marks = null }) {
     </div>
   )
 }
+
+// Legenda no fim do formulário (mock aprovado, `.ef-legend`): o que cada marca significa. Aparece junto com a faixa do topo,
+// só quando o processo tem aviso das integrações.
+export function IntegrationFormLegend({ marks = null }) {
+  if (!marks?.enabled || !marks.loaded || !marks.banner.hasEntry) return null
+  return (
+    <div className="upd-legend">
+      <span>
+        <Icon name="refresh" size={14} strokeWidth={1.9} />
+        atualizado pela integração
+      </span>
+      <span className="upd-legend__ask">
+        <Icon name="refresh" size={14} strokeWidth={1.9} />
+        Hub discorda, aguarda decisão
+      </span>
+      <span>
+        <Icon name="check" size={14} strokeWidth={1.9} />
+        aplicado no rascunho
+      </span>
+    </div>
+  )
+}
