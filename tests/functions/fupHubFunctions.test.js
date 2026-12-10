@@ -47,7 +47,9 @@ vi.mock('../../functions/src/erp/fupHubSync.js', async (importOriginal) => ({
   runFupHubSync: runFupHubSyncMock,
 }))
 
-const { syncFupFromHub, refreshFupFromHub, storeFupPlanilhaRows } = await import('../../functions/index.js')
+const { syncFupFromHub, refreshFupFromHub, storeFupPlanilhaRows, resetFupHubRoundCacheForTest } = await import(
+  '../../functions/index.js'
+)
 const { FUP_CANONICAL_KEYS } = await import('../../src/features/erp/fupSourcePrecedence.js')
 
 // Valor fake do segredo: nao e' URL, so' precisa ser reconhecivel se vazar para log/retorno/auditoria.
@@ -74,6 +76,12 @@ let auditAdd
 const fakeReader = { readSync: vi.fn(), end: vi.fn() }
 const fakeStore = { readMeta: vi.fn() }
 
+// Carimbos sinteticos do dado do Hub (`hubSyncedAt`) para a consulta leve da agenda.
+const HUB_AT_1 = '2099-01-15 08:58:30'
+const HUB_AT_2 = '2099-01-15 09:03:10'
+const syncOk = (hubSyncedAt = HUB_AT_1) => ({ hubStatus: 'ok', hubSyncedAt, asOf: '2099-01-15 08:57:03' })
+const okMeta = (hubSyncedAt = HUB_AT_1, extra = {}) => ({ hubStatus: 'ok', hubSyncedAt, outcome: 'gravado', ...extra })
+
 function setupDb() {
   setupFirestoreChain({
     users: [
@@ -92,7 +100,16 @@ beforeEach(() => {
   setSecretValue('FUP_HUB_PG_URL', FAKE_SECRET)
   createFupHubReaderMock.mockReturnValue(fakeReader)
   createFupHubStoreMock.mockReturnValue(fakeStore)
+  runFupHubSyncMock.mockReset()
   runFupHubSyncMock.mockResolvedValue(RESULT_OK)
+  // Consulta leve da agenda: Hub ok com dado novo e meta vazio (cold start) -> a rodada completa roda.
+  fakeReader.readSync.mockReset()
+  fakeReader.readSync.mockResolvedValue(syncOk())
+  fakeReader.end.mockReset()
+  fakeReader.end.mockResolvedValue(undefined)
+  fakeStore.readMeta.mockReset()
+  fakeStore.readMeta.mockResolvedValue(null)
+  resetFupHubRoundCacheForTest()
   setupDb()
 })
 
@@ -101,9 +118,9 @@ function everythingLogged() {
 }
 
 describe('syncFupFromHub - metadados do schedule', () => {
-  it('a cada 5 min, 07-18h, seg-sex em America/Sao_Paulo, 1 retry, regiao us-central1', () => {
+  it('a cada minuto, 07-18h, seg-sex em America/Sao_Paulo, 1 retry, regiao us-central1', () => {
     expect(syncFupFromHub.__endpoint.scheduleTrigger).toMatchObject({
-      schedule: '*/5 7-18 * * 1-5',
+      schedule: '* 7-18 * * 1-5',
       timeZone: 'America/Sao_Paulo',
       retryConfig: { retryCount: 1 },
     })
@@ -172,6 +189,7 @@ describe('syncFupFromHub - execucao', () => {
 
   it('sem_mudanca, hub_falhou e em_andamento nao quebram a execucao', async () => {
     for (const outcome of ['sem_mudanca', 'hub_falhou', 'em_andamento']) {
+      resetFupHubRoundCacheForTest()
       runFupHubSyncMock.mockResolvedValueOnce({ ...RESULT_OK, outcome })
       await expect(syncFupFromHub.run({})).resolves.toBeUndefined()
     }
@@ -275,6 +293,201 @@ describe('syncFupFromHub - execucao', () => {
     vi.setSystemTime(new Date('2099-01-15T21:11:00Z'))
     await syncFupFromHub.run({})
     expect(runFupHubSyncMock).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('syncFupFromHub - cadencia de 1 min com consulta leve', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(INSIDE_WINDOW)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const loggedNothing = () => {
+    expect(mockLogger.info).not.toHaveBeenCalled()
+    expect(mockLogger.warn).not.toHaveBeenCalled()
+    expect(mockLogger.error).not.toHaveBeenCalled()
+  }
+
+  it('hubSyncedAt igual ao ultimo processado: sem rodada completa, sem lease e sem nenhum log; a conexao e fechada', async () => {
+    await syncFupFromHub.run({})
+    expect(runFupHubSyncMock).toHaveBeenCalledTimes(1)
+    mockLogger.info.mockClear()
+    fakeReader.end.mockClear()
+
+    await expect(syncFupFromHub.run({})).resolves.toBeUndefined()
+    await expect(syncFupFromHub.run({})).resolves.toBeUndefined()
+
+    expect(runFupHubSyncMock).toHaveBeenCalledTimes(1)
+    expect(fakeReader.readSync).toHaveBeenCalledTimes(3)
+    expect(createFupHubReaderMock).toHaveBeenCalledTimes(3)
+    expect(fakeReader.end).toHaveBeenCalledTimes(2)
+    // Cache quente: nenhuma leitura do meta alem do cold start (a rodada completa e' mockada e nao le).
+    expect(fakeStore.readMeta).toHaveBeenCalledTimes(1)
+    loggedNothing()
+  })
+
+  it('so a rodada completa loga: "processada" quando mudou, "sem mudanca" quando a impressao e igual', async () => {
+    runFupHubSyncMock.mockResolvedValueOnce({ ...RESULT_OK, outcome: 'sem_mudanca' })
+    await syncFupFromHub.run({})
+    expect(mockLogger.info).toHaveBeenCalledTimes(1)
+    expect(mockLogger.info).toHaveBeenCalledWith('FUP do Hub sem mudança.', expect.any(Object))
+
+    mockLogger.info.mockClear()
+    fakeReader.readSync.mockResolvedValue(syncOk(HUB_AT_2))
+    await syncFupFromHub.run({})
+    expect(mockLogger.info).toHaveBeenCalledTimes(1)
+    expect(mockLogger.info).toHaveBeenCalledWith('FUP do Hub processada.', expect.objectContaining({ outcome: 'gravado' }))
+  })
+
+  it('cold start le o meta exatamente 1 vez: meta igual ao Hub -> sem rodada; as proximas usam o cache', async () => {
+    fakeStore.readMeta.mockResolvedValue(okMeta(HUB_AT_1))
+
+    for (let tick = 0; tick < 3; tick += 1) await syncFupFromHub.run({})
+
+    expect(fakeStore.readMeta).toHaveBeenCalledTimes(1)
+    expect(runFupHubSyncMock).not.toHaveBeenCalled()
+    loggedNothing()
+  })
+
+  it('hubSyncedAt diferente do cache: fluxo completo igual ao de hoje (mesmos argumentos e mesmo log)', async () => {
+    await syncFupFromHub.run({})
+    fakeReader.readSync.mockResolvedValue(syncOk(HUB_AT_2))
+    mockLogger.info.mockClear()
+
+    await syncFupFromHub.run({})
+
+    expect(runFupHubSyncMock).toHaveBeenCalledTimes(2)
+    expect(runFupHubSyncMock).toHaveBeenLastCalledWith({
+      reader: fakeReader,
+      store: fakeStore,
+      trigger: 'agenda',
+      force: false,
+      forceDrop: false,
+    })
+    expect(mockLogger.info).toHaveBeenCalledWith('FUP do Hub processada.', {
+      trigger: 'agenda',
+      outcome: 'gravado',
+      asOf: RESULT_OK.asOf,
+      dataAsOf: RESULT_OK.dataAsOf,
+      counts: RESULT_OK.counts,
+    })
+  })
+
+  it('meta com hubStatus diferente de ok roda a rodada completa mesmo com o mesmo hubSyncedAt', async () => {
+    fakeStore.readMeta.mockResolvedValue(okMeta(HUB_AT_1, { hubStatus: 'erro', outcome: 'hub_falhou' }))
+    await syncFupFromHub.run({})
+    expect(runFupHubSyncMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('Hub com rodada ruim agora roda a completa; hub_falhou zera o cache e o retorno do Hub regrava o meta', async () => {
+    await syncFupFromHub.run({})
+    expect(runFupHubSyncMock).toHaveBeenCalledTimes(1)
+
+    fakeReader.readSync.mockResolvedValue({ hubStatus: 'erro', hubSyncedAt: HUB_AT_1, asOf: '2099-01-15 08:57:03' })
+    runFupHubSyncMock.mockResolvedValueOnce({ ...RESULT_OK, outcome: 'hub_falhou' })
+    await syncFupFromHub.run({})
+    expect(runFupHubSyncMock).toHaveBeenCalledTimes(2)
+
+    // Hub volta com o MESMO hubSyncedAt: o meta esta como hub_falhou, entao precisa rodar de novo.
+    fakeReader.readSync.mockResolvedValue(syncOk(HUB_AT_1))
+    await syncFupFromHub.run({})
+    expect(runFupHubSyncMock).toHaveBeenCalledTimes(3)
+  })
+
+  it.each([
+    ['conexao_falhou', true],
+    ['consulta_falhou', true],
+    ['queda_itens', false],
+    ['lista_vazia', false],
+  ])('aborto (%s) nao avanca o cache: a proxima agenda roda de novo com o mesmo hubSyncedAt', async (code, transient) => {
+    runFupHubSyncMock.mockResolvedValueOnce({ ...RESULT_OK, outcome: `abortado:${code}`, abortDetail: null })
+    if (transient) await expect(syncFupFromHub.run({})).rejects.toThrow()
+    else await expect(syncFupFromHub.run({})).resolves.toBeUndefined()
+
+    await syncFupFromHub.run({})
+    expect(runFupHubSyncMock).toHaveBeenCalledTimes(2)
+
+    // Agora a rodada fechou: o terceiro minuto ja nao roda.
+    await syncFupFromHub.run({})
+    expect(runFupHubSyncMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('erro da rodada completa (ex.: Firestore) nao avanca o cache e propaga para o retry', async () => {
+    runFupHubSyncMock.mockRejectedValueOnce(new Error('firestore indisponivel'))
+    await expect(syncFupFromHub.run({})).rejects.toThrow('firestore indisponivel')
+    expect(fakeReader.end).toHaveBeenCalled()
+
+    await syncFupFromHub.run({})
+    expect(runFupHubSyncMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('em_andamento (lease de outro) nao avanca o cache e a conexao da consulta leve e fechada', async () => {
+    runFupHubSyncMock.mockResolvedValueOnce({ ...RESULT_OK, asOf: '', outcome: 'em_andamento' })
+    await syncFupFromHub.run({})
+    expect(fakeReader.end).toHaveBeenCalledTimes(1)
+
+    await syncFupFromHub.run({})
+    expect(runFupHubSyncMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('erro na consulta leve nao e engolido nem dobra a conexao: avisa com codigo seguro e cai no fluxo completo', async () => {
+    fakeReader.readSync.mockRejectedValueOnce(
+      Object.assign(new Error('falha em host-secreto.invalid password=hunter2'), {
+        code: 'conexao_falhou',
+        driverCode: 'ECONNREFUSED',
+        stage: 'connect',
+      })
+    )
+
+    await expect(syncFupFromHub.run({})).resolves.toBeUndefined()
+
+    expect(createFupHubReaderMock).toHaveBeenCalledTimes(1)
+    expect(runFupHubSyncMock).toHaveBeenCalledTimes(1)
+    expect(runFupHubSyncMock.mock.calls[0][0].reader).toBe(fakeReader)
+    expect(mockLogger.warn).toHaveBeenCalledWith(expect.any(String), {
+      trigger: 'agenda',
+      reason: 'consulta_leve_falhou',
+      code: 'conexao_falhou',
+      abortDetail: { driverCode: 'ECONNREFUSED', stage: 'connect' },
+    })
+    for (const secret of ['host-secreto', 'hunter2', FAKE_SECRET]) expect(everythingLogged()).not.toContain(secret)
+    // Cache nao avanca com decisao sem hubSyncedAt: o proximo minuto consulta e roda de novo.
+    await syncFupFromHub.run({})
+    expect(runFupHubSyncMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('refreshFupFromHub (botao Atualizar agora) ignora a consulta leve e roda sempre a rodada completa', async () => {
+    await syncFupFromHub.run({})
+    await syncFupFromHub.run({})
+    expect(runFupHubSyncMock).toHaveBeenCalledTimes(1)
+    fakeStore.readMeta.mockClear()
+    fakeReader.end.mockClear()
+
+    const handler = getHandler(refreshFupFromHub)
+    await handler({ auth: adminAuth, data: {} })
+    await handler({ auth: adminAuth, data: {} })
+
+    expect(runFupHubSyncMock).toHaveBeenCalledTimes(3)
+    expect(runFupHubSyncMock).toHaveBeenLastCalledWith({
+      reader: fakeReader,
+      store: fakeStore,
+      trigger: 'manual',
+      force: false,
+      forceDrop: false,
+    })
+    expect(fakeStore.readMeta).not.toHaveBeenCalled()
+    expect(fakeReader.readSync).toHaveBeenCalledTimes(2) // so' as 2 da agenda; o manual nao consulta
+    expect(fakeReader.end).not.toHaveBeenCalled()
+  })
+
+  it('fora da janela nem a consulta leve roda', async () => {
+    vi.setSystemTime(AFTER_WINDOW)
+    await syncFupFromHub.run({})
+    expect(fakeReader.readSync).not.toHaveBeenCalled()
+    expect(createFupHubReaderMock).not.toHaveBeenCalled()
   })
 })
 

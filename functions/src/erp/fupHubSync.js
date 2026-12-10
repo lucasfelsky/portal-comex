@@ -5,7 +5,11 @@
 //   erpFupItems/{id}    operacional (looseRow canonico, sem status, sem financeiro);
 //   erpFupFinance/{id}  financeiro (19 colunas de vw_fup_financeiro) - NUNCA no operacional.
 //
-// Regras da rodada (agenda a cada 5 min, seg-sex 07:00-18:10 Brasília; ver `index.js`):
+// Antes da rodada, no caminho da agenda: `shouldRunFullRound` (consulta leve, 1 linha de `vw_fup_sync`) compara o
+// `hubSyncedAt` com o último já processado (cache de módulo; no cold start, o meta, lido 1x). Igual -> `sem_novidade`:
+// sem lease, sem impressão digital, sem escrita. O botão manual não passa por ela.
+//
+// Regras da rodada (agenda a cada minuto, seg-sex 07:00-18:10 Brasília; ver `index.js`):
 //   0. só uma rodada por vez: lease em `erpFupSync/latest` (`runningUntil`); lease vigente -> `em_andamento`;
 //   1. a última rodada do Hub não foi 'ok'  -> grava só o meta (`hub_falhou`), mantém o último dado bom;
 //   2. IMPRESSÃO DIGITAL (contagem + md5 das duas views, calculada no Postgres) igual à última gravada e sem
@@ -45,9 +49,10 @@ export const INTEGRATION_SOURCE_ID = 'dbcorp-hub'
 // Processos gravados em paralelo (uma transação por processo): limita a duração da rodada com o lease aberto.
 export const INTEGRATION_CONCURRENCY = 8
 
-// Agenda do intradiário: a cada 5 min, 07:00-18:55 pelo cron (seg-sex, Brasília); `isWithinFupHubWindow` corta
-// depois das 18:10 (cron não expressa "até 18:10" num único texto).
-export const FUP_HUB_SCHEDULE = '*/5 7-18 * * 1-5'
+// Agenda do intradiário: a cada minuto, 07:00-18:59 pelo cron (seg-sex, Brasília); `isWithinFupHubWindow` corta
+// depois das 18:10 (cron não expressa "até 18:10" num único texto). O minuto é só uma consulta leve a `vw_fup_sync`
+// (`shouldRunFullRound`): a rodada completa só roda quando o Hub tem dado novo (ele sincroniza a cada 5 min).
+export const FUP_HUB_SCHEDULE = '* 7-18 * * 1-5'
 export const FUP_HUB_WINDOW_START_MINUTES = 7 * 60
 export const FUP_HUB_WINDOW_END_MINUTES = 18 * 60 + 10
 
@@ -202,6 +207,85 @@ async function applyProcessUpdates({ store, changedIds, currentRows, at, counts 
   }
   await Promise.all(Array.from({ length: Math.min(INTEGRATION_CONCURRENCY, queue.length) }, worker))
   return firstError
+}
+
+// Rodadas que deixam o dado do Hub todo processado (itens gravados ou já iguais): só elas avançam o cache.
+const CACHE_ADVANCE_OUTCOMES = new Set(['gravado', 'sem_mudanca'])
+
+// Cache do último `hubSyncedAt` processado COM SUCESSO. Vive no módulo da função (instância quente, `maxInstances: 1`);
+// `metaLoaded` garante que o meta é lido no máximo 1x por instância (cold start).
+export function createFupHubRoundCache() {
+  return { hubSyncedAt: '', metaLoaded: false }
+}
+
+// Consulta leve antes do lease (caminho da agenda): 1 linha de `vw_fup_sync` no mesmo `reader` da rodada completa
+// (a conexão é aberta 1x por invocação e reaproveitada). Devolve:
+//   { run: false, outcome: 'sem_novidade', hubSyncedAt }        -> nada a fazer: o chamador NÃO loga nem grava;
+//   { run: true, reason, hubSyncedAt, errorCode?, abortDetail? } -> segue o fluxo completo (`runFupHubSync`).
+// `hubSyncedAt` só vem preenchido quando o Hub estava 'ok' na consulta (é o valor que o cache assume se a rodada
+// completa terminar bem; ver `advanceFupHubRoundCache`). Erro na consulta leve NÃO é engolido: volta como
+// `reason: 'consulta_leve_falhou'` + código curto seguro, e a rodada completa (que reaproveita a mesma conexão ou o
+// mesmo erro de conexão) trata o `hub_falhou`/aborto como sempre.
+export async function shouldRunFullRound({ reader, store, cache }) {
+  let sync
+  try {
+    sync = await reader.readSync()
+  } catch (error) {
+    return {
+      run: true,
+      reason: 'consulta_leve_falhou',
+      hubSyncedAt: '',
+      errorCode: safeCode(error),
+      abortDetail: safeDetail(error),
+    }
+  }
+
+  const hubSyncedAt = String(sync?.hubSyncedAt ?? '')
+  // Hub com rodada ruim (ou sem carimbo): a rodada completa grava o meta (`hub_falhou`/aborto) como sempre.
+  if (sync?.hubStatus !== 'ok') return { run: true, reason: 'hub_nao_ok', hubSyncedAt: '' }
+  if (!hubSyncedAt) return { run: true, reason: 'sem_carimbo', hubSyncedAt: '' }
+
+  // Cold start: cache vazio e meta ainda não lido nesta instância -> 1 leitura do meta. Só vale como "já processado"
+  // se a última rodada gravada terminou bem (gravado/sem_mudanca) com o Hub 'ok'; aborto e `hub_falhou` não valem
+  // (o meta de um aborto guarda o `hubSyncedAt` do dado que NÃO foi gravado).
+  if (!cache.hubSyncedAt && !cache.metaLoaded) {
+    let meta
+    try {
+      meta = await store.readMeta()
+    } catch (error) {
+      return { run: true, reason: 'meta_falhou', hubSyncedAt, errorCode: safeCode(error), abortDetail: null }
+    }
+    cache.metaLoaded = true
+    if (
+      meta?.hubStatus === 'ok' &&
+      CACHE_ADVANCE_OUTCOMES.has(meta.outcome) &&
+      typeof meta.hubSyncedAt === 'string' &&
+      meta.hubSyncedAt
+    ) {
+      cache.hubSyncedAt = meta.hubSyncedAt
+    }
+  }
+
+  if (cache.hubSyncedAt && cache.hubSyncedAt === hubSyncedAt) {
+    return { run: false, outcome: 'sem_novidade', hubSyncedAt }
+  }
+  return { run: true, reason: cache.hubSyncedAt ? 'dado_novo' : 'sem_cache', hubSyncedAt }
+}
+
+// Avança o cache SÓ depois de a rodada completa terminar com sucesso. Aborto, `em_andamento` ou erro (o chamador nem
+// chega aqui) deixam o cache como está: a próxima tentativa roda de novo. `hub_falhou` ZERA o cache: o meta passou a
+// dizer que o Hub não está ok, então mesmo que ele volte com o mesmo `hubSyncedAt` a rodada completa precisa regravar
+// o meta. Devolve true se avançou.
+export function updateFupHubRoundCache(cache, decision, result) {
+  if (result?.outcome === 'hub_falhou') {
+    cache.hubSyncedAt = ''
+    cache.metaLoaded = true
+    return false
+  }
+  if (!decision?.hubSyncedAt || !CACHE_ADVANCE_OUTCOMES.has(result?.outcome)) return false
+  cache.hubSyncedAt = decision.hubSyncedAt
+  cache.metaLoaded = true
+  return true
 }
 
 // reader: { readSync, readFingerprint, readOperational, readFinance, end? }
