@@ -179,6 +179,17 @@ export function isHookPending(meta) {
   return meta?.hookPending === true || Number(meta?.processErrors) > 0
 }
 
+// Carimbo `at` dos grupos do aviso (e `lastAt` do documento): `YYYY-MM-DD HH:mm:ss` em Brasilia, a partir do dado do Hub, que ja vem
+// com segundos. Com segundos, a trava do "visto" (rules: `seenUpTo == lastAt`) distingue gravacoes do mesmo minuto; limite
+// residual: duas no MESMO segundo ainda colidem. Sem segundos na origem (so' HH:mm), mantem HH:mm (o aplicador aceita os dois).
+// Fora do formato, devolve o corte antigo (o aplicador rejeita com data_invalida, como antes). Sem `Date`, sem fuso.
+export function integrationAt(dataAsOf) {
+  const text = typeof dataAsOf === 'string' ? dataAsOf : ''
+  const match = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})(?::(\d{2}))?/.exec(text)
+  if (!match) return text.slice(0, 16)
+  return match[3] === undefined ? `${match[1]} ${match[2]}` : `${match[1]} ${match[2]}:${match[3]}`
+}
+
 // Gancho do aviso "Atualizações". Nunca lança: devolve o código do primeiro erro (ou null) e mexe só em `counts`.
 // `currentRows` = Map<itemId, row canônico> com TODOS os itens ativos da rodada (o conjunto atual do Hub).
 // `reprocessAll` (meta anterior com gancho pendente): todos os processos vinculados entram, não só os dos `changedIds`.
@@ -484,7 +495,7 @@ export async function runFupHubSync({
         const codeValue = await reprocessFromReader({
           reader,
           store,
-          at: dataAsOf.slice(0, 16),
+          at: integrationAt(dataAsOf),
           counts,
           mode: integrationMode,
         })
@@ -609,7 +620,7 @@ export async function runFupHubSync({
         store,
         changedIds: itemEntries.map((entry) => entry.id),
         currentRows: operationalIndex.byId,
-        at: dataAsOf.slice(0, 16),
+        at: integrationAt(dataAsOf),
         counts,
         reprocessAll: hookWasPending,
         mode: integrationMode,

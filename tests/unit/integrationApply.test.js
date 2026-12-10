@@ -492,6 +492,48 @@ describe('primeiro contato (protectFirstContact) - respeita o valor do Portal e 
     expect(rows[0].note).toBe('')
   })
 
+  describe('par atomico fora do primeiro contato (meia edicao manual trava o par inteiro)', () => {
+    const applied = { vesselName: 'OMEGA STAR', voyage: 'V.123', duimpNumber: '99/000001-0', duimpRegisteredAt: '2099-01-20T10:00' }
+    const lastApplied = { ...applied }
+    const held = (rows) => rows.map((row) => [row.field, row.status, row.note])
+
+    it('viagem editada a mao: o navio novo tambem nao aplica (MANUAL_EDIT_NOTE), patch vazio, base intacta', () => {
+      const process = baseProcess({ ...applied, voyage: 'V.HUMANA' })
+      const { rows, patch, baseline } = diffProcessFields(process, { vesselName: 'ALFA STAR', voyage: 'V.9' }, { protectFirstContact: true, lastApplied })
+      expect(patch).toEqual({})
+      expect(baseline).toEqual({})
+      expect(held(rows)).toEqual([
+        ['vesselName', 'editado_a_mao', MANUAL_EDIT_NOTE],
+        ['voyage', 'editado_a_mao', MANUAL_EDIT_NOTE],
+      ])
+    })
+
+    it('par incompleto: so o nº da DUIMP vem e a data esta editada a mao -> o nº nao aplica; sem edicao -> aplica', () => {
+      const locked = diffProcessFields(baseProcess({ ...applied, duimpRegisteredAt: '2099-01-21T08:00' }), { duimpNumber: '99/000002-0' }, { protectFirstContact: true, lastApplied })
+      expect(locked.patch).toEqual({})
+      expect(held(locked.rows)).toEqual([['duimpNumber', 'editado_a_mao', MANUAL_EDIT_NOTE]])
+
+      const free = diffProcessFields(baseProcess(applied), { duimpNumber: '99/000002-0' }, { protectFirstContact: true, lastApplied })
+      expect(free.patch).toEqual({ duimpNumber: '99/000002-0' })
+    })
+
+    it('sem protectFirstContact (sombra) nada muda: so a metade editada fica como editado_a_mao, a outra segue "aplicar"', () => {
+      const process = baseProcess({ ...applied, voyage: 'V.HUMANA' })
+      const { rows, patch } = diffProcessFields(process, { vesselName: 'ALFA STAR', voyage: 'V.9' }, { lastApplied })
+      expect(patch).toEqual({ vesselName: 'ALFA STAR' })
+      expect(held(rows)).toEqual([
+        ['vesselName', 'aplicar', ''],
+        ['voyage', 'editado_a_mao', MANUAL_EDIT_NOTE],
+      ])
+    })
+
+    it('metade sem edicao nao trava; o outro par continua independente', () => {
+      const process = baseProcess({ ...applied, duimpNumber: '99/000009-0' }) // so' a DUIMP editada
+      const { patch } = diffProcessFields(process, { vesselName: 'ALFA STAR', voyage: 'V.9', duimpNumber: '99/000002-0', duimpRegisteredAt: '2099-02-01' }, { protectFirstContact: true, lastApplied })
+      expect(patch).toEqual({ vesselName: 'ALFA STAR', voyage: 'V.9' })
+    })
+  })
+
   it('transacao: grava so o que o Portal tinha vazio, mantem o diferente com linha e nota, e grava a base de todos', async () => {
     const db = createFakeDb({ [processPath]: baseProcess() })
     const result = await runProtected(db, { values: HUB })
@@ -705,6 +747,7 @@ describe('applyIntegrationChanges - teto do log e guardas', () => {
     await expect(run(db, { processId: '' })).rejects.toThrow('processo_invalido')
     await expect(run(db, { at: '2099-01-15T08:58:00.000Z' })).rejects.toThrow('data_invalida')
     await expect(run(db, { at: '2099-02-31 08:58' })).rejects.toThrow('data_invalida')
+    await expect(run(db, { at: '2099-01-15 08:58:3' })).rejects.toThrow('data_invalida')
     await expect(run({}, {})).rejects.toThrow('db_invalido')
     expect(db.writes).toEqual([])
   })
