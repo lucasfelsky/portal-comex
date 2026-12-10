@@ -53,6 +53,8 @@ function describeFailure(error, stage, processId) {
     status,
     name: typeof error?.name === 'string' ? error.name.slice(0, 40) : null,
     detail,
+    // So' falha de rede do cliente da Next: qual rota, por que o fetch lancou e quanto demorou.
+    ...(fromClient && error?.info ? { network: error.info } : {}),
   }
 }
 

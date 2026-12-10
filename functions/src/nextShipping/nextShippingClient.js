@@ -13,11 +13,31 @@ const DEFAULT_TIMEOUT_MS = 15000
 const EXPIRY_MARGIN_MS = 60000
 
 export class NextShippingError extends Error {
-  constructor(code, status = null) {
+  // `info` (opcional, so' diagnostico de rede): { endpoint, cause, errorName, elapsedMs }. Nunca a mensagem do erro
+  // original (poderia trazer host/URL) nem a query da consulta (traz o House BL).
+  constructor(code, status = null, info = null) {
     super(code)
     this.name = 'NextShippingError'
     this.code = code
     this.status = status
+    this.info = info
+  }
+}
+
+const SAFE_TOKEN = /^[A-Za-z][A-Za-z0-9_]{1,40}$/
+
+function safeToken(value) {
+  return typeof value === 'string' && SAFE_TOKEN.test(value) ? value : null
+}
+
+// Por que o fetch lancou: nome do erro e codigo da causa (ex.: TimeoutError / AbortError, UND_ERR_CONNECT_TIMEOUT,
+// ECONNRESET, ENOTFOUND), sem texto livre.
+function describeFetchError(error, path, startedAt, now) {
+  return {
+    endpoint: String(path).split('?')[0].slice(0, 60),
+    cause: safeToken(error?.cause?.code) ?? safeToken(error?.code),
+    errorName: safeToken(error?.name),
+    elapsedMs: Math.max(0, now() - startedAt),
   }
 }
 
@@ -42,6 +62,7 @@ export function createNextShippingClient({
   async function rawRequest(method, path, { body, token } = {}) {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
+    const startedAt = now()
     try {
       return await fetchImpl(`${baseUrl}${path}`, {
         method,
@@ -53,8 +74,8 @@ export function createNextShippingClient({
         body: body ? JSON.stringify(body) : undefined,
         signal: controller.signal,
       })
-    } catch {
-      throw new NextShippingError('rede_falhou')
+    } catch (error) {
+      throw new NextShippingError('rede_falhou', null, describeFetchError(error, path, startedAt, now))
     } finally {
       clearTimeout(timer)
     }
