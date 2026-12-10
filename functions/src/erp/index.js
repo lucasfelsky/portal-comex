@@ -40,6 +40,8 @@ const fupHubRoundCache = createFupHubRoundCache()
 export function resetFupHubRoundCacheForTest() {
   fupHubRoundCache.hubSyncedAt = ''
   fupHubRoundCache.metaLoaded = false
+  fupHubRoundCache.hookPending = false
+  fupHubRoundCache.hookRetryAt = 0
 }
 
 // Uma rodada: leitor novo (1 conexao) + store Admin SDK. Log so' com contagens e codigos.

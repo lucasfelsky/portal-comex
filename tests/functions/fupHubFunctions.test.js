@@ -433,6 +433,53 @@ describe('syncFupFromHub - cadencia de 1 min com consulta leve', () => {
     expect(runFupHubSyncMock).toHaveBeenCalledTimes(2)
   })
 
+  it('gancho pendente no meta (cold start): roda a rodada completa mesmo com o mesmo hubSyncedAt, 1x; depois volta ao cache', async () => {
+    fakeStore.readMeta.mockResolvedValue(okMeta(HUB_AT_1, { hookPending: true }))
+
+    await syncFupFromHub.run({})
+    expect(runFupHubSyncMock).toHaveBeenCalledTimes(1)
+    // A rodada (mock) terminou sem erro no gancho: o marcador cai e o proximo minuto e' sem_novidade.
+    await syncFupFromHub.run({})
+    await syncFupFromHub.run({})
+    expect(runFupHubSyncMock).toHaveBeenCalledTimes(1)
+    expect(fakeStore.readMeta).toHaveBeenCalledTimes(1)
+  })
+
+  it('processErrors > 0 no meta (sem o marcador, meta antigo) tambem forca a rodada completa', async () => {
+    fakeStore.readMeta.mockResolvedValue(okMeta(HUB_AT_1, { processErrors: 2 }))
+    await syncFupFromHub.run({})
+    expect(runFupHubSyncMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('gancho que falhou de novo: so tenta outra vez depois de 5 min (erro persistente nao vira 1 rodada por minuto)', async () => {
+    const failedHook = { ...RESULT_OK, counts: { ...RESULT_OK.counts, processErrors: 1 } }
+    runFupHubSyncMock.mockResolvedValue(failedHook)
+    await syncFupFromHub.run({})
+    expect(runFupHubSyncMock).toHaveBeenCalledTimes(1)
+
+    // Mesmo carimbo do Hub, 1 e 4 minutos depois: nada.
+    vi.setSystemTime(new Date(INSIDE_WINDOW.getTime() + 60 * 1000))
+    await syncFupFromHub.run({})
+    vi.setSystemTime(new Date(INSIDE_WINDOW.getTime() + 4 * 60 * 1000))
+    await syncFupFromHub.run({})
+    expect(runFupHubSyncMock).toHaveBeenCalledTimes(1)
+
+    // 5 minutos: nova tentativa, agora com o gancho ok -> o marcador cai.
+    runFupHubSyncMock.mockResolvedValue(RESULT_OK)
+    vi.setSystemTime(new Date(INSIDE_WINDOW.getTime() + 5 * 60 * 1000))
+    await syncFupFromHub.run({})
+    expect(runFupHubSyncMock).toHaveBeenCalledTimes(2)
+    vi.setSystemTime(new Date(INSIDE_WINDOW.getTime() + 6 * 60 * 1000))
+    await syncFupFromHub.run({})
+    expect(runFupHubSyncMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('sem marcador no meta nem erro na rodada: nenhuma rodada extra (carimbo igual segue sem_novidade)', async () => {
+    fakeStore.readMeta.mockResolvedValue(okMeta(HUB_AT_1, { hookPending: false, processErrors: 0 }))
+    for (let tick = 0; tick < 3; tick += 1) await syncFupFromHub.run({})
+    expect(runFupHubSyncMock).not.toHaveBeenCalled()
+  })
+
   it('erro na consulta leve nao e engolido nem dobra a conexao: avisa com codigo seguro e cai no fluxo completo', async () => {
     fakeReader.readSync.mockRejectedValueOnce(
       Object.assign(new Error('falha em host-secreto.invalid password=hunter2'), {
