@@ -449,6 +449,8 @@ describe('firestore.rules structure', () => {
       'controlWashes',
       // C9 do Controle: historico de alteracoes do controle, so admin, so acrescimo.
       'controlHistory',
+      // Aviso "Atualizacoes" das integracoes: so admin; cliente so marca como visto.
+      'integrationUpdates',
     ]
 
     for (const collection of expectedCollections) {
@@ -1043,6 +1045,67 @@ describe('firestore.rules structure', () => {
       const comment = rules.slice(start, rules.indexOf('match /erpFupSync/'))
       expect(comment).toContain('Admin SDK')
       expect(comment).toContain('L44')
+    })
+  })
+
+  describe('Atualizações das integrações — integrationUpdates (só admin, cliente só marca como visto)', () => {
+    const readMatch = () => {
+      const match = rules.match(/match\s+\/integrationUpdates\/\{[a-zA-Z]+\}\s*\{([\s\S]*?)\n\s{4}\}/)
+      expect(match, 'match /integrationUpdates nao encontrado').not.toBeNull()
+      return match[1]
+    }
+    const conditionsOf = (body) =>
+      [...body.replace(/\/\/[^\n]*/g, '').matchAll(/allow\s+([a-z, ]+):\s*if\s+([^;]*);/g)].map((match) => ({
+        methods: match[1].replace(/\s+/g, ''),
+        condition: match[2].replace(/\s+/g, ' ').trim(),
+      }))
+
+    it('read so isAdmin() e create/delete: if false', () => {
+      const conditions = conditionsOf(readMatch())
+      expect(conditions[0]).toEqual({ methods: 'read', condition: 'isAdmin()' })
+      expect(conditions[1]).toEqual({ methods: 'create,delete', condition: 'false' })
+      expect(conditions).toHaveLength(3)
+    })
+
+    it('update: so admin, hasOnly nos 5 campos do visto e as 5 travas (pending, seenUpTo, seenAt, seenById, seenByName)', () => {
+      const update = conditionsOf(readMatch())[2]
+      expect(update.methods).toBe('update')
+      const condition = update.condition
+      expect(condition.startsWith('isAdmin()')).toBe(true)
+      const list = condition.match(/affectedKeys\(\)\s*\.hasOnly\(\[([^\]]*)\]\)/)
+      expect(list, 'hasOnly nao encontrado').not.toBeNull()
+      expect([...list[1].matchAll(/'([^']+)'/g)].map((m) => m[1]).sort()).toEqual(
+        ['pending', 'seenAt', 'seenById', 'seenByName', 'seenUpTo']
+      )
+      expect(condition).toContain('request.resource.data.pending == false')
+      expect(condition).toContain('request.resource.data.seenUpTo == resource.data.lastAt')
+      expect(condition).toContain('request.resource.data.seenAt == request.time')
+      expect(condition).toContain('request.resource.data.seenById == request.auth.uid')
+      expect(condition).toContain('request.resource.data.seenByName == myName()')
+    })
+
+    it('sem allow permissivo (nem "write", nem "if true", nem get()/exists()) e sem limites numericos', () => {
+      const body = readMatch().replace(/\/\/[^\n]*/g, '')
+      expect(body).not.toMatch(/allow\s+write\b/)
+      expect(body).not.toMatch(/\bif\s+true\b/)
+      expect(body).not.toMatch(/\bget\s*\(|\bexists\s*\(/)
+      expect(body).not.toMatch(/size\(\)\s*<=|<=\s*\d/)
+    })
+
+    it('o bloco registra que so o Admin SDK grava e a trava otimista do visto', () => {
+      const start = rules.indexOf('Aviso "Atualizacoes" das integracoes')
+      expect(start).toBeGreaterThan(-1)
+      const comment = rules.slice(start, rules.indexOf('match /integrationUpdates/'))
+      expect(comment).toContain('Admin SDK')
+      expect(comment).toContain('seenUpTo == lastAt')
+    })
+
+    it('as rules das colecoes do ERP nao citam a colecao de atualizacoes', () => {
+      for (const collection of ['erpSnapshots', 'erpProcessHints', 'erpFupSync']) {
+        const match = rules.match(new RegExp(`match\\s+/${collection}/\\{[a-zA-Z]+\\}\\s*\\{([\\s\\S]*?)\\n\\s{4}\\}`))
+        expect(match, `match /${collection} nao encontrado`).not.toBeNull()
+        expect(match[1]).not.toMatch(/integrationUpdates/)
+      }
     })
   })
 
