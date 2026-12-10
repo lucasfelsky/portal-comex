@@ -876,6 +876,21 @@ export default function ProcessesPage() {
     }
   }, [isAdmin])
 
+  // Detalhe: "Marcar como visto" gravou. A lista deixa de mostrar o aviso sem recarregar (o efeito acima só
+  // relê ao montar e ao voltar o foco da aba) e o admin recebe a confirmação.
+  const handleIntegrationUpdatesSeen = useCallback(
+    (processId) => {
+      setIntegrationUpdates((current) => {
+        if (!current.has(processId)) return current
+        const next = new Map(current)
+        next.delete(processId)
+        return next
+      })
+      toast.success('Atualizações marcadas como vistas.')
+    },
+    [toast]
+  )
+
   useEffect(() => {
     latestDraftPostReceiptImagesRef.current = draft.postReceiptImages
   }, [draft.postReceiptImages])
@@ -2370,6 +2385,7 @@ export default function ProcessesPage() {
           onDeleteProcess={handleDeleteProcess}
           onSendMessage={handleSendMessage}
           onDeleteMessage={handleDeleteMessage}
+          onIntegrationUpdatesSeen={isAdmin ? handleIntegrationUpdatesSeen : undefined}
         />
       ) : null}
 

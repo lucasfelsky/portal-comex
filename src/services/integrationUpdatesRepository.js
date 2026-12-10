@@ -7,7 +7,16 @@
 // `status: 'sombra'` — nada foi gravado no processo. O front NÃO pode anunciar "aplicadas" para isso; por
 // padrão só são VISÍVEIS os grupos `mode === 'aplicar'` com linhas `status` 'aplicado' ou 'editado_a_mao'.
 // Um processo só tem aviso se restar pelo menos 1 linha visível.
-import { collection, getDocs, query, where } from 'firebase/firestore/lite'
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  serverTimestamp,
+  updateDoc,
+  where,
+} from 'firebase/firestore/lite'
 import { firestore, isFirebaseConfigured } from '../lib/firebase'
 import { repairTextEncoding } from '../utils/textEncoding'
 
@@ -120,4 +129,47 @@ export async function loadPendingIntegrationUpdates() {
     if (entry) result.set(entry.processId, entry)
   }
   return result
+}
+
+// Aviso de UM processo (detalhe F4c): 1 leitura do documento, sem listener. -> aviso visível
+// ({ processId, lastAt, groups, rowCount, sourceIds, allApplied }) ou `null` quando não há o que mostrar:
+// Firebase não configurado, documento inexistente, já visto (`pending === false`) ou sem linha visível
+// (grupos de sombra NUNCA aparecem enquanto `SHOW_SHADOW_GROUPS` for `false`). Erro de leitura propaga.
+export async function loadIntegrationUpdate(processId) {
+  const id = typeof processId === 'string' ? processId.trim() : ''
+  if (id === '' || !isFirebaseConfigured || !firestore) return null
+
+  const snapshot = await getDoc(doc(firestore, INTEGRATION_UPDATES_COLLECTION, id))
+  if (!snapshot.exists()) return null
+  return getVisibleIntegrationUpdate(normalizeIntegrationUpdate(snapshot.id ?? id, snapshot.data()))
+}
+
+// "Marcar como visto": o ÚNICO update que as rules (`integrationUpdates`, fatia 2) deixam o cliente fazer.
+// O conjunto de chaves é exatamente { pending, seenUpTo, seenAt, seenById, seenByName } com `pending: false`,
+// `seenUpTo` igual ao `lastAt` do documento (trava otimista: aviso novo no meio invalida o "visto"),
+// `seenAt` = hora do servidor, `seenById` = uid e `seenByName` = nome do ator (mesma convenção de
+// `saveProcess`: `actor.name`, senão e-mail). `lastAt` é o que o front CARREGOU; se o servidor já gravou outro,
+// o Firestore responde `permission-denied`: o erro sai com `code === 'permission-denied'` para o componente
+// recarregar o documento e mostrar o aviso novo.
+export async function markIntegrationUpdatesSeen(processId, lastAt, { actor = null } = {}) {
+  const id = typeof processId === 'string' ? processId.trim() : ''
+  const seenUpTo = typeof lastAt === 'string' ? lastAt.trim() : ''
+  if (id === '' || seenUpTo === '') {
+    throw Object.assign(new Error('Aviso sem identificação para marcar como visto.'), { code: 'invalid-argument' })
+  }
+  if (!isFirebaseConfigured || !firestore) {
+    throw Object.assign(new Error('Firebase não configurado.'), { code: 'unavailable' })
+  }
+
+  await updateDoc(doc(firestore, INTEGRATION_UPDATES_COLLECTION, id), {
+    pending: false,
+    seenUpTo,
+    seenAt: serverTimestamp(),
+    seenById: String(actor?.uid ?? actor?.id ?? '').trim(),
+    seenByName: String(actor?.name ?? actor?.email ?? '').trim(),
+  })
+}
+
+export function isPermissionDeniedError(error) {
+  return error?.code === 'permission-denied'
 }

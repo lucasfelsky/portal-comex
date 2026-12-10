@@ -245,6 +245,8 @@ beforeEach(() => {
   // Aviso "Atualizações": o admin consulta `integrationUpdates` ao montar; sem isto falaria com o Firestore de
   // verdade. Espiado (e não vi.mock) porque o `erpReadOnlyGuard` conta os mocks desta suite em 18.
   vi.spyOn(integrationUpdatesRepository, 'loadPendingIntegrationUpdates').mockResolvedValue(new Map())
+  // Idem para o detalhe (botão 'Atualizações' do admin): relê só integrationUpdates/{id}.
+  vi.spyOn(integrationUpdatesRepository, 'loadIntegrationUpdate').mockResolvedValue(null)
 })
 
 afterEach(() => {

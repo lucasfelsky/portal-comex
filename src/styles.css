@@ -29096,3 +29096,463 @@ body.ccf-kbd .mobile-bottom-nav {
   position: relative;
   z-index: 3;
 }
+
+/* Aviso "Atualizações" no detalhe do processo (F4c desktop, variante A do mock aprovado): botão compacto com contador ao lado de "Editar processo", pop-up animado (stagger por grupo, "antes" riscado -> "agora" destacado, chip de delta, faixa "Fontes deste processo", rodapé com "Marcar como visto"), estado "Em dia" e contorno verde nos cartões do resumo. Bloco escopado em upd-wrap, upd-btn, upd-pop, upd-grp, upd-prow e upd-stat, só tokens existentes, sem media query, sem hex e sem rgba: o movimento reduzido é tratado no JS (upd-wrap--still e upd-stat--still). Reaproveita os keyframes upd-ring e upd-spin do bloco da Fila de chegadas. */
+
+.upd-wrap {
+  position: relative;
+}
+
+.upd-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 44px;
+  padding: 0 14px 0 12px;
+  border: 1px solid color-mix(in srgb, var(--primary-700) 30%, transparent);
+  border-radius: 12px;
+  background: var(--primary-50);
+  color: var(--primary-700);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: normal;
+  letter-spacing: normal;
+  text-transform: none;
+  cursor: pointer;
+  transition:
+    box-shadow 0.2s,
+    border-color 0.2s,
+    transform 0.25s var(--ease-spring);
+}
+
+.upd-btn svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+.upd-btn__spin {
+  animation: upd-spin 0.9s var(--ease-spring) 0.1s 1 both;
+}
+
+.upd-btn__n {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 99px;
+  background: var(--ink);
+  color: var(--surface);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.upd-btn::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border: 2px solid var(--primary);
+  border-radius: 15px;
+  opacity: 0;
+  pointer-events: none;
+  animation: upd-ring 2.4s ease-out 2;
+}
+
+.upd-wrap:hover .upd-btn:not(:disabled),
+.upd-wrap:focus-within .upd-btn:not(:disabled),
+.upd-wrap--open .upd-btn:not(:disabled) {
+  border-color: var(--primary-700);
+  box-shadow: var(--shadow-md);
+  transform: translateY(-1px);
+}
+
+.upd-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.upd-btn--empty {
+  border-color: var(--border);
+  background: var(--surface-alt);
+  color: var(--ink-soft);
+  cursor: default;
+}
+
+.upd-btn--empty::after {
+  display: none;
+}
+
+.upd-wrap--still .upd-btn,
+.upd-wrap--still .upd-btn::after,
+.upd-wrap--still .upd-btn__spin {
+  animation: none;
+  transition: none;
+}
+
+/* Pop-up: abre por hover, foco ou clique (classe upd-wrap--open). Sempre no DOM; fechado fica visibility: hidden. */
+.upd-pop {
+  position: absolute;
+  top: calc(100% + 14px);
+  right: -4px;
+  z-index: 30;
+  width: min(430px, 86vw);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow:
+    var(--shadow-lg),
+    0 0 0 1px color-mix(in srgb, var(--navy) 8%, transparent);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-10px) scale(0.9);
+  transform-origin: calc(100% - 64px) -10px;
+  transition:
+    opacity 0.18s ease,
+    transform 0.34s var(--ease-spring),
+    visibility 0s 0.34s;
+}
+
+/* Ponte invisível sobre o vão de 14 px entre o botão e o pop-up: ir do botão ao pop-up com o mouse não fecha. */
+.upd-pop::after {
+  content: "";
+  position: absolute;
+  top: -16px;
+  right: 0;
+  left: 0;
+  height: 16px;
+}
+
+.upd-pop::before {
+  content: "";
+  position: absolute;
+  top: -7px;
+  right: 56px;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  background: var(--primary-50);
+  box-shadow: -2px -2px 3px color-mix(in srgb, var(--navy) 5%, transparent);
+  transform: rotate(45deg);
+}
+
+.upd-wrap--open > .upd-pop {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition-delay: 0s;
+}
+
+.upd-wrap--still .upd-pop {
+  transition: none;
+}
+
+.upd-pop__in {
+  position: relative;
+  overflow: hidden;
+  border-radius: inherit;
+  background: var(--surface);
+}
+
+.upd-pop__head {
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(135deg, var(--primary-50), var(--surface));
+}
+
+.upd-pop__head h3 {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 15px;
+  line-height: normal;
+}
+
+.upd-pop__head p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: normal;
+  color: var(--text-muted);
+}
+
+.upd-pop__body {
+  max-height: 340px;
+  padding: 6px 0;
+  overflow: auto;
+}
+
+.upd-grp {
+  padding: 8px 16px 4px;
+}
+
+.upd-grp__h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+.upd-grp__h time {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text-muted);
+}
+
+.upd-prow {
+  display: grid;
+  grid-template-columns: 100px 1fr;
+  align-items: start;
+  gap: 10px;
+  padding: 9px 0;
+  border-bottom: 1px dashed var(--border);
+}
+
+.upd-grp .upd-prow:last-child {
+  border-bottom: 0;
+}
+
+.upd-prow__f {
+  padding-top: 2px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+
+.upd-prow__v {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.upd-old {
+  color: var(--text-muted);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--danger) 60%, transparent);
+}
+
+.upd-arrow {
+  display: inline-flex;
+  color: var(--primary-700);
+}
+
+.upd-arrow svg {
+  width: 15px;
+  height: 15px;
+}
+
+.upd-new {
+  padding: 0 2px;
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--primary) 38%, transparent),
+    color-mix(in srgb, var(--primary) 38%, transparent)
+  );
+  background-position: 0 90%;
+  background-repeat: no-repeat;
+  background-size: 0% 55%;
+  font-weight: 800;
+}
+
+.upd-wrap--open .upd-new {
+  background-size: 100% 55%;
+  transition: background-size 0.5s ease 0.35s;
+}
+
+.upd-wrap--still .upd-new {
+  background-size: 100% 55%;
+  transition: none;
+}
+
+.upd-delta {
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: var(--warning-50);
+  color: var(--warning-700);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.upd-delta--good {
+  background: var(--success-50);
+  color: var(--success-700);
+}
+
+/* Linha "editado à mão": o valor do Portal ficou como estava; o do aviso não foi aplicado. */
+.upd-kept {
+  font-weight: 700;
+}
+
+.upd-prow__sent {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.upd-delta--held {
+  background: var(--neutral-50);
+  color: var(--neutral-700);
+}
+
+.upd-prow__note {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.upd-pop__srcs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
+}
+
+.upd-pop__srcs-title {
+  margin-right: 4px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+.upd-src-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--c) 12%, var(--surface));
+  color: color-mix(in srgb, var(--c) 70%, var(--ink));
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.upd-pop__msg {
+  margin: 0;
+  padding: 8px 16px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.upd-pop__msg--error {
+  color: var(--danger-700);
+}
+
+.upd-pop__msg--stale {
+  background: var(--warning-50);
+  color: var(--warning-700);
+}
+
+.upd-pop__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-alt);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.upd-seen-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 99px;
+  background: var(--surface);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: normal;
+  letter-spacing: normal;
+  text-transform: none;
+  cursor: pointer;
+}
+
+.upd-seen-btn svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.upd-seen-btn:hover:not(:disabled) {
+  border-color: var(--primary-700);
+  background: var(--primary-50);
+}
+
+.upd-seen-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.upd-seen-btn:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+/* Entrada escalonada: cabeçalho, grupos, fontes e rodapé sobem em sequência (--i vem do JSX). */
+.upd-pop .upd-grp,
+.upd-pop__head,
+.upd-pop__foot,
+.upd-pop__srcs {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+.upd-wrap--open > .upd-pop .upd-pop__head,
+.upd-wrap--open > .upd-pop .upd-grp,
+.upd-wrap--open > .upd-pop .upd-pop__foot,
+.upd-wrap--open > .upd-pop .upd-pop__srcs {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 0.28s ease,
+    transform 0.38s var(--ease-spring);
+  transition-delay: calc(70ms + var(--i, 0) * 70ms);
+}
+
+.upd-wrap--still .upd-pop .upd-grp,
+.upd-wrap--still .upd-pop__head,
+.upd-wrap--still .upd-pop__foot,
+.upd-wrap--still .upd-pop__srcs {
+  opacity: 1;
+  transform: none;
+  transition: none;
+}
+
+/* Cartões do resumo que o aviso alimenta, enquanto o pop-up está aberto. */
+.process-detail-view .pdv-stat.upd-stat--hl {
+  border-color: var(--primary-700);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 28%, transparent);
+  animation: upd-stat-hl 0.3s ease;
+}
+
+.process-detail-view .pdv-stat.upd-stat--still {
+  animation: none;
+}
+
+@keyframes upd-stat-hl {
+  from {
+    border-color: var(--border);
+    box-shadow: 0 0 0 0 transparent;
+  }
+}

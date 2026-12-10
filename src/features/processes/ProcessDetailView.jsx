@@ -129,9 +129,16 @@ export default function ProcessDetailView({
   onDeleteProcess,
   onSendMessage,
   onDeleteMessage,
+  onIntegrationUpdatesSeen,
 }) {
   const [isConfirmDeleteOpen, setIsConfirmDeleteOpen] = useState(false)
   const [isMoreOpen, setIsMoreOpen] = useState(false)
+  // Aviso "Atualizações" (só admin, arvore desktop): cartões do resumo que acendem enquanto o pop-up do botao esta aberto.
+  const [integrationHighlight, setIntegrationHighlight] = useState([])
+  const integrationUpdates = useMemo(
+    () => ({ actor: profile, onSeen: onIntegrationUpdatesSeen, onHighlightChange: setIntegrationHighlight }),
+    [profile, onIntegrationUpdatesSeen]
+  )
   // Mobile (<=720px): Favoritar e "..." sobem pra barra do topo (nav bar do
   // iOS); no desktop ficam na toolbar abaixo do titulo, como sempre.
   const isMobileLayout = useMobileLayout()
@@ -868,6 +875,7 @@ export default function ProcessDetailView({
           onEditMode={onEditMode}
           onPostReceiptEditMode={onPostReceiptEditMode}
           onCollectionStatusEditMode={onCollectionStatusEditMode}
+          integrationUpdates={integrationUpdates}
         />
         {deleteDialog}
         <DetailTabs tabs={tabs} activeKey={effectiveTab} panelId={panelId} onChange={onDetailTabChange} />
@@ -891,6 +899,7 @@ export default function ProcessDetailView({
               poSetHint={poSetHint}
               emptyPoSetHint={emptyPoSetHint}
               etdHint={etdHint}
+              highlightedCardKeys={integrationHighlight}
               onEditMode={isAdmin ? onEditMode : undefined}
               onOpenItems={() => onDetailTabChange('items')}
               onOpenDocuments={canViewHistory ? () => onDetailTabChange('documents') : undefined}

@@ -153,6 +153,8 @@ beforeEach(() => {
   mockListProcesses.mockReset()
   // Aviso 'Atualizações': o admin consulta integrationUpdates ao montar; espiado (sem vi.mock novo) para nao falar com o Firestore de verdade.
   vi.spyOn(integrationUpdatesRepository, 'loadPendingIntegrationUpdates').mockResolvedValue(new Map())
+  // Detalhe desktop como admin: o botão 'Atualizações' lê integrationUpdates/{id}; espiado para não falar com o Firestore de verdade.
+  vi.spyOn(integrationUpdatesRepository, 'loadIntegrationUpdate').mockResolvedValue(null)
 })
 
 afterEach(() => {
