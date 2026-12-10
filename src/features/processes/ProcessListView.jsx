@@ -173,6 +173,8 @@ function ProcessRow({
         favoriteStarPop={favoriteStarPop}
         onSelectProcess={onSelectProcess}
         onToggleFavorite={onToggleFavorite}
+        integrationUpdate={showIntegrationFlag ? integrationUpdate : null}
+        isIntegrationFresh={isIntegrationFresh}
       />
     )
   }

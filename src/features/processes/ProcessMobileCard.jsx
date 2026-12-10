@@ -6,6 +6,7 @@
 // no tablet/desktop continuam). O wrapper de swipe (favoritar/arquivar) e as
 // props sao as do ProcessRow: o pai passa `swipe`, `swipeActions` e o estado.
 import Icon from '../../components/Icon'
+import IntegrationRowFlag from '../integrationUpdates/IntegrationRowFlag'
 import ProcessCargoMarks from './ProcessCargoMarks'
 import { canShowProcessName, getProcessSubtitle, getProcessTitle } from './processLabels'
 import { getProcessStage, PROCESS_STAGES } from './processStage'
@@ -35,6 +36,8 @@ export default function ProcessMobileCard({
   favoriteStarPop,
   onSelectProcess,
   onToggleFavorite,
+  integrationUpdate = null,
+  isIntegrationFresh = false,
 }) {
   const { currentStage, isComplete } = getProcessStage(item)
   const activeStage = isComplete ? PROCESS_STAGES.length : currentStage
@@ -95,6 +98,11 @@ export default function ProcessMobileCard({
               <span>{modalLabel}</span>
             </p>
           </div>
+          {/* Aviso "Atualizações" (só admin): ponto no canto, antes da estrela. 1º toque abre o balão, 2º fecha; o
+              toque no botão não abre o processo e a faixa de swipe segue intacta. */}
+          {integrationUpdate ? (
+            <IntegrationRowFlag entry={integrationUpdate} isFresh={isIntegrationFresh} variant="card" />
+          ) : null}
           {onToggleFavorite && !isArchivedRow ? (
             <button
               type="button"

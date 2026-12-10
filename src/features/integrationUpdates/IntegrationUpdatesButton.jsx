@@ -177,7 +177,17 @@ function useIntegrationUpdate({ processId, actor, onSeen }) {
   return { entry, loaded: isCurrent && state.loaded, failed: isCurrent && state.failed, isMarking, message, markSeen, settleSeen }
 }
 
-export default function IntegrationUpdatesButton({ processId, process, actor = null, onSeen, onHighlightChange }) {
+// `placement`: 'header' (padrão, cabeçalho F4c do desktop: pop-up ancorado à direita do botão) | 'stacked'
+// (detalhe empilhado, tablet e celular: o botão mora numa linha própria acima das abas e o pop-up se ancora à
+// linha inteira, com no máximo a largura dela, então nunca passa da tela; ver `.upd-wrap--stacked`).
+export default function IntegrationUpdatesButton({
+  processId,
+  process,
+  actor = null,
+  onSeen,
+  onHighlightChange,
+  placement = 'header',
+}) {
   const popId = useId()
   const wrapRef = useRef(null)
   const triggerRef = useRef(null)
@@ -265,9 +275,11 @@ export default function IntegrationUpdatesButton({ processId, process, actor = n
 
   if (!loaded || failed) return null
 
+  const stackedClass = placement === 'stacked' ? ' upd-wrap--stacked' : ''
+
   if (!entry) {
     return (
-      <div className="upd-wrap">
+      <div className={`upd-wrap${stackedClass}`}>
         <button
           type="button"
           className="upd-btn upd-btn--empty"
@@ -307,7 +319,7 @@ export default function IntegrationUpdatesButton({ processId, process, actor = n
 
   return (
     <div
-      className={`upd-wrap${open ? ' upd-wrap--open' : ''}${isStill ? ' upd-wrap--still' : ''}`}
+      className={`upd-wrap${stackedClass}${open ? ' upd-wrap--open' : ''}${isStill ? ' upd-wrap--still' : ''}`}
       ref={wrapRef}
       onPointerEnter={(event) => {
         if (event.pointerType === 'mouse') setFlagLater('hovered', true, OPEN_DELAY_MS)

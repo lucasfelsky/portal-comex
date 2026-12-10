@@ -32,6 +32,7 @@ import { getProcessStage, PROCESS_STAGES } from './processStage'
 import { getPendingFields } from './pendingFields'
 import { getFreeTimeStatus } from './arrivalCustoms'
 import { DetailHeaderCard, DetailTabs } from './ProcessDetailDesktop'
+import IntegrationUpdatesButton from '../integrationUpdates/IntegrationUpdatesButton'
 import ProcessGeneralDesktop from './ProcessGeneralDesktop'
 import { ProcessItemsDesktop, ProcessRelatedItemDesktop } from './ProcessItemsDesktop'
 import ProcessMessagesPanel from './ProcessMessagesPanel'
@@ -1086,6 +1087,21 @@ export default function ProcessDetailView({
       </div>
 
       {deleteDialog}
+
+      {/* Aviso "Atualizações" (só admin; tablet e celular): linha própria acima das abas, porque a toolbar do
+          celular vira a barra de ação fixa do rodapé. O pop-up abre por toque (1º toque abre, 2º fecha, toque fora
+          fecha). Linha vazia (leitura pendente/falhou, sombra invisível) some por CSS (:empty). */}
+      {isAdmin && selectedProcess?.id ? (
+        <div className="upd-detail-row">
+          <IntegrationUpdatesButton
+            processId={selectedProcess.id}
+            process={selectedProcess}
+            actor={integrationUpdates.actor}
+            onSeen={integrationUpdates.onSeen}
+            placement="stacked"
+          />
+        </div>
+      ) : null}
 
       <div className="detail-tab-select">
         <select
