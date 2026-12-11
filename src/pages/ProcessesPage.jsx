@@ -1691,7 +1691,7 @@ export default function ProcessesPage() {
     setErpReference(reloadFailed ? null : reloaded)
     if (reloadFailed) {
       toast.warning(
-        'Não foi possível confirmar a referência do ERP depois da falha ao salvar. Os avisos "ERP" foram ocultados: recarregue a página ou importe a planilha de novo.'
+        'Não foi possível confirmar a referência do ERP depois da falha ao salvar. Os avisos "ERP" foram ocultados: recarregue a página ou importe de novo.'
       )
     }
   }

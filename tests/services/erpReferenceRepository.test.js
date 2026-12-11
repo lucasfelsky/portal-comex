@@ -290,7 +290,7 @@ describe('saveErpReferenceSnapshot - importacoes concorrentes em varios lotes', 
   it('varios lotes e outra importacao sobrescreveu hints (551 de 1000): rejeita, audita e nao reporta sucesso', async () => {
     mockGetDocs.mockResolvedValue({ docs: new Array(551).fill(null) })
     await expect(saveErpReferenceSnapshot(resultWithMatched(1000), ADMIN_PROFILE)).rejects.toThrow(
-      /incompleta \(551 de 1000 processos\).*outra importação gravou ao mesmo tempo.*Importe a planilha de novo/
+      /incompleta \(551 de 1000 processos\).*outra importação gravou ao mesmo tempo\. Importe de novo\./
     )
     expect(state.batches).toHaveLength(3)
     expect(mockCreateAuditEvent).toHaveBeenCalledTimes(1)
