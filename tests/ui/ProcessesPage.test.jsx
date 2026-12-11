@@ -1636,7 +1636,9 @@ describe('ProcessesPage — referencia do ERP (PR 3)', () => {
 
       const dialog = await importAndFail(user)
       expect(mockLoadErpReference).toHaveBeenCalledTimes(2)
-      expect(await screen.findByText(/Não foi possível confirmar a referência do ERP depois da falha ao salvar/)).toBeInTheDocument()
+      expect(
+        await screen.findByText(/Não foi possível confirmar a referência do ERP depois da falha ao salvar.*importe de novo\./)
+      ).toBeInTheDocument()
       expect(warn).toHaveBeenCalled()
 
       await closeModalAndOpenDetail(user, dialog)

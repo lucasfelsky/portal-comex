@@ -134,7 +134,7 @@ export async function saveErpReferenceSnapshot(result, actor) {
         target: `${snapshotId}: ${found} de ${pluralProcesses(payload.hints.length)}`,
       })
       throw new Error(
-        `A referência do ERP ficou incompleta (${found} de ${pluralProcesses(payload.hints.length)}): outra importação gravou ao mesmo tempo. Importe a planilha de novo.`
+        `A referência do ERP ficou incompleta (${found} de ${pluralProcesses(payload.hints.length)}): outra importação gravou ao mesmo tempo. Importe de novo.`
       )
     }
   }
@@ -185,7 +185,7 @@ export async function loadErpReference() {
   }
   if (!Number.isInteger(latest.hints) || latest.hints !== hintsSnapshot.docs.length) {
     console.warn(
-      `Referência do ERP incompleta: ${hintsSnapshot.docs.length} de ${latest.hints ?? '?'} hints. Importe a planilha de novo.`
+      `Referência do ERP incompleta: ${hintsSnapshot.docs.length} de ${latest.hints ?? '?'} hints. Importe de novo.`
     )
     return { snapshot: { ...snapshot, incomplete: true }, hintsByProcessId: {} }
   }
