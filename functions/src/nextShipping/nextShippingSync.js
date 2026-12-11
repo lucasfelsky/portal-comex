@@ -77,7 +77,7 @@ function emptyCounts() {
 // client:   { getShipmentByHouse }
 // store:    { acquireLease, releaseLease, listCandidates, saveProposal, markProposalNotified, clearProposal,
 //             writeSnapshot, writeMeta }
-// notifier: { notifyProposal({ processId, candidate, changes }) }  (opcional)
+// notifier: { notifyDigest({ items: [{ processId, candidate, changes }] }) }  (opcional; 1 aviso por admin por rodada)
 // onFailure: ({ processId, stage, code, status, name, detail }) => void  (opcional; so' diagnostico, nunca valor de embarque)
 export async function runNextShippingSync({
   client,
@@ -120,6 +120,8 @@ export async function runNextShippingSync({
 
     let fatal = null
     let cursor = 0
+    // Propostas que precisam de aviso: viram UM aviso por admin ao fim da rodada (digest), nao um por processo.
+    const toNotify = []
 
     async function handleDifference(candidate, patch, changes, shipmentId) {
       const signature = buildProposalSignature(patch, changes)
@@ -133,13 +135,27 @@ export async function runNextShippingSync({
       counts.campos += changes.length
 
       if (!saved.needsNotify || !notifier) return
+      toNotify.push({ processId: candidate.id, candidate, changes, signature })
+    }
+
+    // Um aviso para todas as propostas da rodada; so' depois marca cada uma como avisada. Se o aviso falhar, nenhuma
+    // fica marcada e a proxima rodada tenta de novo (digest de novo, sem duplicar o que ja' saiu).
+    async function flushNotifications() {
+      if (toNotify.length === 0) return
       try {
-        await notifier.notifyProposal({ processId: candidate.id, candidate, changes })
-        await store.markProposalNotified(candidate.id, signature)
-        counts.notificacoes += 1
+        await notifier.notifyDigest({ items: toNotify.map(({ processId: id, candidate, changes }) => ({ processId: id, candidate, changes })) })
       } catch {
-        // Fica sem `notifiedSignature`: a proxima rodada tenta avisar de novo.
-        counts.falhasNotificacao += 1
+        counts.falhasNotificacao += toNotify.length
+        return
+      }
+      for (const item of toNotify) {
+        try {
+          await store.markProposalNotified(item.processId, item.signature)
+          counts.notificacoes += 1
+        } catch {
+          // Avisou, mas nao conseguiu marcar: na proxima rodada o processo e' reavisado (raro; melhor que perder).
+          counts.falhasNotificacao += 1
+        }
       }
     }
 
@@ -185,6 +201,7 @@ export async function runNextShippingSync({
 
     const workers = Array.from({ length: Math.min(NEXT_SHIPPING_CONCURRENCY, Math.max(queue.length, 1)) }, worker)
     await Promise.all(workers)
+    await flushNotifications()
 
     if (fatal) {
       await store.writeMeta({ outcome: `abortado:${fatal}`, trigger, counts, abortCode: fatal })
