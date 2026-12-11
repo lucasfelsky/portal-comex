@@ -272,15 +272,17 @@ describe('IntegrationUpdatesButton: com aviso', () => {
     expect(dialog).toHaveTextContent('Navio Exemplo')
     expect(dialog).toHaveTextContent('Navio Exemplo II')
     expect(dialog).toHaveTextContent('Última leitura: 09/12/2026 14:18')
-    // faixa de fontes: o registro (ADMB Hub permanente), nunca a FUP manual
-    expect(container.querySelector('.upd-pop__srcs')).toHaveTextContent('Fontes deste processo')
-    expect(container.querySelector('.upd-pop__srcs')).toHaveTextContent('ADMB Hub')
-    expect(container.querySelector('.upd-pop__srcs')).not.toHaveTextContent(/FUP/i)
-    // stagger: cabeçalho 0, grupo 1, fontes 2, rodapé 3
+    // fontes: pílulas no topo, ao lado do cabeçalho (o registro: ADMB Hub permanente), nunca a FUP manual; sem faixa no rodapé
+    const pills = container.querySelector('.upd-pop__head .upd-srcpills')
+    expect(pills).toHaveAttribute('aria-label', 'Fontes deste processo')
+    expect(pills).toHaveTextContent('ADMB Hub')
+    expect(pills).not.toHaveTextContent(/FUP/i)
+    expect(pills.querySelector('li')).toHaveAttribute('title', 'ADMB Hub (DBCorp)')
+    expect(container.querySelector('.upd-pop__srcs')).not.toBeInTheDocument()
+    // stagger: cabeçalho 0, grupo 1, rodapé 2
     expect(container.querySelector('.upd-pop__head').style.getPropertyValue('--i')).toBe('0')
     expect(container.querySelector('.upd-grp').style.getPropertyValue('--i')).toBe('1')
-    expect(container.querySelector('.upd-pop__srcs').style.getPropertyValue('--i')).toBe('2')
-    expect(container.querySelector('.upd-pop__foot').style.getPropertyValue('--i')).toBe('3')
+    expect(container.querySelector('.upd-pop__foot').style.getPropertyValue('--i')).toBe('2')
   })
 
   it('cartões do resumo: avisa o destaque (cardKeys das linhas) só com o pop-up aberto e limpa ao fechar/desmontar', async () => {
@@ -369,6 +371,10 @@ describe('IntegrationUpdatesButton: proposta da Next Shipping', () => {
     expect(within(dialog).getByText('Next Shipping')).toBeInTheDocument()
     expect(within(dialog).getByText(/Última leitura/)).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: /Marcar como visto/ })).toBeInTheDocument()
+    // pílulas no topo: ADMB Hub (registro) e Next (só enquanto há proposta pendente)
+    const pills = within(dialog).getByRole('list', { name: 'Fontes deste processo' })
+    expect(within(pills).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['ADMB Hub', 'Next'])
+    expect(within(pills).getByTitle('Next Shipping · agente de carga · só propõe')).toBeInTheDocument()
   })
 
   it('"Revisar e aplicar" chama onReviewNextProposal e fecha o pop-up; sem o callback o atalho não existe', async () => {

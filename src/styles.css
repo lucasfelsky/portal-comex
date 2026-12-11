@@ -29278,6 +29278,10 @@ body.ccf-kbd .mobile-bottom-nav {
 }
 
 .upd-pop__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
   padding: 14px 16px 12px;
   border-bottom: 1px solid var(--border);
   background: linear-gradient(135deg, var(--primary-50), var(--surface));
@@ -29429,22 +29433,22 @@ body.ccf-kbd .mobile-bottom-nav {
   color: var(--text-muted);
 }
 
-.upd-pop__srcs {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  padding: 10px 16px;
-  border-top: 1px solid var(--border);
+.upd-pop__hd {
+  flex: 1;
+  min-width: 0;
 }
 
-.upd-pop__srcs-title {
-  margin-right: 4px;
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--ink-soft);
+/* Fontes do processo: pílulas no topo do pop-up, ao lado do cabeçalho (antes era uma faixa no rodapé). */
+.upd-srcpills {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+  max-width: 156px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .upd-src-chip {
@@ -29457,6 +29461,17 @@ body.ccf-kbd .mobile-bottom-nav {
   color: color-mix(in srgb, var(--c) 70%, var(--ink));
   font-size: 12px;
   font-weight: 700;
+}
+
+.upd-src-chip--pill {
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px 0 7px;
+  border: 1px solid color-mix(in srgb, var(--c) 28%, var(--surface));
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  cursor: default;
 }
 
 .upd-pop__msg {
@@ -29538,16 +29553,14 @@ body.ccf-kbd .mobile-bottom-nav {
 /* Entrada escalonada: cabeçalho, grupos, fontes e rodapé sobem em sequência (--i vem do JSX). */
 .upd-pop .upd-grp,
 .upd-pop__head,
-.upd-pop__foot,
-.upd-pop__srcs {
+.upd-pop__foot {
   opacity: 0;
   transform: translateY(6px);
 }
 
 .upd-wrap--open > .upd-pop .upd-pop__head,
 .upd-wrap--open > .upd-pop .upd-grp,
-.upd-wrap--open > .upd-pop .upd-pop__foot,
-.upd-wrap--open > .upd-pop .upd-pop__srcs {
+.upd-wrap--open > .upd-pop .upd-pop__foot {
   opacity: 1;
   transform: none;
   transition:
@@ -29558,8 +29571,7 @@ body.ccf-kbd .mobile-bottom-nav {
 
 .upd-wrap--still .upd-pop .upd-grp,
 .upd-wrap--still .upd-pop__head,
-.upd-wrap--still .upd-pop__foot,
-.upd-wrap--still .upd-pop__srcs {
+.upd-wrap--still .upd-pop__foot {
   opacity: 1;
   transform: none;
   transition: none;
