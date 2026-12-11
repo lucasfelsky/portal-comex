@@ -140,9 +140,26 @@ export default function ProcessDetailView({
   const [isMoreOpen, setIsMoreOpen] = useState(false)
   // Aviso "Atualizações" (só admin, arvore desktop): cartões do resumo que acendem enquanto o pop-up do botao esta aberto.
   const [integrationHighlight, setIntegrationHighlight] = useState([])
+  // "Revisar e aplicar" no botão do topo: vai para a aba "Processo" e leva o card da proposta da Next (Aplicar/Ignorar)
+  // para o centro da tela. O card só existe depois de a aba renderizar, por isso o scroll espera um instante.
+  const handleReviewNextProposal = useCallback(() => {
+    onDetailTabChange('process')
+    window.setTimeout(() => {
+      const card = document.querySelector('.next-shipping-proposal')
+      if (!card || typeof card.scrollIntoView !== 'function') return
+      const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)')?.matches
+      card.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
+    }, 80)
+  }, [onDetailTabChange])
   const integrationUpdates = useMemo(
-    () => ({ actor: profile, onSeen: onIntegrationUpdatesSeen, onHighlightChange: setIntegrationHighlight }),
-    [profile, onIntegrationUpdatesSeen]
+    () => ({
+      actor: profile,
+      onSeen: onIntegrationUpdatesSeen,
+      onHighlightChange: setIntegrationHighlight,
+      nextProposal: isAdmin ? nextShippingProposal ?? null : null,
+      onReviewNextProposal: handleReviewNextProposal,
+    }),
+    [profile, onIntegrationUpdatesSeen, isAdmin, nextShippingProposal, handleReviewNextProposal]
   )
   // Mobile (<=720px): Favoritar e "..." sobem pra barra do topo (nav bar do
   // iOS); no desktop ficam na toolbar abaixo do titulo, como sempre.
@@ -1106,6 +1123,8 @@ export default function ProcessDetailView({
             process={selectedProcess}
             actor={integrationUpdates.actor}
             onSeen={integrationUpdates.onSeen}
+            nextProposal={integrationUpdates.nextProposal}
+            onReviewNextProposal={integrationUpdates.onReviewNextProposal}
             placement="stacked"
           />
         </div>

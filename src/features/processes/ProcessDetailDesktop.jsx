@@ -193,6 +193,8 @@ export function DetailHeaderCard({
               actor={integrationUpdates?.actor}
               onSeen={integrationUpdates?.onSeen}
               onHighlightChange={integrationUpdates?.onHighlightChange}
+              nextProposal={integrationUpdates?.nextProposal}
+              onReviewNextProposal={integrationUpdates?.onReviewNextProposal}
             />
           ) : null}
           {isAdmin ? (
