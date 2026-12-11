@@ -8,20 +8,22 @@ import { firestore, getCallable, isFirebaseConfigured } from '../lib/firebase'
 import { normalizeNextShippingProposal } from '../features/processes/nextShippingMessages'
 
 export const NEXT_SHIPPING_REFRESH_TIMEOUT_MS = 130000
+// Mesma regiao de `NEXT_SHIPPING_NETWORK_REGION` em functions/src/nextShipping/index.js.
+export const NEXT_SHIPPING_REFRESH_REGION = 'southamerica-east1'
 
 const COLLECTION_ID = 'nextShippingProposals'
 const NOT_CONFIGURED_MESSAGE = 'Firebase não configurado: a Next Shipping só é consultada no servidor.'
 
-async function requireCallable(name, options) {
+async function requireCallable(name, options, region) {
   if (!isFirebaseConfigured) throw new Error(NOT_CONFIGURED_MESSAGE)
-  const callable = await getCallable(name, options)
+  const callable = await getCallable(name, options, region)
   if (!callable) throw new Error(NOT_CONFIGURED_MESSAGE)
   return callable
 }
 
 // `processId` = so' esse processo. -> { outcome, counts } da callable.
 export async function refreshNextShippingNow({ processId } = {}) {
-  const callable = await requireCallable('refreshNextShipping', { timeout: NEXT_SHIPPING_REFRESH_TIMEOUT_MS })
+  const callable = await requireCallable('refreshNextShipping', { timeout: NEXT_SHIPPING_REFRESH_TIMEOUT_MS }, NEXT_SHIPPING_REFRESH_REGION)
   const payload = typeof processId === 'string' && processId ? { processId } : {}
   const response = await callable(payload)
   const data = response?.data ?? {}

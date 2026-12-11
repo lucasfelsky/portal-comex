@@ -44,14 +44,23 @@ if (isConfigured) {
 // null quando o Firebase nao esta configurado (dev/local sem backend), no mesmo
 // espirito do antigo guard `if (!functions)`.
 let functionsSingleton = null
-export async function getCallable(name, options) {
+const functionsByRegion = new Map()
+// `region` (opcional) so' para callable que NAO esta na regiao padrao (us-central1), ex.: Next Shipping em Sao Paulo.
+export async function getCallable(name, options, region) {
   if (!isConfigured || !app) return null
   const { getFunctions, httpsCallable } = await import('firebase/functions')
-  if (!functionsSingleton) {
-    functionsSingleton = getFunctions(app)
+  let instance
+  if (region) {
+    if (!functionsByRegion.has(region)) functionsByRegion.set(region, getFunctions(app, region))
+    instance = functionsByRegion.get(region)
+  } else {
+    if (!functionsSingleton) {
+      functionsSingleton = getFunctions(app)
+    }
+    instance = functionsSingleton
   }
   // `options` (ex.: `{ timeout }` da leitura de COA, que leva minutos) so' vai ao SDK quando informado.
-  return options ? httpsCallable(functionsSingleton, name, options) : httpsCallable(functionsSingleton, name)
+  return options ? httpsCallable(instance, name, options) : httpsCallable(instance, name)
 }
 
 export { app, auth, firestore, storage, firebaseConfig, isConfigured as isFirebaseConfigured }

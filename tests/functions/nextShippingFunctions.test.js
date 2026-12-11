@@ -95,13 +95,13 @@ beforeEach(() => {
 const everythingLogged = () => JSON.stringify([mockLogger.info.mock.calls, mockLogger.warn.mock.calls, mockLogger.error.mock.calls])
 
 describe('syncNextShipping - schedule', () => {
-  it('seg-sex 08:30, 12:30 e 17:30 em America/Sao_Paulo, 1 retry, us-central1, 1 instancia', () => {
+  it('seg-sex 08:30, 12:30 e 17:30 em America/Sao_Paulo, 1 retry, southamerica-east1, 1 instancia', () => {
     expect(syncNextShipping.__endpoint.scheduleTrigger).toMatchObject({
       schedule: '30 8,12,17 * * 1-5',
       timeZone: 'America/Sao_Paulo',
       retryConfig: { retryCount: 1 },
     })
-    expect(syncNextShipping.__endpoint.region).toEqual(['us-central1'])
+    expect(syncNextShipping.__endpoint.region).toEqual(['southamerica-east1'])
     expect(syncNextShipping.__endpoint.timeoutSeconds).toBe(300)
     expect(syncNextShipping.__endpoint.maxInstances).toBe(1)
   })
@@ -147,8 +147,8 @@ describe('syncNextShipping - schedule', () => {
 })
 
 describe('refreshNextShipping - callable so admin', () => {
-  it('us-central1, 300 s e os 2 segredos', () => {
-    expect(refreshNextShipping.__opts).toMatchObject({ region: 'us-central1', timeoutSeconds: 300 })
+  it('southamerica-east1, 300 s e os 2 segredos', () => {
+    expect(refreshNextShipping.__opts).toMatchObject({ region: 'southamerica-east1', timeoutSeconds: 300 })
     expect(refreshNextShipping.__opts.secrets.map((secret) => secret.name).sort()).toEqual(['NEXT_SHIPPING_LOGIN', 'NEXT_SHIPPING_TOKEN'])
   })
 

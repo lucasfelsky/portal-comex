@@ -24,6 +24,9 @@ const NEXT_SHIPPING_TOKEN = defineSecret('NEXT_SHIPPING_TOKEN')
 const ABORT_PREFIX = 'abortado:'
 // So' queda da API vale uma nova tentativa; autenticacao, limite e excesso de processos repetem o mesmo resultado.
 const TRANSIENT_ABORT_CODES = new Set(['api_indisponivel'])
+// So' o que fala com a API da Next roda em Sao Paulo: de us-central1 a conexao com api.nextshipping.com.br dava
+// UND_ERR_CONNECT_TIMEOUT (2026-12-10). Aplicar/ignorar so' mexem no Firestore e ficam em us-central1.
+export const NEXT_SHIPPING_NETWORK_REGION = 'southamerica-east1'
 const PROCESS_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/
 const SIGNATURE_MAX_LENGTH = 2000
 
@@ -46,7 +49,7 @@ export const syncNextShipping = onSchedule(
   {
     schedule: '30 8,12,17 * * 1-5',
     timeZone: 'America/Sao_Paulo',
-    region: 'us-central1',
+    region: NEXT_SHIPPING_NETWORK_REGION,
     secrets: [NEXT_SHIPPING_LOGIN, NEXT_SHIPPING_TOKEN],
     timeoutSeconds: 300,
     maxInstances: 1,
@@ -74,7 +77,7 @@ function readProcessId(data) {
 
 export const refreshNextShipping = onCall(
   {
-    region: 'us-central1',
+    region: NEXT_SHIPPING_NETWORK_REGION,
     secrets: [NEXT_SHIPPING_LOGIN, NEXT_SHIPPING_TOKEN],
     timeoutSeconds: 300,
   },
