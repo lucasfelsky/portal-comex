@@ -38,7 +38,7 @@ describe('runNextShippingSync', () => {
   it('so propoe o que mudou, nunca escreve no processo, grava a foto de todos os encontrados e o meta por ultimo', async () => {
     const store = makeStore([fcl('p1'), fcl('p2', 'H-2', { etd: '2099-01-10', eta: '2099-02-05', vesselName: 'MV TESTE', vesselImo: '9074729' }), fcl('p3', '')])
     const client = { getShipmentByHouse: vi.fn().mockResolvedValue(SHIPMENT) }
-    const notifier = { notifyProposal: vi.fn().mockResolvedValue(1) }
+    const notifier = { notifyDigest: vi.fn().mockResolvedValue(1) }
     const result = await runNextShippingSync({ client, store, notifier, trigger: 'manual' })
 
     expect(result.outcome).toBe('ok')
@@ -61,8 +61,8 @@ describe('runNextShippingSync', () => {
       })
     )
     expect(store.clearProposal).toHaveBeenCalledWith('p2')
-    expect(notifier.notifyProposal).toHaveBeenCalledTimes(1)
-    expect(notifier.notifyProposal).toHaveBeenCalledWith(expect.objectContaining({ processId: 'p1' }))
+    expect(notifier.notifyDigest).toHaveBeenCalledTimes(1)
+    expect(notifier.notifyDigest).toHaveBeenCalledWith({ items: [expect.objectContaining({ processId: 'p1' })] })
     const signature = store.saveProposal.mock.calls[0][1].signature
     expect(store.markProposalNotified).toHaveBeenCalledWith('p1', signature)
     expect(store.writeSnapshot).toHaveBeenCalledTimes(2)
@@ -73,10 +73,10 @@ describe('runNextShippingSync', () => {
   it('proposta ja ignorada nao notifica de novo e conta em ignoradas', async () => {
     const store = makeStore([fcl('p1')])
     store.saveProposal.mockResolvedValue({ state: 'ignorada', needsNotify: false })
-    const notifier = { notifyProposal: vi.fn() }
+    const notifier = { notifyDigest: vi.fn() }
     const result = await runNextShippingSync({ client: { getShipmentByHouse: vi.fn().mockResolvedValue(SHIPMENT) }, store, notifier })
     expect(result.counts).toMatchObject({ ignoradas: 1, propostas: 0, pendentes: 0, notificacoes: 0 })
-    expect(notifier.notifyProposal).not.toHaveBeenCalled()
+    expect(notifier.notifyDigest).not.toHaveBeenCalled()
   })
 
   it('proposta pendente ja notificada nao avisa de novo; pendente sem aviso e re-notificada', async () => {
@@ -84,19 +84,47 @@ describe('runNextShippingSync', () => {
     store.saveProposal
       .mockResolvedValueOnce({ state: 'pendente', needsNotify: false })
       .mockResolvedValueOnce({ state: 'pendente', needsNotify: true })
-    const notifier = { notifyProposal: vi.fn().mockResolvedValue(1) }
+    const notifier = { notifyDigest: vi.fn().mockResolvedValue(1) }
     const result = await runNextShippingSync({
       client: { getShipmentByHouse: vi.fn().mockResolvedValue(SHIPMENT) },
       store,
       notifier,
     })
     expect(result.counts).toMatchObject({ pendentes: 2, notificacoes: 1, propostas: 0 })
-    expect(notifier.notifyProposal).toHaveBeenCalledTimes(1)
+    expect(notifier.notifyDigest).toHaveBeenCalledTimes(1)
+  })
+
+  it('varias propostas na rodada geram UM aviso (digest) e cada uma e marcada como avisada', async () => {
+    const store = makeStore([fcl('p1'), fcl('p2'), fcl('p3')])
+    const notifier = { notifyDigest: vi.fn().mockResolvedValue(2) }
+    const result = await runNextShippingSync({ client: { getShipmentByHouse: vi.fn().mockResolvedValue(SHIPMENT) }, store, notifier })
+    expect(result.counts).toMatchObject({ propostas: 3, notificacoes: 3, falhasNotificacao: 0 })
+    expect(notifier.notifyDigest).toHaveBeenCalledTimes(1)
+    const { items } = notifier.notifyDigest.mock.calls[0][0]
+    expect(items.map((item) => item.processId).sort()).toEqual(['p1', 'p2', 'p3'])
+    expect(store.markProposalNotified).toHaveBeenCalledTimes(3)
+  })
+
+  it('falha no digest nao marca nenhuma proposta (a proxima rodada avisa de novo) e conta todas como falha de aviso', async () => {
+    const store = makeStore([fcl('p1'), fcl('p2')])
+    const notifier = { notifyDigest: vi.fn().mockRejectedValue(new Error('fcm fora')) }
+    const result = await runNextShippingSync({ client: { getShipmentByHouse: vi.fn().mockResolvedValue(SHIPMENT) }, store, notifier })
+    expect(result.outcome).toBe('parcial')
+    expect(result.counts).toMatchObject({ propostas: 2, notificacoes: 0, falhasNotificacao: 2 })
+    expect(store.markProposalNotified).not.toHaveBeenCalled()
+  })
+
+  it('sem proposta que precise de aviso nao chama o digest', async () => {
+    const store = makeStore([fcl('p1')])
+    store.saveProposal.mockResolvedValue({ state: 'pendente', needsNotify: false })
+    const notifier = { notifyDigest: vi.fn() }
+    await runNextShippingSync({ client: { getShipmentByHouse: vi.fn().mockResolvedValue(SHIPMENT) }, store, notifier })
+    expect(notifier.notifyDigest).not.toHaveBeenCalled()
   })
 
   it('falha ao notificar deixa a proposta sem marca (tenta de novo na proxima rodada) e a rodada fica parcial', async () => {
     const store = makeStore([fcl('p1')])
-    const notifier = { notifyProposal: vi.fn().mockRejectedValue(new Error('fcm fora')) }
+    const notifier = { notifyDigest: vi.fn().mockRejectedValue(new Error('fcm fora')) }
     const result = await runNextShippingSync({ client: { getShipmentByHouse: vi.fn().mockResolvedValue(SHIPMENT) }, store, notifier })
     expect(result.outcome).toBe('parcial')
     expect(result.counts).toMatchObject({ propostas: 1, falhasNotificacao: 1, notificacoes: 0 })
