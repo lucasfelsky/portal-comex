@@ -123,6 +123,9 @@ vi.mock('../../src/features/processes/processStatus', () => ({
   isDtaLoadingScheduledStatus: () => false,
   isDtaTransitCompletedStatus: () => false,
   isMapaInspectionScheduledStatus: () => false,
+  isCdEnRouteStatus: () => false,
+  isCdUnloadingOrReceivedStatus: () => false,
+  isProcessInStock: () => false,
   isProcessStatusFinalized: () => false,
   mapaAllowsCollectionStatus: () => false,
   normalizeComparableText: (s) => String(s ?? '').toLowerCase(),
@@ -778,13 +781,19 @@ describe('ProcessesPage — validacao inline (UX-3b)', () => {
   })
 })
 
-// L37: filtro "Etapa operacional" usa a data LOCAL (nao UTC) como "hoje" e le
+// Filtro "Etapa operacional" segue o ciclo do processo (operationStage.js): uma
+// etapa por processo, calculada com a data LOCAL (nao UTC) e com
 // berthedAt/arrivedAt (F17.3a) com fallback para os booleans legados.
 // Fuso deterministico: relogio fixo + spies em getFullYear/getMonth/getDate
 // simulando America/Sao_Paulo (UTC-3 fixo, sem horario de verao desde 2019).
 // Nao usa process.env.TZ: no pool `threads` do vitest a troca em runtime nao e
 // confiavel e o teste poderia passar sem provar nada (o CI roda em UTC).
-describe('ProcessesPage — filtro Etapa operacional (L37: data local + berthedAt/arrivedAt)', () => {
+// O mock de processStatus acima e' fechado: as fixtures trazem `processStatus`
+// explicito (o mock de deriveProcessStatus devolve sempre 'Aguardando Embarque')
+// e `getCollectionWindows` mockado devolve [] (janelas datadas ficam no teste
+// unitario de operationStage, assim como a etapa "No CD", pois o mock deixa
+// isProcessInStock/isProcessStatusFinalized sempre falsos).
+describe('ProcessesPage — filtro Etapa operacional (ciclo do processo)', () => {
   const BRT_OFFSET_MS = 3 * 60 * 60 * 1000
   const dateSpies = []
 
@@ -836,208 +845,242 @@ describe('ProcessesPage — filtro Etapa operacional (L37: data local + berthedA
     fireEvent.change(screen.getByLabelText('Etapa operacional'), { target: { value } })
   }
 
-  it('22:30 em America/Sao_Paulo (UTC ja no dia seguinte): ETA de amanha NAO entra em Pós-chegada pendente; ETA de hoje entra', async () => {
+  it('22:30 em America/Sao_Paulo (UTC ja no dia seguinte): Embarcou com ETA de hoje entra em Aguardando atracação e sai de Em trânsito; ETA de amanhã ao contrário', async () => {
     // Guarda: falha alto se o fuso simulado nao foi aplicado.
     expect(new Date().toISOString().slice(0, 10)).toBe('2026-10-02')
     expect(getLocalDateKey(new Date())).toBe('2026-10-01')
 
     mockListProcesses.mockResolvedValue([
       baseProcess({
-        id: 'l37-hoje',
-        name: 'Chegada Hoje L37',
+        id: 't-hoje',
+        name: 'TESTE Chegada Hoje',
         category: 'FCL',
+        processStatus: 'Embarcou',
+        shippedAt: '2026-09-10',
         eta: '2026-10-01',
-        berthed: false,
-        berthedAt: '',
       }),
       baseProcess({
-        id: 'l37-amanha',
-        name: 'Chegada Amanha L37',
+        id: 't-amanha',
+        name: 'TESTE Chegada Amanha',
         category: 'FCL',
+        processStatus: 'Embarcou',
+        shippedAt: '2026-09-10',
         eta: '2026-10-02',
-        berthed: false,
-        berthedAt: '',
       }),
     ])
-    const list = await renderAndWaitFor('Chegada Hoje L37')
-    expect(list().getByText('Chegada Amanha L37')).toBeInTheDocument()
+    const list = await renderAndWaitFor('TESTE Chegada Hoje')
+    expect(list().getByText('TESTE Chegada Amanha')).toBeInTheDocument()
 
-    selectOperation('Pós-chegada pendente')
+    selectOperation('aguardando_atracacao')
+    await waitFor(() => expect(list().queryByText('TESTE Chegada Amanha')).not.toBeInTheDocument())
+    expect(list().getByText('TESTE Chegada Hoje')).toBeInTheDocument()
+    expect(screen.getByText('Etapa: Aguardando atracação')).toBeInTheDocument()
 
-    await waitFor(() => expect(list().queryByText('Chegada Amanha L37')).not.toBeInTheDocument())
-    expect(list().getByText('Chegada Hoje L37')).toBeInTheDocument()
+    selectOperation('em_transito')
+    await waitFor(() => expect(list().getByText('TESTE Chegada Amanha')).toBeInTheDocument())
+    expect(list().queryByText('TESTE Chegada Hoje')).not.toBeInTheDocument()
   })
 
-  it('berthedAt preenchido com berthed legado false: sai de Pós-chegada pendente e entra em Aguardando presença de carga', async () => {
+  it('berthedAt preenchido (com berthed legado false) e berthed legado true sem data: ambos em Atracado (DUIMP a registrar), fora de Em trânsito', async () => {
     mockListProcesses.mockResolvedValue([
       baseProcess({
-        id: 'l37-sem-atracacao',
-        name: 'Sem Atracacao L37',
+        id: 't-sem-atracacao',
+        name: 'TESTE Sem Atracacao',
         category: 'FCL',
-        eta: '2026-09-20',
+        processStatus: 'Embarcou',
+        shippedAt: '2026-09-10',
+        eta: '2099-01-15',
         berthed: false,
         berthedAt: '',
       }),
       baseProcess({
-        id: 'l37-atracado-data',
-        name: 'Atracado Data L37',
+        id: 't-atracado-data',
+        name: 'TESTE Atracado Data',
         category: 'FCL',
+        processStatus: 'Atracação Confirmada',
         eta: '2026-09-20',
         berthed: false,
         berthedAt: '2026-09-21T10:00',
-        cargoPresenceInformed: false,
+      }),
+      baseProcess({
+        id: 't-atracado-legado',
+        name: 'TESTE Atracado Legado',
+        category: 'FCL',
+        processStatus: 'Atracação Confirmada',
+        eta: '2026-09-20',
+        berthed: true,
+        berthedAt: '',
       }),
     ])
-    const list = await renderAndWaitFor('Sem Atracacao L37')
+    const list = await renderAndWaitFor('TESTE Sem Atracacao')
 
-    selectOperation('Pós-chegada pendente')
-    await waitFor(() => expect(list().queryByText('Atracado Data L37')).not.toBeInTheDocument())
-    expect(list().getByText('Sem Atracacao L37')).toBeInTheDocument()
+    selectOperation('atracado')
+    await waitFor(() => expect(list().queryByText('TESTE Sem Atracacao')).not.toBeInTheDocument())
+    expect(list().getByText('TESTE Atracado Data')).toBeInTheDocument()
+    expect(list().getByText('TESTE Atracado Legado')).toBeInTheDocument()
 
-    selectOperation('Aguardando presença de carga')
-    await waitFor(() => expect(list().getByText('Atracado Data L37')).toBeInTheDocument())
-    expect(list().queryByText('Sem Atracacao L37')).not.toBeInTheDocument()
+    selectOperation('em_transito')
+    await waitFor(() => expect(list().getByText('TESTE Sem Atracacao')).toBeInTheDocument())
+    expect(list().queryByText('TESTE Atracado Data')).not.toBeInTheDocument()
+    expect(list().queryByText('TESTE Atracado Legado')).not.toBeInTheDocument()
   })
 
-  it('arrivedAt preenchido com arrived legado false (AEREO): sai de Pós-chegada pendente e entra em DTA em andamento', async () => {
+  it('AEREO com arrivedAt (ou arrived legado true) e DTA pendente entra em Em DTA e fica fora de Atracado; sem DTA fica em Atracado', async () => {
     mockListProcesses.mockResolvedValue([
       baseProcess({
-        id: 'l37-base-fcl',
-        name: 'Base FCL L37',
+        id: 't-base-fcl',
+        name: 'TESTE Base FCL',
         category: 'FCL',
+        processStatus: 'Atracação Confirmada',
         eta: '2026-09-20',
         berthed: true,
       }),
       baseProcess({
-        id: 'l37-aereo-sem-chegada',
-        name: 'Aereo Sem Chegada L37',
+        id: 't-aereo-dta-data',
+        name: 'TESTE Aereo DTA Data',
         category: 'AEREO',
         channel: 'Aerea',
-        eta: '2026-09-20',
-        arrived: false,
-        arrivedAt: '',
-        dtaStatus: '',
-      }),
-      baseProcess({
-        id: 'l37-chegou-data',
-        name: 'Chegou Data L37',
-        category: 'AEREO',
-        channel: 'Aerea',
+        processStatus: 'Atracação Confirmada',
         eta: '2026-09-20',
         arrived: false,
         arrivedAt: '2026-09-21T10:00',
         dtaStatus: 'Pendente',
       }),
-    ])
-    const list = await renderAndWaitFor('Aereo Sem Chegada L37')
-
-    selectOperation('Pós-chegada pendente')
-    await waitFor(() => expect(list().queryByText('Chegou Data L37')).not.toBeInTheDocument())
-    expect(list().getByText('Aereo Sem Chegada L37')).toBeInTheDocument()
-
-    selectOperation('DTA em andamento')
-    await waitFor(() => expect(list().getByText('Chegou Data L37')).toBeInTheDocument())
-    expect(list().queryByText('Aereo Sem Chegada L37')).not.toBeInTheDocument()
-  })
-
-  it('legado sem data: berthed true / arrived true sem berthedAt/arrivedAt continuam contando como atracado/chegado', async () => {
-    mockListProcesses.mockResolvedValue([
       baseProcess({
-        id: 'l37-atracado-legado',
-        name: 'Atracado Legado L37',
-        category: 'FCL',
-        eta: '2026-09-20',
-        berthed: true,
-        berthedAt: '',
-        cargoPresenceInformed: false,
-      }),
-      baseProcess({
-        id: 'l37-chegou-legado',
-        name: 'Chegou Legado L37',
+        id: 't-aereo-dta-legado',
+        name: 'TESTE Aereo DTA Legado',
         category: 'AEREO',
         channel: 'Aerea',
+        processStatus: 'Atracação Confirmada',
         eta: '2026-09-20',
         arrived: true,
         arrivedAt: '',
         dtaStatus: 'Pendente',
       }),
-    ])
-    const list = await renderAndWaitFor('Atracado Legado L37')
-    expect(list().getByText('Chegou Legado L37')).toBeInTheDocument()
-
-    selectOperation('Pós-chegada pendente')
-    await waitFor(() => {
-      expect(list().queryByText('Atracado Legado L37')).not.toBeInTheDocument()
-      expect(list().queryByText('Chegou Legado L37')).not.toBeInTheDocument()
-    })
-
-    selectOperation('Aguardando presença de carga')
-    await waitFor(() => expect(list().getByText('Atracado Legado L37')).toBeInTheDocument())
-    expect(list().queryByText('Chegou Legado L37')).not.toBeInTheDocument()
-
-    selectOperation('DTA em andamento')
-    await waitFor(() => expect(list().getByText('Chegou Legado L37')).toBeInTheDocument())
-    expect(list().queryByText('Atracado Legado L37')).not.toBeInTheDocument()
-  })
-
-  it('presenca de carga: data preenchida com boolean false e legado boolean true sem data saem de Aguardando presença e entram em DUIMP pendente', async () => {
-    mockListProcesses.mockResolvedValue([
       baseProcess({
-        id: 'l37-presenca-sem',
-        name: 'Presenca Sem L37',
-        category: 'FCL',
-        eta: '2026-09-20',
-        berthed: true,
-        berthedAt: '2026-09-21T10:00',
-        cargoPresenceInformed: false,
-        cargoPresenceInformedAt: '',
-      }),
-      baseProcess({
-        id: 'l37-presenca-data',
-        name: 'Presenca Data L37',
-        category: 'FCL',
-        eta: '2026-09-20',
-        berthed: true,
-        berthedAt: '2026-09-21T10:00',
-        cargoPresenceInformed: false,
-        cargoPresenceInformedAt: '2026-09-22T09:00',
-      }),
-      baseProcess({
-        id: 'l37-presenca-legado',
-        name: 'Presenca Legado L37',
-        category: 'FCL',
-        eta: '2026-09-20',
-        berthed: true,
-        berthedAt: '2026-09-21T10:00',
-        cargoPresenceInformed: true,
-        cargoPresenceInformedAt: '',
-      }),
-      baseProcess({
-        id: 'l37-presenca-aereo',
-        name: 'Presenca Aereo L37',
+        id: 't-aereo-sem-dta',
+        name: 'TESTE Aereo Sem DTA',
         category: 'AEREO',
         channel: 'Aerea',
+        processStatus: 'Atracação Confirmada',
         eta: '2026-09-20',
-        arrived: false,
-        arrivedAt: '2026-09-21T10:00',
-        dtaStatus: 'Trânsito concluído',
-        cargoPresenceInformed: false,
+        arrived: true,
+        arrivedAt: '',
+        dtaStatus: '',
+      }),
+    ])
+    const list = await renderAndWaitFor('TESTE Base FCL')
+
+    selectOperation('em_dta')
+    await waitFor(() => expect(list().queryByText('TESTE Base FCL')).not.toBeInTheDocument())
+    expect(list().getByText('TESTE Aereo DTA Data')).toBeInTheDocument()
+    expect(list().getByText('TESTE Aereo DTA Legado')).toBeInTheDocument()
+    expect(list().queryByText('TESTE Aereo Sem DTA')).not.toBeInTheDocument()
+
+    selectOperation('atracado')
+    await waitFor(() => expect(list().getByText('TESTE Base FCL')).toBeInTheDocument())
+    expect(list().getByText('TESTE Aereo Sem DTA')).toBeInTheDocument()
+    expect(list().queryByText('TESTE Aereo DTA Data')).not.toBeInTheDocument()
+    expect(list().queryByText('TESTE Aereo DTA Legado')).not.toBeInTheDocument()
+  })
+
+  it('DUIMP aguardando parametrização com presença de carga entra em DUIMP em parametrização e Aguardando desembaraço em Em desembaraço', async () => {
+    mockListProcesses.mockResolvedValue([
+      baseProcess({
+        id: 't-param',
+        name: 'TESTE Em Parametrizacao',
+        category: 'FCL',
+        processStatus: 'Aguardando parametrização da DUIMP',
+        eta: '2026-09-20',
+        berthed: true,
+        berthedAt: '2026-09-21T10:00',
+        cargoPresenceInformedAt: '2026-09-22T09:00',
+        duimpStatus: 'Aguardando parametrização da DUIMP',
+        duimpRegisteredAt: '2026-09-23T09:00',
+      }),
+      baseProcess({
+        id: 't-desembaraco',
+        name: 'TESTE Em Desembaraco',
+        category: 'FCL',
+        processStatus: 'Aguardando desembaraço',
+        eta: '2026-09-20',
+        berthed: true,
+        berthedAt: '2026-09-21T10:00',
         cargoPresenceInformedAt: '2026-09-22T09:00',
       }),
     ])
-    const list = await renderAndWaitFor('Presenca Sem L37')
+    const list = await renderAndWaitFor('TESTE Em Parametrizacao')
 
-    selectOperation('Aguardando presença de carga')
-    await waitFor(() => expect(list().queryByText('Presenca Data L37')).not.toBeInTheDocument())
-    expect(list().getByText('Presenca Sem L37')).toBeInTheDocument()
-    expect(list().queryByText('Presenca Legado L37')).not.toBeInTheDocument()
-    expect(list().queryByText('Presenca Aereo L37')).not.toBeInTheDocument()
+    selectOperation('duimp_parametrizacao')
+    await waitFor(() => expect(list().queryByText('TESTE Em Desembaraco')).not.toBeInTheDocument())
+    expect(list().getByText('TESTE Em Parametrizacao')).toBeInTheDocument()
 
-    selectOperation('DUIMP pendente')
-    await waitFor(() => expect(list().getByText('Presenca Data L37')).toBeInTheDocument())
-    expect(list().getByText('Presenca Legado L37')).toBeInTheDocument()
-    expect(list().getByText('Presenca Aereo L37')).toBeInTheDocument()
-    expect(list().queryByText('Presenca Sem L37')).not.toBeInTheDocument()
+    selectOperation('em_desembaraco')
+    await waitFor(() => expect(list().getByText('TESTE Em Desembaraco')).toBeInTheDocument())
+    expect(list().queryByText('TESTE Em Parametrizacao')).not.toBeInTheDocument()
+  })
+
+  it('valor antigo do filtro (ex.: "Coleta agendada") volta para Todas: todos os processos visíveis e sem chip Etapa', async () => {
+    mockListProcesses.mockResolvedValue([
+      baseProcess({
+        id: 't-antigo-a',
+        name: 'TESTE Antigo A',
+        category: 'FCL',
+        processStatus: 'Aguardando Embarque',
+        eta: '2026-09-20',
+      }),
+      baseProcess({
+        id: 't-antigo-b',
+        name: 'TESTE Antigo B',
+        category: 'FCL',
+        processStatus: 'Atracação Confirmada',
+        eta: '2026-09-20',
+        berthed: true,
+      }),
+    ])
+    const list = await renderAndWaitFor('TESTE Antigo A')
+
+    selectOperation('atracado')
+    await waitFor(() => expect(list().queryByText('TESTE Antigo A')).not.toBeInTheDocument())
+    expect(screen.getByText('Etapa: Atracado (DUIMP a registrar)')).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('Etapa operacional'), { target: { value: 'Coleta agendada' } })
+    await waitFor(() => expect(list().getByText('TESTE Antigo A')).toBeInTheDocument())
+    expect(list().getByText('TESTE Antigo B')).toBeInTheDocument()
+    expect(screen.queryByText(/^Etapa:/)).not.toBeInTheDocument()
+  })
+
+  it('"Dados pendentes" aparece como última opção só para admin; as 10 etapas aparecem para todos', async () => {
+    mockUseAuth.mockReturnValue({ profile: { uid: 'u-1', role: 'admin' } })
+    mockListProcesses.mockResolvedValue([
+      baseProcess({
+        id: 't-admin',
+        name: 'TESTE Admin',
+        category: 'FCL',
+        processStatus: 'Aguardando Embarque',
+        eta: '2026-09-20',
+      }),
+    ])
+    await renderAndWaitFor('TESTE Admin')
+    const options = within(screen.getByLabelText('Etapa operacional')).getAllByRole('option')
+    expect(options).toHaveLength(12) // Todas + 10 etapas + Dados pendentes
+    expect(options[options.length - 1]).toHaveValue('Dados pendentes')
+  })
+
+  it('usuário comum não vê "Dados pendentes" e vê as 10 etapas', async () => {
+    mockListProcesses.mockResolvedValue([
+      baseProcess({
+        id: 't-user',
+        name: 'TESTE Usuario',
+        category: 'FCL',
+        processStatus: 'Aguardando Embarque',
+        eta: '2026-09-20',
+      }),
+    ])
+    await renderAndWaitFor('TESTE Usuario')
+    const options = within(screen.getByLabelText('Etapa operacional')).getAllByRole('option')
+    expect(options).toHaveLength(11) // Todas + 10 etapas
+    expect(options.map((option) => option.value)).not.toContain('Dados pendentes')
   })
 })
 

@@ -373,8 +373,8 @@ describe('F4b - filtros', () => {
     expect(props.onSearchTermChange).toHaveBeenCalledWith('a')
     await user.selectOptions(screen.getByLabelText('Categoria'), 'AEREO')
     expect(props.onCategoryFilterChange).toHaveBeenCalledWith('AEREO')
-    await user.selectOptions(screen.getByLabelText('Etapa operacional'), 'DUIMP pendente')
-    expect(props.onOperationFilterChange).toHaveBeenCalledWith('DUIMP pendente')
+    await user.selectOptions(screen.getByLabelText('Etapa operacional'), 'DUIMP em parametrização')
+    expect(props.onOperationFilterChange).toHaveBeenCalledWith('duimp_parametrizacao')
     const eta = screen.getByRole('group', { name: 'Período de ETA' })
     await user.type(within(eta).getByLabelText('ETA de'), '2026-10-19')
     expect(props.onEtaStartDateChange).toHaveBeenCalled()
@@ -395,7 +395,7 @@ describe('F4b - filtros', () => {
       categoryFilter: 'FCL',
       etaStartDate: '2026-10-19',
       etaEndDate: '2026-10-31',
-      operationFilter: 'DUIMP pendente',
+      operationFilter: 'duimp_parametrizacao',
       filteredProcesses: PROCESSES.slice(0, 2),
     })
     const row = container.querySelector('.chg-chips')
@@ -404,7 +404,7 @@ describe('F4b - filtros', () => {
     expect(within(row).getByText('Busca: "resina"')).toBeInTheDocument()
     expect(within(row).getByText('Categoria: FCL')).toBeInTheDocument()
     expect(within(row).getByText('ETA: 19/10 até 31/10')).toBeInTheDocument()
-    expect(within(row).getByText('Etapa: DUIMP pendente')).toBeInTheDocument()
+    expect(within(row).getByText('Etapa: DUIMP em parametrização')).toBeInTheDocument()
     expect(row.querySelector('.chg-chips__count')).toHaveTextContent('2 de 48')
 
     await user.click(within(row).getByRole('button', { name: 'Remover filtro Categoria: FCL' }))

@@ -354,7 +354,7 @@ describe('ProcessListView — painel de filtros inline no mobile (UX-4)', () => 
       renderView({
         categoryFilter: 'FCL',
         etaStartDate: '2026-07-01',
-        operationFilter: 'Coleta pendente',
+        operationFilter: 'agendar_coleta',
         searchTerm: 'x',
       })
       expect(screen.getByRole('button', { name: 'Filtros (3)' })).toBeInTheDocument()
@@ -370,7 +370,7 @@ describe('ProcessListView — painel de filtros inline no mobile (UX-4)', () => 
       expect(dialog).toHaveAttribute('aria-modal', 'true')
       const operation = within(dialog).getByRole('group', { name: 'Etapa operacional' })
       expect(within(operation).getByRole('button', { name: 'Todas' })).toHaveAttribute('aria-pressed', 'true')
-      expect(within(operation).getByRole('button', { name: 'Coleta pendente' })).toHaveAttribute('aria-pressed', 'false')
+      expect(within(operation).getByRole('button', { name: 'Agendar coleta' })).toHaveAttribute('aria-pressed', 'false')
     })
   })
 
@@ -1582,7 +1582,7 @@ describe('ProcessListView — aba Arquivadas sem filtros inaplicáveis (mobile, 
   it('o contador do botão ignora categoria/ETA/etapa em Arquivadas e volta a contar em Ativas', async () => {
     const user = userEvent.setup()
     renderView(
-      adminProps({ categoryFilter: 'FCL', operationFilter: 'DUIMP pendente', etaStartDate: '2026-08-01', hasActiveFilters: true })
+      adminProps({ categoryFilter: 'FCL', operationFilter: 'duimp_parametrizacao', etaStartDate: '2026-08-01', hasActiveFilters: true })
     )
     expect(screen.getByRole('button', { name: 'Filtros (3)' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Arquivadas' }))
@@ -1653,7 +1653,7 @@ describe('ProcessListView — aba Arquivadas sem filtros inaplicáveis (mobile, 
       onOperationFilterChange: vi.fn(),
     }
     renderView(
-      adminProps({ categoryFilter: 'FCL', operationFilter: 'Coleta pendente', etaStartDate: '2026-08-01', ...handlers })
+      adminProps({ categoryFilter: 'FCL', operationFilter: 'agendar_coleta', etaStartDate: '2026-08-01', ...handlers })
     )
     await user.click(screen.getByRole('button', { name: 'Arquivadas' }))
     const dialog = await openFilterSheet(user)

@@ -74,6 +74,12 @@ import { isCollectionReleased } from '../features/processes/deriveProcessStatus'
 import { projectProcessesForViewer } from '../features/processes/customsVisibility'
 import { getPendingFields } from '../features/processes/pendingFields'
 import {
+  getOperationStage,
+  normalizeOperationFilter,
+  OPERATION_FILTER_ALL,
+  PENDING_DATA_FILTER,
+} from '../features/processes/operationStage'
+import {
   applyArrivalDateEdit,
   applyCustomsEdit,
   EMPTY_CUSTOMS_CLEARANCE_FIELDS,
@@ -95,7 +101,6 @@ import { matchesContainerSearch } from '../features/processes/containers'
 import {
   applyEtdEdit,
   applyShipmentConfirmation,
-  getLocalDateKey,
   isShipmentConfirmed,
 } from '../features/processes/shipmentConfirmation'
 import { resolveProcessDangerousGoods } from '../features/processes/operationalOptions'
@@ -921,11 +926,12 @@ export default function ProcessesPage() {
   // de rascunho (`applyListFilters` -> ProcessListView); `filteredProcesses`
   // abaixo usa os filtros aplicados de sempre.
   const applyListFilters = useCallback(({ searchTerm, categoryFilter, etaStartDate, etaEndDate, operationFilter }) => {
+    const now = new Date()
+    const normalizedOperation = normalizeOperationFilter(operationFilter, { isAdmin })
     return processes
       .filter((item) => {
         const query = searchTerm.trim().toLowerCase()
         const normalizedQuery = normalizeItemName(searchTerm)
-        const today = getLocalDateKey(new Date())
         // F16.8 (swipe-to-arquivar): processos arquivados somem da lista
         // principal — só aparecem na seção "Arquivados" (admin), via
         // archivedProcesses abaixo.
@@ -938,33 +944,13 @@ export default function ProcessesPage() {
             (!etaStartDate || item.eta >= etaStartDate) &&
             (!etaEndDate || item.eta <= etaEndDate))
 
+        // Uma etapa do ciclo por processo (operationStage.js); "Dados pendentes"
+        // (so admin) e filtro extra e pode sobrepor etapas.
         const matchesOperation =
-          operationFilter === 'Todos' ||
-          (operationFilter === 'Pós-chegada pendente' &&
-            item.eta &&
-            item.eta <= today &&
-            ((isMaritimeCategory(item.category) && !hasArrivalSignal(item)) ||
-              (isAirCategory(item.category) && !hasArrivalSignal(item)))) ||
-          (operationFilter === 'Aguardando presença de carga' &&
-            ((isMaritimeCategory(item.category) &&
-              hasArrivalSignal(item) &&
-              !hasCargoPresenceSignal(item)) ||
-              (isAirCategory(item.category) &&
-                isDtaTransitCompleted(item.dtaStatus) &&
-                !hasCargoPresenceSignal(item)))) ||
-          (operationFilter === 'DUIMP pendente' &&
-            hasCargoPresenceSignal(item) &&
-            (!item.duimpStatus || item.duimpStatus !== 'Parametrizada')) ||
-          (operationFilter === 'Coleta pendente' &&
-            isCollectionReleased(item) &&
-            (!item.collectionStatus || !keepsCollectionSchedule(item.collectionStatus))) ||
-          (operationFilter === 'Coleta agendada' && keepsCollectionSchedule(item.collectionStatus)) ||
-          (operationFilter === 'DTA em andamento' &&
-            (isAirCategory(item.category) || isLclDtaTransit(item)) &&
-            hasArrivalSignal(item) &&
-            item.dtaStatus &&
-            !isDtaTransitCompleted(item.dtaStatus)) ||
-          (operationFilter === 'Dados pendentes' && getPendingFields(item).length > 0)
+          normalizedOperation === OPERATION_FILTER_ALL ||
+          (normalizedOperation === PENDING_DATA_FILTER
+            ? getPendingFields(item).length > 0
+            : getOperationStage(item, now) === normalizedOperation)
 
         if (!matchesCategory || !matchesEta || !matchesOperation) {
           return false
@@ -998,7 +984,7 @@ export default function ProcessesPage() {
         if (!right.eta) return -1
         return left.eta.localeCompare(right.eta)
       })
-  }, [canSeeName, canSeePoDetails, processes])
+  }, [canSeeName, canSeePoDetails, isAdmin, processes])
 
   const filteredProcesses = useMemo(
     () => applyListFilters({ searchTerm, categoryFilter, etaStartDate, etaEndDate, operationFilter }),
@@ -2298,7 +2284,7 @@ export default function ProcessesPage() {
           onCategoryFilterChange={setCategoryFilter}
           onEtaStartDateChange={setEtaStartDate}
           onEtaEndDateChange={setEtaEndDate}
-          onOperationFilterChange={setOperationFilter}
+          onOperationFilterChange={(value) => setOperationFilter(normalizeOperationFilter(value, { isAdmin }))}
           onClearAllFilters={() => {
             setSearchTerm('')
             setCategoryFilter('Todos')
