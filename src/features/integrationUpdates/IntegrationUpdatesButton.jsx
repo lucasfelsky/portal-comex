@@ -327,7 +327,7 @@ export default function IntegrationUpdatesButton({
     title = `${nextN} ${plural(nextN, 'alteração proposta', 'alterações propostas')} pela Next Shipping`
     subtitle = 'Nada foi aplicado ao processo. Revise e aplique ou ignore.'
   }
-  const footIndex = hubGroups.length + (hasNext ? 1 : 0) + 1
+  const footIndex = hubGroups.length + (hasNext ? 1 : 0)
 
   function handleReviewNext() {
     closeAll()
@@ -403,8 +403,34 @@ export default function IntegrationUpdatesButton({
       >
         <div className="upd-pop__in">
           <div className="upd-pop__head" style={{ '--i': 0 }}>
-            <h3>{title}</h3>
-            <p>{subtitle}</p>
+            <div className="upd-pop__hd">
+              <h3>{title}</h3>
+              <p>{subtitle}</p>
+            </div>
+            <ul className="upd-srcpills" aria-label="Fontes deste processo">
+              {sources.map((source) => (
+                <li
+                  className="upd-src-chip upd-src-chip--pill"
+                  style={{ '--c': source.color }}
+                  key={source.id}
+                  title={`${source.name}${source.kind === 'agent' ? ' · agente de carga' : ''}`}
+                >
+                  <i className="upd-src-dot" aria-hidden="true" />
+                  {source.short}
+                </li>
+              ))}
+              {hasNext ? (
+                <li
+                  className="upd-src-chip upd-src-chip--pill"
+                  style={{ '--c': NEXT_SHIPPING_COLOR }}
+                  key="next-shipping"
+                  title="Next Shipping · agente de carga · só propõe"
+                >
+                  <i className="upd-src-dot" aria-hidden="true" />
+                  Next
+                </li>
+              ) : null}
+            </ul>
           </div>
           <div className="upd-pop__body">
             {hubGroups.map((group, groupIndex) => {
@@ -482,16 +508,6 @@ export default function IntegrationUpdatesButton({
                 ) : null}
               </div>
             ) : null}
-          </div>
-          <div className="upd-pop__srcs" style={{ '--i': hubGroups.length + (hasNext ? 1 : 0) + 1 }}>
-            <span className="upd-pop__srcs-title">Fontes deste processo</span>
-            {sources.map((source) => (
-              <span className="upd-src-chip" style={{ '--c': source.color }} key={source.id}>
-                <i className="upd-src-dot" aria-hidden="true" />
-                {source.short}
-                {source.kind === 'agent' ? ' · agente' : ''}
-              </span>
-            ))}
           </div>
           {message.text ? (
             <p className={`upd-pop__msg upd-pop__msg--${message.kind || 'info'}`} role="alert">
