@@ -312,6 +312,97 @@ describe('IntegrationUpdatesButton: com aviso', () => {
   })
 })
 
+// Proposta da Next Shipping (`normalizeNextShippingProposal`): a Next não aplica nada, então a proposta pendente aparece no
+// mesmo botão como grupo "Next Shipping · proposta". Sem proposta o botão é o de sempre (testes acima).
+const NEXT_PROPOSAL = {
+  signature: 'sig-1',
+  changes: [
+    { field: 'eta', label: 'ETA', from: '28/12/2026', to: '02/01/2027' },
+    { field: 'vesselImo', label: 'IMO do navio', from: '—', to: '9717204' },
+  ],
+}
+
+describe('IntegrationUpdatesButton: proposta da Next Shipping', () => {
+  it('sem aviso do Hub mas com proposta: o botão NÃO é "Em dia"; contador = campos propostos; título e subtítulo da Next', async () => {
+    mockGetDoc.mockResolvedValue(snapshot(undefined))
+    const user = userEvent.setup()
+    renderButton({ nextProposal: NEXT_PROPOSAL, onReviewNextProposal: vi.fn() })
+    const button = await screen.findByRole('button', { name: /Atualizações/ })
+    expect(button).toBeEnabled()
+    expect(button).toHaveTextContent('2')
+    expect(screen.queryByRole('button', { name: 'Em dia' })).not.toBeInTheDocument()
+
+    await user.click(button)
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('heading', { name: '2 alterações propostas pela Next Shipping' })).toBeInTheDocument()
+    expect(within(dialog).getByText('Nada foi aplicado ao processo. Revise e aplique ou ignore.')).toBeInTheDocument()
+    expect(within(dialog).getByText('Next Shipping')).toBeInTheDocument()
+    expect(within(dialog).getByText('proposta')).toBeInTheDocument()
+    expect(within(dialog).getByText('28/12/2026')).toBeInTheDocument()
+    expect(within(dialog).getByText('02/01/2027')).toBeInTheDocument()
+    expect(within(dialog).getByText('9717204')).toBeInTheDocument()
+    // Sem aviso do Hub não há "Última leitura" nem "Marcar como visto" (não há o que marcar).
+    expect(within(dialog).queryByText(/Última leitura/)).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: /Marcar como visto/ })).not.toBeInTheDocument()
+  })
+
+  it('1 campo proposto usa o singular', async () => {
+    mockGetDoc.mockResolvedValue(snapshot(undefined))
+    const user = userEvent.setup()
+    renderButton({ nextProposal: { signature: 's', changes: [NEXT_PROPOSAL.changes[0]] } })
+    await user.click(await screen.findByRole('button', { name: /Atualizações/ }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('heading', { name: '1 alteração proposta pela Next Shipping' })).toBeInTheDocument()
+  })
+
+  it('Hub + Next: contador soma, subtítulo cita a Next e o "Marcar como visto" do Hub continua', async () => {
+    mockGetDoc.mockResolvedValue(snapshot(docData()))
+    const user = userEvent.setup()
+    renderButton({ nextProposal: NEXT_PROPOSAL, onReviewNextProposal: vi.fn() })
+    const button = await screen.findByRole('button', { name: /Atualizações/ })
+    expect(button).toHaveTextContent('3')
+    await user.click(button)
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('1 atualização automática')).toBeInTheDocument()
+    expect(within(dialog).getByText(/A Next Shipping também propôs 2 alterações \(ainda não aplicadas\)\./)).toBeInTheDocument()
+    expect(within(dialog).getByText('ADMB Hub (DBCorp)')).toBeInTheDocument()
+    expect(within(dialog).getByText('Next Shipping')).toBeInTheDocument()
+    expect(within(dialog).getByText(/Última leitura/)).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: /Marcar como visto/ })).toBeInTheDocument()
+  })
+
+  it('"Revisar e aplicar" chama onReviewNextProposal e fecha o pop-up; sem o callback o atalho não existe', async () => {
+    mockGetDoc.mockResolvedValue(snapshot(undefined))
+    const user = userEvent.setup()
+    const onReview = vi.fn()
+    const { rerender } = renderButton({ nextProposal: NEXT_PROPOSAL, onReviewNextProposal: onReview })
+    const button = await screen.findByRole('button', { name: /Atualizações/ })
+    await user.click(button)
+    await user.click(await screen.findByRole('button', { name: /Revisar e aplicar/ }))
+    expect(onReview).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(button).toHaveAttribute('aria-expanded', 'false'))
+
+    rerender(
+      <IntegrationUpdatesButton processId="p-1" process={PROCESS} actor={ACTOR} nextProposal={NEXT_PROPOSAL} />
+    )
+    await user.click(screen.getByRole('button', { name: /Atualizações/ }))
+    expect(screen.queryByRole('button', { name: /Revisar e aplicar/ })).not.toBeInTheDocument()
+  })
+
+  it('falha de leitura do Hub não esconde a proposta da Next', async () => {
+    mockGetDoc.mockRejectedValue(Object.assign(new Error('boom'), { code: 'unavailable' }))
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    renderButton({ nextProposal: NEXT_PROPOSAL })
+    expect(await screen.findByRole('button', { name: /Atualizações/ })).toHaveTextContent('2')
+  })
+
+  it('sem proposta (nulo, vazio ou só campos sem mudança) o botão é o de sempre: "Em dia"', async () => {
+    mockGetDoc.mockResolvedValue(snapshot(undefined))
+    renderButton({ nextProposal: { signature: 's', changes: [] } })
+    expect(await screen.findByRole('button', { name: 'Em dia' })).toBeDisabled()
+  })
+})
+
 describe('IntegrationUpdatesButton: linha editada à mão', () => {
   it('"não aplicado (editado à mão)" com a nota, e o texto não afirma "aplicadas"', async () => {
     const user = userEvent.setup()
@@ -476,6 +567,24 @@ describe('DetailHeaderCard: só admin vê o botão e só admin consulta', () => 
     const updatesAt = labels.findIndex((label) => /^Atualizações\s*1$/.test(label))
     expect(updatesAt).toBeGreaterThan(-1)
     expect(updatesAt).toBeLessThan(labels.indexOf('Editar processo'))
+  })
+
+  it('admin com proposta da Next e sem aviso do Hub: o cabeçalho repassa a proposta e o atalho ao botão', async () => {
+    mockGetDoc.mockResolvedValue(snapshot(undefined))
+    const onReviewNextProposal = vi.fn()
+    const user = userEvent.setup()
+    render(
+      <DetailHeaderCard
+        {...baseProps}
+        isAdmin
+        integrationUpdates={{ ...baseProps.integrationUpdates, nextProposal: NEXT_PROPOSAL, onReviewNextProposal }}
+      />
+    )
+    const button = await screen.findByRole('button', { name: /Atualizações/ })
+    expect(button).toHaveTextContent('2')
+    await user.click(button)
+    await user.click(await screen.findByRole('button', { name: /Revisar e aplicar/ }))
+    expect(onReviewNextProposal).toHaveBeenCalledTimes(1)
   })
 
   it('não-admin: sem botão e sem consulta ao Firestore', async () => {

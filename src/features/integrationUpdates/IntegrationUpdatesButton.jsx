@@ -13,6 +13,11 @@ import { INTEGRATION_SOURCES, getIntegrationSource, isSourceEligible } from './i
 // "Em dia" desabilitado, com o `title` das fontes. Carrega 1 documento (sem listener) e recarrega depois de
 // marcar como visto ou quando o servidor já gravou um aviso mais novo.
 //
+// Proposta da Next Shipping (`nextProposal`, só admin; vem de `normalizeNextShippingProposal`): a Next não aplica nada,
+// então a proposta pendente entra no mesmo botão como um grupo "Next Shipping · proposta" (antes → proposto) com o
+// atalho "Revisar e aplicar" (`onReviewNextProposal` leva ao card de Aplicar/Ignorar). Sem proposta o botão é
+// exatamente o mesmo de antes.
+//
 // Interação (WCAG 1.4.13, mesmo modelo do `ErpHint`): abre por mouse (hover, 90 ms), por foco de teclado
 // (90 ms) ou fixado por clique/toque (o 1o toque abre fixado, o 2o fecha; toque fora fecha); fecha 220 ms depois
 // de o mouse/foco sair; Esc fecha de qualquer lugar e, se o foco estava dentro do pop-up, devolve o foco ao botão.
@@ -23,6 +28,10 @@ const CLOSE_DELAY_MS = 220
 // Duração da saída do pop-up antes de o botão virar "Em dia" (igual ao mock).
 const SETTLE_DELAY_MS = 260
 const NO_KEYS = Object.freeze([])
+const NO_CHANGES = Object.freeze([])
+// A Next Shipping NAO é uma fonte do registro (`integrationSources.js`, espelho do servidor): ela não aplica nada,
+// só propõe. A cor e o nome ficam aqui, só para o grupo "proposta" do pop-up.
+const NEXT_SHIPPING_COLOR = '#7a3fc2'
 const MINUS = '−'
 const DASH = '—'
 
@@ -53,6 +62,8 @@ export function formatDelta(deltaDays) {
   const days = Math.abs(deltaDays)
   return `${deltaDays < 0 ? MINUS : '+'}${days} ${days === 1 ? 'dia' : 'dias'}`
 }
+
+const NO_GROUPS = Object.freeze([])
 
 function plural(count, one, many) {
   return count === 1 ? one : many
@@ -188,6 +199,8 @@ export default function IntegrationUpdatesButton({
   onSeen,
   onHighlightChange,
   placement = 'header',
+  nextProposal = null,
+  onReviewNextProposal,
 }) {
   const popId = useId()
   const wrapRef = useRef(null)
@@ -202,7 +215,9 @@ export default function IntegrationUpdatesButton({
     actor,
     onSeen,
   })
-  const open = Boolean(entry) && (flags.pinned || flags.hovered || flags.focused)
+  const nextChanges = Array.isArray(nextProposal?.changes) && nextProposal.changes.length > 0 ? nextProposal.changes : NO_CHANGES
+  const hasNext = nextChanges.length > 0
+  const open = (Boolean(entry) || hasNext) && (flags.pinned || flags.hovered || flags.focused)
   const isStill = prefersReducedMotion()
 
   const setFlagLater = useCallback((name, value, delay) => {
@@ -274,11 +289,13 @@ export default function IntegrationUpdatesButton({
   const sources = useMemo(() => getProcessSources(process), [process])
   const sourcesLabel = sources.map((source) => source.short).join(', ')
 
-  if (!loaded || failed) return null
+  // Sem proposta da Next: igual a antes (leitura pendente ou falha, nada a mostrar). Com proposta, o botão aparece mesmo
+  // que a leitura do Hub ainda não tenha voltado ou tenha falhado.
+  if (!hasNext && (!loaded || failed)) return null
 
   const stackedClass = placement === 'stacked' ? ' upd-wrap--stacked' : ''
 
-  if (!entry) {
+  if (!entry && !hasNext) {
     return (
       <div className={`upd-wrap${stackedClass}`}>
         <button
@@ -294,8 +311,28 @@ export default function IntegrationUpdatesButton({
     )
   }
 
-  const count = entry.rowCount
-  const { title, subtitle } = summarize(entry)
+  const hubGroups = entry ? entry.groups : NO_GROUPS
+  const count = (entry ? entry.rowCount : 0) + nextChanges.length
+  const nextN = nextChanges.length
+  const nextWord = plural(nextN, 'alteração', 'alterações')
+  let title
+  let subtitle
+  if (entry) {
+    const hubSummary = summarize(entry)
+    title = hubSummary.title
+    subtitle = hasNext
+      ? `${hubSummary.subtitle} A Next Shipping também propôs ${nextN} ${nextWord} (ainda não aplicada${nextN === 1 ? '' : 's'}).`
+      : hubSummary.subtitle
+  } else {
+    title = `${nextN} ${plural(nextN, 'alteração proposta', 'alterações propostas')} pela Next Shipping`
+    subtitle = 'Nada foi aplicado ao processo. Revise e aplique ou ignore.'
+  }
+  const footIndex = hubGroups.length + (hasNext ? 1 : 0) + 1
+
+  function handleReviewNext() {
+    closeAll()
+    onReviewNextProposal?.()
+  }
 
   function handleClick() {
     pointerInitiatedRef.current = false
@@ -370,7 +407,7 @@ export default function IntegrationUpdatesButton({
             <p>{subtitle}</p>
           </div>
           <div className="upd-pop__body">
-            {entry.groups.map((group, groupIndex) => {
+            {hubGroups.map((group, groupIndex) => {
               const source = getIntegrationSource(group.source)
               return (
                 <div className="upd-grp" style={{ '--i': groupIndex + 1 }} key={`${group.source}-${group.at}-${groupIndex}`}>
@@ -416,8 +453,37 @@ export default function IntegrationUpdatesButton({
                 </div>
               )
             })}
+            {hasNext ? (
+              <div className="upd-grp upd-grp--next" style={{ '--i': hubGroups.length + 1 }}>
+                <div className="upd-grp__h">
+                  <i className="upd-src-dot" style={{ '--c': NEXT_SHIPPING_COLOR }} aria-hidden="true" />
+                  Next Shipping
+                  <time>proposta</time>
+                </div>
+                {nextChanges.map((change, changeIndex) => (
+                  <div className="upd-prow" key={`${change.field ?? change.label}-${changeIndex}`}>
+                    <div className="upd-prow__f">{change.label}</div>
+                    <div className="upd-prow__v">
+                      <span className="upd-old">{change.from}</span>
+                      <span className="upd-arrow">
+                        <Icon name="arrow" size={15} strokeWidth={1.9} />
+                      </span>
+                      <span className="upd-new">{change.to}</span>
+                    </div>
+                  </div>
+                ))}
+                {typeof onReviewNextProposal === 'function' ? (
+                  <div className="upd-next-review">
+                    <button type="button" className="upd-seen-btn" onClick={handleReviewNext}>
+                      <Icon name="arrow" size={14} strokeWidth={1.9} />
+                      Revisar e aplicar
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
           </div>
-          <div className="upd-pop__srcs" style={{ '--i': entry.groups.length + 1 }}>
+          <div className="upd-pop__srcs" style={{ '--i': hubGroups.length + (hasNext ? 1 : 0) + 1 }}>
             <span className="upd-pop__srcs-title">Fontes deste processo</span>
             {sources.map((source) => (
               <span className="upd-src-chip" style={{ '--c': source.color }} key={source.id}>
@@ -432,13 +498,15 @@ export default function IntegrationUpdatesButton({
               {message.text}
             </p>
           ) : null}
-          <div className="upd-pop__foot" style={{ '--i': entry.groups.length + 2 }}>
-            <span>Última leitura: {formatIntegrationValue(entry.lastAt)}</span>
-            <button type="button" className="upd-seen-btn" disabled={isMarking} aria-busy={isMarking} onClick={handleMarkSeen}>
-              <Icon name="check" size={14} strokeWidth={1.9} />
-              {isMarking ? 'Marcando…' : 'Marcar como visto'}
-            </button>
-          </div>
+          {entry ? (
+            <div className="upd-pop__foot" style={{ '--i': footIndex + 1 }}>
+              <span>Última leitura: {formatIntegrationValue(entry.lastAt)}</span>
+              <button type="button" className="upd-seen-btn" disabled={isMarking} aria-busy={isMarking} onClick={handleMarkSeen}>
+                <Icon name="check" size={14} strokeWidth={1.9} />
+                {isMarking ? 'Marcando…' : 'Marcar como visto'}
+              </button>
+            </div>
+          ) : null}
         </div>
       </div>
     </div>

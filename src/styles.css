@@ -29489,6 +29489,13 @@ body.ccf-kbd .mobile-bottom-nav {
   color: var(--text-muted);
 }
 
+/* Aviso "Atualizações": atalho "Revisar e aplicar" do grupo da proposta da Next Shipping (pop-up do botão do topo). */
+.upd-next-review {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 8px;
+}
+
 .upd-seen-btn {
   display: inline-flex;
   align-items: center;
