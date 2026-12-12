@@ -181,6 +181,37 @@ describe('ProcessDetailView — Rastrear navio', () => {
 })
 
 // D-F3-1: nos maritimos o BL e' uma linha so' ("House BL", leitura houseBl || masterBl).
+describe('ProcessDetailView — Next Shipping só no processo do agente Next', () => {
+  const proposal = { signature: 's', changes: [{ field: 'eta', label: 'ETA', from: '—', to: '02/01/2027' }] }
+  const nextProps = () => ({
+    isAdmin: true,
+    onRefreshNextShipping: vi.fn(),
+    nextShippingProposal: proposal,
+    onApplyNextShippingProposal: vi.fn(),
+    onDismissNextShippingProposal: vi.fn(),
+  })
+
+  it('agente Next: botão "Atualizar pela Next Shipping" e cartão da proposta aparecem (admin)', () => {
+    renderDetail({ ...nextProps(), selectedProcess: makeProcess({ forwarderName: 'NEXT' }) })
+    expect(screen.getByRole('button', { name: 'Atualizar pela Next Shipping' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Atualização da Next Shipping')).toBeInTheDocument()
+  })
+
+  it('outro agente (ou sem agente): sem botão e sem cartão, mesmo com proposta carregada', () => {
+    for (const forwarderName of ['Outro Agente', '']) {
+      const { unmount } = renderDetail({ ...nextProps(), selectedProcess: makeProcess({ forwarderName }) })
+      expect(screen.queryByRole('button', { name: 'Atualizar pela Next Shipping' })).not.toBeInTheDocument()
+      expect(screen.queryByLabelText('Atualização da Next Shipping')).not.toBeInTheDocument()
+      unmount()
+    }
+  })
+
+  it('agente Next, mas não admin: sem botão', () => {
+    renderDetail({ ...nextProps(), isAdmin: false, selectedProcess: makeProcess({ forwarderName: 'NEXT' }) })
+    expect(screen.queryByRole('button', { name: 'Atualizar pela Next Shipping' })).not.toBeInTheDocument()
+  })
+})
+
 describe('ProcessDetailView — House BL unico (D-F3-1)', () => {
   it('caso-real: CR-72 FCL legado so com masterBl: linha "House BL" com o valor e nenhum dt MBL/HBL', () => {
     renderDetail({ selectedProcess: makeProcess({ category: 'FCL', vesselName: 'ALFA MAERSK', masterBl: 'MBL-1', houseBl: '' }) })

@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { formatDateTime } from '../../utils/dateFormat'
+import { isNextShippingForwarder } from './nextShippingEligibility'
 import ProcessCargoMarks from './ProcessCargoMarks'
 import ProcessRoute from './ProcessRoute'
 import { getCollectionWindows } from '../../utils/collectionWindows'
@@ -151,15 +152,17 @@ export default function ProcessDetailView({
       card.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
     }, 80)
   }, [onDetailTabChange])
+  // A Next Shipping só vale (botão "Atualizar", cartão e aviso de proposta) para admin e para processo cujo agente de carga é a Next.
+  const nextShippingEnabled = isAdmin && isNextShippingForwarder(selectedProcess)
   const integrationUpdates = useMemo(
     () => ({
       actor: profile,
       onSeen: onIntegrationUpdatesSeen,
       onHighlightChange: setIntegrationHighlight,
-      nextProposal: isAdmin ? nextShippingProposal ?? null : null,
+      nextProposal: nextShippingEnabled ? nextShippingProposal ?? null : null,
       onReviewNextProposal: handleReviewNextProposal,
     }),
-    [profile, onIntegrationUpdatesSeen, isAdmin, nextShippingProposal, handleReviewNextProposal]
+    [profile, onIntegrationUpdatesSeen, nextShippingEnabled, nextShippingProposal, handleReviewNextProposal]
   )
   // Mobile (<=720px): Favoritar e "..." sobem pra barra do topo (nav bar do
   // iOS); no desktop ficam na toolbar abaixo do titulo, como sempre.
@@ -580,10 +583,10 @@ export default function ProcessDetailView({
           erpHints={erpHints}
           step={isDesktop ? desktopSteps.transit : 2}
           placeholderStep={isDesktop ? desktopSteps.transit : undefined}
-          onRefreshNextShipping={isAdmin ? onRefreshNextShipping : undefined}
-          nextShippingProposal={isAdmin ? nextShippingProposal : undefined}
-          onApplyNextShippingProposal={isAdmin ? onApplyNextShippingProposal : undefined}
-          onDismissNextShippingProposal={isAdmin ? onDismissNextShippingProposal : undefined}
+          onRefreshNextShipping={nextShippingEnabled ? onRefreshNextShipping : undefined}
+          nextShippingProposal={nextShippingEnabled ? nextShippingProposal : undefined}
+          onApplyNextShippingProposal={nextShippingEnabled ? onApplyNextShippingProposal : undefined}
+          onDismissNextShippingProposal={nextShippingEnabled ? onDismissNextShippingProposal : undefined}
         />
         <ProcessArrivalDetails
           process={selectedProcess}

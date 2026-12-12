@@ -4,6 +4,7 @@
 // (`nextShippingProposals.js`).
 
 import { FieldValue, getFirestore } from 'firebase-admin/firestore'
+import { isNextShippingForwarder } from './nextShippingEligibility.js'
 
 export const NEXT_SHIPPING_COLLECTIONS = Object.freeze({
   sync: 'nextShippingSync',
@@ -50,6 +51,11 @@ export function isTrackable(process) {
   return !DONE_STATUSES.has(processStatus) && !DONE_STATUSES.has(collectionStatus)
 }
 
+// Candidato da Next = em andamento E com a Next como agente de carga (os demais agentes nunca sao consultados).
+export function isEligible(process) {
+  return isTrackable(process) && isNextShippingForwarder(process)
+}
+
 export function createNextShippingStore({ db, serverTimestamp = () => FieldValue.serverTimestamp(), now = () => Date.now() } = {}) {
   const firestore = () => db ?? getFirestore()
   const metaRef = () => firestore().collection(NEXT_SHIPPING_COLLECTIONS.sync).doc(NEXT_SHIPPING_META_DOC)
@@ -80,7 +86,7 @@ export function createNextShippingStore({ db, serverTimestamp = () => FieldValue
         const entry = await collection.doc(processId).get()
         if (!entry.exists) return []
         const candidate = toCandidate(entry)
-        return isTrackable(candidate) ? [candidate] : []
+        return isEligible(candidate) ? [candidate] : []
       }
       const snapshot = await collection
         .select(
@@ -89,6 +95,7 @@ export function createNextShippingStore({ db, serverTimestamp = () => FieldValue
           'category',
           'processStatus',
           'collectionStatus',
+          'forwarderName',
           'archived',
           'houseBl',
           'masterBl',
@@ -98,7 +105,7 @@ export function createNextShippingStore({ db, serverTimestamp = () => FieldValue
           ...NEXT_SHIPPING_PROCESS_FIELDS
         )
         .get()
-      return snapshot.docs.map(toCandidate).filter(isTrackable)
+      return snapshot.docs.map(toCandidate).filter(isEligible)
     },
 
     // Guarda a proposta do processo. Devolve { state, needsNotify }:
